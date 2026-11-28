@@ -416,16 +416,32 @@ precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x"
 precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[1.5]}]}"#),count:2) == nil)
 precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[]}]}"#),count:2) == nil)
 precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[1]}]}"#,finish:"length"),count:2) == nil)
-print("AI Intelligence V1: 14 checks passed")
+precondition(GoldgramIntelligenceRules.channelRejection(broadcast:true,member:true,protected:false) == nil)
+precondition(GoldgramIntelligenceRules.channelRejection(broadcast:true,member:false,protected:false) != nil)
+precondition(GoldgramIntelligenceRules.channelRejection(broadcast:true,member:true,protected:true) != nil)
+precondition(GoldgramIntelligenceRules.channelRejection(broadcast:false,member:true,protected:false) != nil)
+precondition(GoldgramIntelligenceRules.channelRejection(broadcast:false,member:false,protected:true) != nil)
+precondition(GoldgramIntelligenceRules.channelRejection(broadcast:true,member:false,protected:true) != nil)
+print("AI Intelligence V1.1: 20 checks passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp)/"main.swift"
     path.write_text("import Foundation\nimport CoreFoundation\n"+intelligence+fixture)
     subprocess.run(["swift",str(path)],check=True,timeout=90)
 assert "case .broadcast = channel.info" in search
-assert "raw.minAutoremoveOrClearTimeout == nil,raw.autoremoveAttribute == nil" in search
+assert "raw.minAutoremoveOrClearTimeout != nil || raw.autoremoveAttribute != nil" in search
 assert "$0.type == .Spoiler" in search
 assert "self.entries == snapshot" in search
 assert "entries.map { $0.source }" in search
 assert "self.config = GoldgramAIConfig(account:account+\".native-search\")" in search
 assert "private func toggleIntelligence(" in search
+
+assert "channel.participationStatus == .member" in search
+assert "id.peerId.namespace == Namespaces.Peer.CloudChannel" in search
+assert "getMessagesLoadIfNecessary([id],strategy:.cloud(skipLocal:false))" in search
+assert "screen.intelligenceCheckToken == token && screen.generation == searchToken" in search
+assert "finish(GoldgramIntelligenceEntry.rejection" in search
+entry = search.split("private struct GoldgramIntelligenceEntry:",1)[1].split("private final class GoldgramIntelligenceScreen:",1)[0]
+assert "addressName" not in entry
+assert "GoldgramMediaEntry.eligible(message,verifiedPeer:peer)" in entry
+assert "raw.isCopyProtected()" in entry
