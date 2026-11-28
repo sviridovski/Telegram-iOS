@@ -1,6 +1,6 @@
 # CURRENT_STATUS — verified checkpoint
 
-  > **2026-11-28 local user date — #301 Foundation 2.0 committed, CI running, device acceptance pending.** Start with [START_HERE.md](./START_HERE.md).
+  > **2026-11-29 local user date — #301 Foundation 2.0 CI green and generally accepted; AI Intelligence next.** Start with [START_HERE.md](./START_HERE.md).
 
 ## P0 development priority (user-approved 2026-11-25)
 
@@ -13,12 +13,12 @@
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `30d719bbc4e1bfac2fa3b3bb3ac7fc3c661ff667` (#301 Foundation 2.0), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46181825401) in_progress |
-| Last green CI | [#300](https://github.com/sviridovski/Telegram-iOS/actions/runs/46170648268), success, 32m53s, IPA 15274603294 unexpired |
-| Last installed | #300, tiled UI accepted; user reports word search and shows results + matching opened channel post. DeepSeek parsing and other flows not separately verified. |
+| HEAD | `30d719bbc4e1bfac2fa3b3bb3ac7fc3c661ff667` (#301 Foundation 2.0), CI success, general device acceptance |
+| Last green CI | [#301](https://github.com/sviridovski/Telegram-iOS/actions/runs/46181825401), success, 40m32s, IPA 15279865037 unexpired |
+| Last installed | #301, user reports all works; individual test scenarios not separately demonstrated. |
 | Failed candidate | #289 native preflight test_goldgram_ai.py:56 stale string assertion after refactor; #288 missing sample ui.read fixed in #289; #287 failure not separately diagnosed. |
-| Next task | Verify #301 CI/IPA and OR/morphology/cards/stop/target highlighting/archive preview/navigation on iPhone, including real #300 AI planner flow. Then Intelligence → Archive Reliability 2.0 → Semantic. |
-| Recovery | #296 `0b9093352943c5822dae83c5d020a03899464f03` green/general acceptance; #295 `f6eb6bfb1b561dc58137c9b83235002d32be8f20` previous dashboard checkpoint. Historical archive/media limitations remain. |
+| Next task | AI Intelligence: define and agree first increment, then implementation; Archive Reliability 2.0 and Semantic follow. |
+| Recovery | #301 `30d719bbc4e1bfac2fa3b3bb3ac7fc3c661ff667` generally accepted; #300 and #299 earlier checkpoints. Historical archive limitations remain. |
 
 ## #252 corrections retained in #253
 
@@ -747,3 +747,8 @@ User approves original AI Commander 3.0 proposal and requests usage statistics, 
 - New nativeSearchJump bridge preserves old jump route; selected query terms are transient on the exact ChatControllerImpl/message identity. Native text-bubble renderer highlights actual rendered ranges yellow and skips layouts containing spoilers; no second in-chat search, no mutation of message/read-state rules, no new network transfer. Explicit native chat search clears Goldgram highlight. Existing archive viewer becomes read-only highlighted text preview with existing prepare_jump availability check, so deleted/unavailable messages can still be viewed locally. Swipe-back route retained; caption support depends on native text-bubble layout. Full iOS rendering, all chat types, cancellation/races and native jump/back not yet device tested. No change to message SQLite/schema, Ghost, Collector, Live Bridge, GoldAPI, plugin JS or workflow/cache.
 - Exact isolated Foundation helper/fixture compiled locally via Linux swiftc -swift-version 5: 10/10 assertions (OR term dedup, depression inflections, exact/whole-word matching, Cyrillic ё/е, phrase boundaries, snippets, cap); FNV UTF-16 hashes 55306612 and 95acb5ce match committed content. Added CI source guards for per-term pagination and highlight bridge, target, spoilers, archive preview. No local UIKit typecheck, real Telegram/provider request or full CI claim. Build target 15–20m still open; workflow unchanged.
 - Acceptance after green CI: ordinary exact «депрессия» vs forms enabled (incl «депрессии», «депрессией», no arbitrary prefix hits); OR two terms; AI analyze/confirm alternatives and compare with ordinary; Telegram/archive/both filters, source counts and unique count, manual load-more, cancellation, cards; open long matching post and ordinary group/private text/caption, visible exact yellow ranges, spoilers unaffected, native chat search still works, swipe back retains position, archive-only view, account change. If limits reached show incomplete results. Next Intelligence only after #301 acceptance; subsequently Archive Reliability 2.0 and Semantic Search. Expand morphology in later increments if needed, no full dictionary claim.
+
+## 2026-11-29 — #301 Foundation 2.0 general device acceptance
+
+- Verified exact working HEAD 30d719bbc4e1bfac2fa3b3bb3ac7fc3c661ff667; [CI #301](https://github.com/sviridovski/Telegram-iOS/actions/runs/46181825401) completed success, 40m32s elapsed (2026-11-28 19:33:48–20:14:20 UTC), IPA artifact 15279865037 present/unexpired at verification. User installed and reports «Бро, поставил, все работает!». Accept Foundation 2.0 on general device feedback; no separate evidence for each morphology/OR/AI/stop/archives/spoilers/highlight/navigation boundary, or exact DeepSeek planner request. #301 new generally accepted recovery checkpoint; #300 and #299 earlier checkpoints. No new source change or CI triggered. Build duration increased vs #300; 15–20m goal remains unresolved.
+- Next agreed roadmap stage: AI Intelligence (explicitly scoped analysis of selected eligible context and documents, Commander integration, source-linked output where supported; no bulk archive upload, secret/ephemeral data disclosure, silent network calls or auto-send). First agree detailed increment and acceptance criteria; then implement against existing native AI broker and GoldAPI, preserving SQLite, Ghost, Collector and Live Bridge. Afterwards Archive Reliability 2.0, then Semantic Search. No new code authorized by acceptance alone.

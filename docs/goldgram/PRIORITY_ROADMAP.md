@@ -79,3 +79,7 @@ User requests an optional «Учитывать словоформы» switch in 
 ## Foundation 2.0 implementation checkpoint — #301
 
 Candidate 30d719bbc4e1bfac2fa3b3bb3ac7fc3c661ff667, CI running. Includes approved multi-term OR, limited optional word-form matching, AI alternatives, cards/counts/stop and exact-target yellow highlight. Detailed limits, tests and acceptance in AI_COMMANDER_3_PLAN.md; do not mark accepted before user device checks. Next Intelligence → Archive Reliability 2.0 → Semantic.
+
+## Foundation 2.0 accepted — 2026-11-29
+
+#301 30d719bbc4e1bfac2fa3b3bb3ac7fc3c661ff667, CI green 40m32s; user installed and reports all works (general acceptance only). Next AI Intelligence; Archive Reliability 2.0 and Semantic follow. See START_HERE.md for current checkpoint. No new build for this documentation update.
