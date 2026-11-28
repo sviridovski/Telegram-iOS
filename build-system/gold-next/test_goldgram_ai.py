@@ -390,3 +390,42 @@ assert "!layout.segments.contains(where: { !$0.spoilers.isEmpty })" in highlight
 assert "layout.rangeRects(in:match.range)" in highlight
 assert "private final class GoldgramSearchArchivePreview" in search
 assert "remoteRequestLimit" in search and "archiveVisited" in search
+
+
+# AI Intelligence V1: payload limits, source numbering and strict provider references.
+intelligence = search.split("// BEGIN GOLDGRAM_INTELLIGENCE_V1\n",1)[1].split("// END GOLDGRAM_INTELLIGENCE_V1",1)[0]
+fixture = r'''
+private let a = GoldgramIntelligenceRules.Source(date:"2026-11-28T12:00:00Z",text:"Текст")
+let payload = GoldgramIntelligenceRules.payload([a],task:0,question:"ignored")!
+let object = try! JSONSerialization.jsonObject(with:Data(payload.utf8)) as! [String:Any]
+precondition(object["question"] as? String == "")
+precondition((object["sources"] as! [[String:Any]])[0]["source"] as? Int == 1)
+precondition(GoldgramIntelligenceRules.payload([],task:0,question:"") == nil)
+precondition(GoldgramIntelligenceRules.payload(Array(repeating:a,count:9),task:0,question:"") == nil)
+precondition(GoldgramIntelligenceRules.payload([a],task:5,question:" ") == nil)
+precondition(GoldgramIntelligenceRules.payload([a],task:5,question:"Что известно?") != nil)
+precondition(GoldgramIntelligenceRules.payload([a],task:6,question:"") == nil)
+precondition(GoldgramIntelligenceRules.payload([.init(date:"x",text:String(repeating:"я",count:1201))],task:0,question:"") == nil)
+func envelope(_ content:String, finish:String="stop") -> String {
+    let v:[String:Any] = ["choices":[["finish_reason":finish,"message":["content":content]]]]
+    return String(data:try! JSONSerialization.data(withJSONObject:v),encoding:.utf8)!
+}
+precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"Утверждение","refs":[1,2]}]}"#),count:2)?.first?.refs == [1,2])
+precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[3]}]}"#),count:2) == nil)
+precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[true]}]}"#),count:2) == nil)
+precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[1.5]}]}"#),count:2) == nil)
+precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[]}]}"#),count:2) == nil)
+precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[1]}]}"#,finish:"length"),count:2) == nil)
+print("AI Intelligence V1: 14 checks passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+intelligence+fixture)
+    subprocess.run(["swift",str(path)],check=True,timeout=90)
+assert "case .broadcast = channel.info" in search
+assert "raw.minAutoremoveOrClearTimeout == nil,raw.autoremoveAttribute == nil" in search
+assert "$0.type == .Spoiler" in search
+assert "self.entries == snapshot" in search
+assert "entries.map { $0.source }" in search
+assert "self.config = GoldgramAIConfig(account:account+\".native-search\")" in search
+assert "private func toggleIntelligence(" in search
