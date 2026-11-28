@@ -83,3 +83,7 @@ Candidate 30d719bbc4e1bfac2fa3b3bb3ac7fc3c661ff667, CI running. Includes approve
 ## Foundation 2.0 accepted — 2026-11-29
 
 #301 30d719bbc4e1bfac2fa3b3bb3ac7fc3c661ff667, CI green 40m32s; user installed and reports all works (general acceptance only). Next AI Intelligence; Archive Reliability 2.0 and Semantic follow. See START_HERE.md for current checkpoint. No new build for this documentation update.
+
+## AI Intelligence 1.0 candidate — #302
+
+2083e4680380e3c0d1d385db531cb23131f0b8a3, [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46196745862) queued. Explicit selected public broadcast posts, six analysis tasks, source references; conservative scope and local tests documented in AI_COMMANDER_3_PLAN.md. #301 remains accepted fallback. Verify device and decide next Intelligence increment before Archive Reliability 2.0 and Semantic Search. No CI for this docs update.

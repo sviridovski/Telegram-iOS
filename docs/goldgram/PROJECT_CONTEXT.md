@@ -334,3 +334,7 @@ Workspace registry is a bounded plugin-owned logical JSON file via existing stor
 ## Search Foundation 2.0 — #301 candidate
 
 - Native unified search bounded multi-term OR execution, per-source cursors, local actual-span word/phrase checks and limited Russian nominal inflections; existing identity merge and archive read API unchanged. Native transient exact-target search highlight on ChatControllerInteraction, native rendered text rectangles (spoiler layouts skipped), read-only highlighted archive preview. No new persistent schema, global JS bridge, external data transfer, credentials or permissions. CI and iPhone acceptance pending for 30d719bbc4e1bfac2fa3b3bb3ac7fc3c661ff667.
+
+## AI Intelligence 1.0 — #302 candidate
+
+Native search result selection and session-local public broadcast-channel text analysis; existing .native-search AI broker, explicit preview and confirmation, account/safe-mode checks, local peer/message subscriptions and bounded structured findings with source references. Source identities stay local; no archive-only/private/ephemeral/protected/spoiler inputs, no new database, global bridge or background transmission. Scope limits and acceptance criteria in AI_COMMANDER_3_PLAN.md. CI/device validation pending at 2083e4680380e3c0d1d385db531cb23131f0b8a3.
