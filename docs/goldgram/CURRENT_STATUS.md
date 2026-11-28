@@ -1,6 +1,6 @@
 # CURRENT_STATUS — verified checkpoint
 
-  > **2026-11-29 local user date — #302 CI green, installed; selection/analysis not yet verified; Intelligence 1.0–6.0 roadmap approved.** Start with [START_HERE.md](./START_HERE.md).
+  > **2026-11-29 local user date — #303 Intelligence 1.1 committed, CI queued; #302 selection feedback unresolved on device.** Start with [START_HERE.md](./START_HERE.md).
 
 ## P0 development priority (user-approved 2026-11-25)
 
@@ -13,11 +13,11 @@
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `2083e4680380e3c0d1d385db531cb23131f0b8a3` (#302 AI Intelligence 1.0), CI success, device acceptance pending |
+| HEAD | `20cbf554a9f20528f742d61b6db3b708f47dab54` (#303 Intelligence 1.1), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46200666404) queued |
 | Last green CI | [#302](https://github.com/sviridovski/Telegram-iOS/actions/runs/46196745862), success, 29m52s, IPA 15284841443 unexpired |
-| Last installed | #302, AI Intelligence button visible; discussion row selection unavailable by design; channel selection and real analysis pending. |
+| Last installed | #302; user reproduced missing AI selection on direct channel result, #303 candidate fix. |
 | Failed candidate | #289 native preflight test_goldgram_ai.py:56 stale string assertion after refactor; #288 missing sample ui.read fixed in #289; #287 failure not separately diagnosed. |
-| Next task | Verify #302 on iPhone; Intelligence 2.0 standalone Goldgram tile + Channel → 3.0 Compare → 4.0 Comments → 5.0 Deep Analysis → 6.0 Center, then Archive Reliability 2.0 and Semantic. |
+| Next task | Verify #303 CI/device and subscribed channel selection/rejection/analysis, then standalone tile + Channel Intelligence 2.0. |
 | Recovery | #301 `30d719bbc4e1bfac2fa3b3bb3ac7fc3c661ff667` generally accepted; #300 and #299 earlier checkpoints. Historical archive limitations remain. |
 
 ## #252 corrections retained in #253
@@ -774,3 +774,10 @@ User approves original AI Commander 3.0 proposal and requests usage statistics, 
 ## 2026-11-29 — #302 device feedback: AI selection absent on discussion result
 
 - User installed #302 and screenshots show the Intelligence counter/button and its empty-selection instruction, and a long-press menu on a linked discussion-group search result without an AI selection action. Code verified at 2083e4680380e3c0d1d385db531cb23131f0b8a3: intelligenceEligible requires current account, AI enabled, live remote row with rendered peer, and GoldgramIntelligenceEntry.from requires public broadcast channel with address, existing eligibility/protection/timer/spoiler checks, nonempty text <=2400 UTF-8 bytes. Discussion groups intentionally excluded in 1.0; the screenshot does not prove a regression for eligible public channel posts. A separate direct channel result appears in the screenshots but its long-press menu is not demonstrated. Advise testing a short ordinary post from the channel itself (not discussion group), and if absent, investigate eligibility reason. Telegram + archive label alone does not exclude a live eligible row. No raw screenshot content stored here. Device installation confirmed; actual analysis still unverified. UX improvement for 2.0: explicit eligibility explanation when action unavailable, rather than only hiding the action; do not loosen protections. Comments analysis remains 4.0. No code change or build triggered.
+
+## 2026-11-29 — #303 Intelligence 1.1 selection fix and subscribed-channel scope
+
+- User reproduced missing selection action on a direct channel search result in #302 (not merely discussion group) and requested analysis of channels they subscribe to regardless of public/private username. Exact rejection in the screenshot cannot be proven without runtime diagnostics: #302 hid action behind embedded-peer/username/message eligibility. Do not store screenshot or publication contents. #302 CI green but actual analysis not accepted; #301 remains general accepted rollback.
+- Candidate 20cbf554a9f20528f742d61b6db3b708f47dab54, parent #302, working HEAD verified; [CI #303](https://github.com/sviridovski/Telegram-iOS/actions/runs/46200666404) queued at verification. Two files +125/-33. Context menu offers AI selection on channel-namespace rows and explains rejection after tap (including discussion groups, archive-only, unavailable original, subscription, protection, spoiler, length, safe mode). Fresh local engine peer/message lookup verifies exact identity and broadcast membership via TelegramChannel.participationStatus == .member; no username requirement. If the selected live search row has no local original, use existing Telegram getMessagesLoadIfNecessary for that one explicitly selected ID, recheck original and peer, timeout/cancel on stale generation. No archive-text fallback, access bypass, bulk retrieval, or new login. Existing media eligibility accepts explicitly verified matching peer, retains embedded peer protection check if available and all prior message-level restrictions. Continuous source observer repeats membership/eligibility before external request; full existing consent, model/key/finance unchanged. User must have permission to share selected text from closed channels; no protected/secret/ephemeral/spoiler content. Existing eight-source and 2400 UTF-8 byte limits retained; groups/comment analysis deferred to 4.0. No automatic external transmission.
+- Exact isolated Foundation helper and fixture compiled on Linux Swift 5 and ran 20/20 assertions, including six membership/protection/group combinations. FNV UTF-16 hashes dc93ee15 and a5c104bd verified against committed source. Added CI source guards. Native UI, actual Telegram loader and DeepSeek not tested locally; root cause of specific screenshot remains unverified. No CI workflow/cache, SQLite schema, Ghost, Collector, Live Bridge, GoldAPI or plugin JS change.
+- Acceptance: after green CI test exact previously failing channel result, another subscribed open and closed ordinary channel, no username, unjoined/protected/group/archive-only and long-text rejection explanations, select/remove counter, analyze with explicit consent, references, back and cancellation. If selection still fails capture displayed reason. #303 is a targeted fix, not Intelligence 2.0. Next after acceptance: separate Goldgram dashboard tile and topic search over a user-selected subscribed eligible broadcast channel, followed by subscribed-channel comparison, eligible public-comment aggregate analysis, batching and unified center. Preserve all access restrictions; public-comment scope remains unchanged. No fixed CI numbering.

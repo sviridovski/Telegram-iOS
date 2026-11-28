@@ -338,3 +338,7 @@ Workspace registry is a bounded plugin-owned logical JSON file via existing stor
 ## AI Intelligence 1.0 — #302 candidate
 
 Native search result selection and session-local public broadcast-channel text analysis; existing .native-search AI broker, explicit preview and confirmation, account/safe-mode checks, local peer/message subscriptions and bounded structured findings with source references. Source identities stay local; no archive-only/private/ephemeral/protected/spoiler inputs, no new database, global bridge or background transmission. Scope limits and acceptance criteria in AI_COMMANDER_3_PLAN.md. CI/device validation pending at 2083e4680380e3c0d1d385db531cb23131f0b8a3.
+
+## AI Intelligence 1.1 — #303 candidate
+
+Subscription-based broadcast-channel eligibility replaces public username condition. Explicit per-row selection resolves current local engine peer and original, may request the one selected message through existing Telegram loader, and reports rejection reasons. Preserve membership, protection, expiry, spoiler and existing account/consent/finance checks; no archive fallback or new persistent schema. Closed ordinary subscribed channels supported only for permitted selected text with consent. Details and pending checks in AI_COMMANDER_3_PLAN.md.
