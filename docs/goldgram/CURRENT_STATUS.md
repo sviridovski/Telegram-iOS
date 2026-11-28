@@ -1,6 +1,6 @@
 # CURRENT_STATUS — verified checkpoint
 
-  > **2026-11-29 local user date — #302 CI green, device acceptance pending; Intelligence 1.0–6.0 roadmap approved.** Start with [START_HERE.md](./START_HERE.md).
+  > **2026-11-29 local user date — #302 CI green, installed; selection/analysis not yet verified; Intelligence 1.0–6.0 roadmap approved.** Start with [START_HERE.md](./START_HERE.md).
 
 ## P0 development priority (user-approved 2026-11-25)
 
@@ -15,7 +15,7 @@
 | Feature branch | `gold-next-243-author-search` |
 | HEAD | `2083e4680380e3c0d1d385db531cb23131f0b8a3` (#302 AI Intelligence 1.0), CI success, device acceptance pending |
 | Last green CI | [#302](https://github.com/sviridovski/Telegram-iOS/actions/runs/46196745862), success, 29m52s, IPA 15284841443 unexpired |
-| Last installed | #301, user reports all works; individual test scenarios not separately demonstrated. |
+| Last installed | #302, AI Intelligence button visible; discussion row selection unavailable by design; channel selection and real analysis pending. |
 | Failed candidate | #289 native preflight test_goldgram_ai.py:56 stale string assertion after refactor; #288 missing sample ui.read fixed in #289; #287 failure not separately diagnosed. |
 | Next task | Verify #302 on iPhone; Intelligence 2.0 standalone Goldgram tile + Channel → 3.0 Compare → 4.0 Comments → 5.0 Deep Analysis → 6.0 Center, then Archive Reliability 2.0 and Semantic. |
 | Recovery | #301 `30d719bbc4e1bfac2fa3b3bb3ac7fc3c661ff667` generally accepted; #300 and #299 earlier checkpoints. Historical archive limitations remain. |
@@ -770,3 +770,7 @@ User approves original AI Commander 3.0 proposal and requests usage statistics, 
 ## 2026-11-29 — standalone AI Intelligence tile in Goldgram
 
 - User requested moving AI Intelligence into its own tile in the main Goldgram section. Add this entry point with Channel Intelligence 2.0, rather than waiting until 6.0. Keep the existing search-result selection and quick entry from expanded search. Design a standalone tiled landing screen with currently implemented analysis modes, model/finance access via the existing native-search configuration, and clear entry to source selection. Later versions add channel comparison, public comment analysis and large-volume analysis to the same landing screen; unavailable workflows must not appear operational. Preserve existing dashboard tile ordering, visibility/pinning and customization; inspect actual implementation before allocating a stable new tile ID. No migration that resets existing preferences, no second database, credentials or background requests. Verify both entry paths, back navigation, selection isolation, light/dark appearance and dashboard customization on device. This is a plan change only; #302 remains green, device acceptance pending, #301 rollback. No code change or CI run.
+
+## 2026-11-29 — #302 device feedback: AI selection absent on discussion result
+
+- User installed #302 and screenshots show the Intelligence counter/button and its empty-selection instruction, and a long-press menu on a linked discussion-group search result without an AI selection action. Code verified at 2083e4680380e3c0d1d385db531cb23131f0b8a3: intelligenceEligible requires current account, AI enabled, live remote row with rendered peer, and GoldgramIntelligenceEntry.from requires public broadcast channel with address, existing eligibility/protection/timer/spoiler checks, nonempty text <=2400 UTF-8 bytes. Discussion groups intentionally excluded in 1.0; the screenshot does not prove a regression for eligible public channel posts. A separate direct channel result appears in the screenshots but its long-press menu is not demonstrated. Advise testing a short ordinary post from the channel itself (not discussion group), and if absent, investigate eligibility reason. Telegram + archive label alone does not exclude a live eligible row. No raw screenshot content stored here. Device installation confirmed; actual analysis still unverified. UX improvement for 2.0: explicit eligibility explanation when action unavailable, rather than only hiding the action; do not loosen protections. Comments analysis remains 4.0. No code change or build triggered.
