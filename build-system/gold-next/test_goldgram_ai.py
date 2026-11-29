@@ -445,3 +445,43 @@ entry = search.split("private struct GoldgramIntelligenceEntry:",1)[1].split("pr
 assert "addressName" not in entry
 assert "GoldgramMediaEntry.eligible(message,verifiedPeer:peer)" in entry
 assert "raw.isCopyProtected()" in entry
+
+
+# Deep search: fair per-dialog / per-term pagination and resumable cursor.
+deep = search.split("// BEGIN GOLDGRAM_DEEP_SEARCH_V1\n",1)[1].split("// END GOLDGRAM_DEEP_SEARCH_V1",1)[0]
+fixture = r'''
+private var q = GoldgramDeepSearchQueue<Int,String>()
+q.start(peers:[2,1,2],terms:2)
+precondition(q.total == 4 && q.remaining == 4)
+precondition(q.next?.peer == 2 && q.next?.term == 0 && q.next?.cursor == nil)
+q.advance(nextCursor:"p2t0",completed:false,limited:false)
+precondition(q.next?.peer == 2 && q.next?.term == 1 && q.finished == 0)
+q.advance(nextCursor:nil,completed:true,limited:false)
+precondition(q.next?.peer == 1 && q.next?.term == 0 && q.finished == 1)
+q.advance(nextCursor:nil,completed:false,limited:true)
+precondition(q.limited == 1 && q.finished == 2)
+q.advance(nextCursor:nil,completed:true,limited:false)
+precondition(q.next?.peer == 2 && q.next?.term == 0 && q.next?.page == 1 && q.next?.cursor == "p2t0")
+q.advance(nextCursor:nil,completed:true,limited:false)
+precondition(q.next == nil && q.remaining == 0 && q.finished == 4)
+q.start(peers:Array(1...2000),terms:2)
+for _ in 0..<3999 { q.advance(nextCursor:nil,completed:true,limited:false) }
+precondition(q.remaining == 1 && q.finished == 3999 && q.next?.peer == 2000 && q.next?.term == 1)
+q.advance(nextCursor:nil,completed:true,limited:false)
+precondition(q.remaining == 0 && q.finished == q.total)
+q.start(peers:[1],terms:0)
+precondition(q.next == nil && q.total == 0)
+print("Deep search queue: 10 checks passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\n"+deep+fixture)
+    subprocess.run(["swift",str(path)],check=True,timeout=90)
+assert "deepQueue.start(peers:deepPeers,terms:queryTerms.count)" in search
+assert "query:queryTerms[job.term],state:job.cursor" in search
+assert "deepBatchLimit = 120" in search
+assert "deepPageLimit = 50" in search
+assert "self.deepSerial == serial" in search
+assert "self.deepQueue.advance(nextCursor:nextState" in search
+assert "pauseDeepForBackground" in search
+assert "allowed.contains(job.peer)" in search

@@ -1748,6 +1748,45 @@ private final class GoldgramIntelligenceScreen: UIViewController {
     }
 }
 
+// BEGIN GOLDGRAM_DEEP_SEARCH_V1
+// Round-robin per-dialog/per-term cursors. A pause does not consume the current job.
+private struct GoldgramDeepSearchQueue<Peer:Hashable, Cursor> {
+    struct Job {
+        let peer:Peer
+        let term:Int
+        let page:Int
+        let cursor:Cursor?
+    }
+    private var jobs:[Job] = []
+    private var head = 0
+    private(set) var total = 0
+    private(set) var finished = 0
+    private(set) var limited = 0
+    var next:Job? { head < jobs.count ? jobs[head] : nil }
+    var remaining:Int { jobs.count-head }
+    mutating func start(peers:[Peer],terms:Int) {
+        self = Self()
+        guard terms > 0 else { return }
+        var seen = Set<Peer>()
+        for peer in peers where seen.insert(peer).inserted {
+            for term in 0..<terms { jobs.append(Job(peer:peer,term:term,page:0,cursor:nil)) }
+        }
+        total = jobs.count
+    }
+    mutating func advance(nextCursor:Cursor?,completed:Bool,limited:Bool) {
+        guard let current = next else { return }
+        head += 1
+        if !completed && !limited, let nextCursor {
+            jobs.append(Job(peer:current.peer,term:current.term,page:current.page+1,cursor:nextCursor))
+        } else {
+            finished += 1
+            if limited || !completed { self.limited += 1 }
+        }
+        if head >= 1024 && head*2 >= jobs.count { jobs.removeFirst(head); head = 0 }
+    }
+}
+// END GOLDGRAM_DEEP_SEARCH_V1
+
 private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearchBarDelegate {
     private let context: AccountContext
     private var chosenChat: EnginePeer.Id?
@@ -1786,6 +1825,21 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
     private var term = ""
     private let morphology = UISwitch()
     private let stopButton = UIButton(type:.system)
+    private let deepButton = UIButton(type:.system)
+    private let deepTask = MetaDisposable()
+    private var deepQueue = GoldgramDeepSearchQueue<EnginePeer.Id,SearchMessagesState>()
+    private var deepPeers:[EnginePeer.Id] = []
+    private var deepPrepared = false
+    private var deepStarted = false
+    private var deepRunning = false
+    private var deepSerial = 0
+    private var deepBatchRequests = 0
+    private var deepAllRequests = 0
+    private let deepBatchLimit = 120
+    private let deepPageLimit = 50
+    private var deepCanContinue:Bool {
+        deepPrepared && !remoteBusy && remoteRows.count < maxResults && (!deepStarted || deepQueue.remaining > 0)
+    }
     private let intelligenceButton = UIButton(type:.system)
     private var intelligenceIDs:[EngineMessage.Id] = []
     private let intelligenceCheck = MetaDisposable()
@@ -1836,7 +1890,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
     required init?(coder: NSCoder) { return nil }
     deinit {
         NotificationCenter.default.removeObserver(self)
-        dialogs.dispose(); global.dispose(); intelligenceCheck.dispose(); for task in running.values { task.dispose() }
+        dialogs.dispose(); global.dispose(); deepTask.dispose(); intelligenceCheck.dispose(); for task in running.values { task.dispose() }
     }
 
     private var accountId: Int64 { context.account.peerId.id._internalGetInt64Value() }
@@ -1890,6 +1944,11 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         stopButton.setTitle("Остановить поиск",for:.normal); stopButton.isEnabled = false
         stopButton.addTarget(self,action:#selector(stopSearch),for:.touchUpInside)
         stopButton.heightAnchor.constraint(greaterThanOrEqualToConstant:44).isActive = true
+        deepButton.setTitle("Углубить поиск по диалогам",for:.normal)
+        deepButton.backgroundColor = .secondarySystemGroupedBackground; deepButton.layer.cornerRadius = 12
+        deepButton.titleLabel?.numberOfLines = 0; deepButton.titleLabel?.textAlignment = .center
+        deepButton.heightAnchor.constraint(greaterThanOrEqualToConstant:44).isActive = true
+        deepButton.addTarget(self,action:#selector(startDeepSearch),for:.touchUpInside); deepButton.isEnabled = false
         intelligenceButton.setTitle("✦ AI Intelligence · 0",for:.normal)
         intelligenceButton.backgroundColor = .secondarySystemGroupedBackground; intelligenceButton.layer.cornerRadius = 12
         intelligenceButton.heightAnchor.constraint(greaterThanOrEqualToConstant:44).isActive = true
@@ -1900,13 +1959,13 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         note.font = .preferredFont(forTextStyle: .footnote)
         note.textColor = .secondaryLabel
         note.numberOfLines = 0
-        note.text = "Слова через | — любое совпадение. Словоформы: ограниченная поддержка русских существительных. Дата — время отправки. Тип вложений — только Telegram. Сортировка по загруженным результатам."
+        note.text = "Слова через | — любое совпадение. Словоформы: ограниченная поддержка русских существительных. Дата — время отправки. Тип вложений — только Telegram. Сортировка по загруженным результатам. Углубить поиск — отдельно проверить доступные диалоги, с продолжением порциями."
         info.numberOfLines = 0
         info.textColor = .secondaryLabel
         info.font = .preferredFont(forTextStyle: .footnote)
         info.text = "Введите текст или выберите автора, диалог либо период."
         let stack = UIStackView(arrangedSubviews: [ai, source, input, formRow, authorButton, dialogButton, period,
-            dateButton, mediaButton, event, sort, presetsButton, actions, stopButton, intelligenceButton, note, info])
+            dateButton, mediaButton, event, sort, presetsButton, actions, deepButton, stopButton, intelligenceButton, note, info])
         stack.axis = .vertical
         stack.spacing = 7
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -1930,6 +1989,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         updateButtons()
         NotificationCenter.default.addObserver(self, selector: #selector(archiveChanged(_:)),
             name: Notification.Name("GoldgramArchiveChanged"), object: nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(pauseDeepForBackground),name:UIApplication.didEnterBackgroundNotification,object:nil)
     }
 
     override func viewDidLayoutSubviews() {
@@ -1962,6 +2022,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        if deepRunning { pauseDeepSearch("Пауза: экран поиска закрыт") }
         if !handingOff && (isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true) {
             cancelWork()
         }
@@ -2195,6 +2256,9 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
     }
     private func cancelWork() {
         cancelIntelligenceCheck()
+        deepSerial += 1; deepTask.set(nil); deepRunning = false; deepPrepared = false; deepStarted = false
+        deepQueue = GoldgramDeepSearchQueue<EnginePeer.Id,SearchMessagesState>(); deepPeers.removeAll(); deepButton.isEnabled = false
+        deepBatchRequests = 0; deepAllRequests = 0
         generation += 1
         dialogs.set(nil); global.set(nil)
         for task in running.values { task.dispose() }
@@ -2244,6 +2308,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             remoteBusy = true; remoteStatus = "Telegram: поиск…"
             if let peer = requestedChat {
                 allowed = [peer]; total = 1; pending = [peer]
+                deepPeers = [peer]; deepPrepared = true
                 if let chosenChatName { titles[peer] = chosenChatName }
                 pump(token)
             } else { loadDialogs(token) }
@@ -2272,17 +2337,17 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             for item in a.items + b.items {
                 guard case let .chatList(id) = item.id, let peer = item.renderedPeer.peer,
                       GoldgramUnifiedIdentity.sources(id) != nil else { continue }
-                if self.allowed.insert(id).inserted { self.pending.append(id) }
+                if self.allowed.insert(id).inserted { self.pending.append(id); self.deepPeers.append(id) }
                 self.titles[id] = peer.compactDisplayTitle
             }
-            self.total = self.pending.count
+            self.total = self.pending.count; self.deepPrepared = !self.deepPeers.isEmpty
             if self.requestedAuthor == nil && (!self.remoteTerm.isEmpty || self.requestedMedia != 0) {
                 self.pending.removeAll()
                 self.scanGlobal(page: 0, state: nil, token: token)
             } else { self.pump(token) }
         }))
     }
-    private func collect(_ raw: [EngineMessage], token: Int) {
+    private func collect(_ raw: [EngineMessage], token: Int, rebuildNow:Bool = true) {
         guard generation == token, accountOK else { return }
         for message in raw {
             guard message.id.namespace == Namespaces.Message.Cloud, allowed.contains(message.id.peerId),
@@ -2293,7 +2358,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             if remoteRows.count >= maxResults && remoteRows[message.id] == nil { partial = true; break }
             remoteRows[message.id] = message
         }
-        rebuild()
+        if rebuildNow { rebuild() }
     }
     private var mediaTags: EngineMessage.Tags? {
         switch requestedMedia {
@@ -2320,7 +2385,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         globalPage = -1
         if remoteIndex + 1 >= queryTerms.count || remoteRows.count >= maxResults {
             if remoteIndex + 1 < queryTerms.count { partial = true }
-            remoteBusy = false; remoteStatus = "Telegram: \(remoteRows.count) совпадений"; updateStatus(); return
+            remoteBusy = false; remoteStatus = "Telegram: \(remoteRows.count) совпадений"; rebuild(); updateStatus(); return
         }
         remoteIndex += 1; checked = 0; remoteRequests = 0
         if requestedChat == nil && requestedAuthor == nil && (!remoteTerm.isEmpty || requestedMedia != 0) {
@@ -2400,6 +2465,71 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
                     self.running.removeValue(forKey: peer)?.dispose()
                     self.checked += 1; self.pump(token)
                 } else { self.scanPeer(peer, page: page + 1, state: nextState, token: token, disposable: disposable) }
+            }
+        }))
+    }
+
+    private var deepActive:Bool {
+        accountOK && !handingOff && navigationController?.topViewController === self &&
+        viewIfLoaded?.window != nil && UIApplication.shared.applicationState == .active
+    }
+    @objc private func pauseDeepForBackground() {
+        if deepRunning { pauseDeepSearch("Пауза: приложение в фоне") }
+    }
+    @objc private func startDeepSearch() {
+        guard deepCanContinue,deepActive else { return }
+        if !deepStarted {
+            deepQueue.start(peers:deepPeers,terms:queryTerms.count)
+            deepStarted = true
+        }
+        guard deepQueue.next != nil else { updateStatus(); return }
+        deepRunning = true; remoteBusy = true; deepBatchRequests = 0
+        deepSerial += 1; rebuild(); updateDeepStatus("поиск…")
+        runDeepPage(generation,serial:deepSerial)
+    }
+    private func updateDeepStatus(_ detail:String) {
+        remoteStatus = "Telegram: \(remoteRows.count) · глубокий поиск: \(deepQueue.finished)/\(deepQueue.total) пар диалог/запрос · \(deepAllRequests) страниц · "+detail
+        if deepQueue.limited > 0 { remoteStatus += " · ограничено: \(deepQueue.limited)" }
+        updateStatus()
+    }
+    private func pauseDeepSearch(_ reason:String) {
+        deepSerial += 1; deepTask.set(nil); deepRunning = false; remoteBusy = false
+        rebuild(); updateDeepStatus(reason)
+    }
+    private func runDeepPage(_ token:Int,serial:Int) {
+        guard generation == token,deepSerial == serial,deepRunning else { return }
+        guard deepActive else { pauseDeepSearch("Пауза: вернитесь к поиску"); return }
+        guard remoteRows.count < maxResults else { partial = true; pauseDeepSearch("Лимит результатов 5000"); return }
+        guard let job = deepQueue.next else {
+            if deepQueue.limited > 0 { partial = true }
+            pauseDeepSearch("Обход завершён; полнота индекса Telegram не гарантируется"); return
+        }
+        guard deepBatchRequests < deepBatchLimit else { pauseDeepSearch("Порция завершена. Нажмите «Продолжить глубокий поиск»."); return }
+        guard allowed.contains(job.peer),queryTerms.indices.contains(job.term) else { partial = true; pauseDeepSearch("Область поиска изменилась"); return }
+        deepBatchRequests += 1; deepAllRequests += 1
+        let request = deepAllRequests
+        let location:SearchMessagesLocation = .peer(peerId:job.peer,fromId:requestedAuthor,tags:mediaTags,
+            reactions:nil,threadId:nil,minDate:since,maxDate:until)
+        let signal = context.engine.messages.searchMessages(location:location,query:queryTerms[job.term],state:job.cursor,limit:100)
+            |> take(1) |> deliverOnMainQueue
+        // Only one request in flight; keep its cursor on timeout/pause.
+        DispatchQueue.main.asyncAfter(deadline:.now()+30) { [weak self] in
+            guard let self,self.generation == token,self.deepSerial == serial,self.deepRunning,self.deepAllRequests == request else { return }
+            self.partial = true; self.pauseDeepSearch("Тайм-аут Telegram. Можно продолжить с той же страницы.")
+        }
+        deepTask.set(signal.start(next:{ [weak self] result,nextState in
+            DispatchQueue.main.async { [weak self] in
+                guard let self,self.generation == token,self.deepSerial == serial,self.deepRunning,self.deepAllRequests == request else { return }
+                guard self.deepActive else { self.pauseDeepSearch("Пауза: вернитесь к поиску"); return }
+                self.collect(result.messages.map { EngineMessage($0) },token:token,rebuildNow:false)
+                let limited = !result.completed && (job.page+1 >= self.deepPageLimit || job.cursor == nextState)
+                self.deepQueue.advance(nextCursor:nextState,completed:result.completed,limited:limited)
+                if limited { self.partial = true }
+                // Invalidate this request's timer before scheduling the next request.
+                self.deepSerial += 1
+                let nextSerial = self.deepSerial
+                if self.deepBatchRequests % 5 == 0 || self.deepQueue.remaining == 0 { self.rebuild(); self.updateDeepStatus("поиск…") }
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in self?.runDeepPage(token,serial:nextSerial) }
             }
         }))
     }
@@ -2490,11 +2620,13 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
     }
     private func updateStatus() {
         let text = [remoteStatus, localStatus].filter { !$0.isEmpty }.joined(separator: "\n")
-        let warning = partial ? "\nЛимит страниц/диалогов или сетевой сбой: выдача неполная." : ""
+        let warning = partial ? "\nЛимит страниц/диалогов или сетевой сбой: выдача может быть неполной." : ""
         let network = remoteStatus.isEmpty || remoteBusy ? "" : "\nTelegramEngine может использовать локальный индекс при сетевых сбоях; выдача не гарантирует доступность сообщения на сервере."
         let progress = queryTerms.count > 1 && remoteBusy ? "\nЗапрос \(remoteIndex+1)/\(queryTerms.count)" : ""
         info.text = "\(text)\nВсего: \(order.count) · Telegram: \(remoteRows.count) · Архив: \(localRows.count)" + progress + warning + network
-        stopButton.isEnabled = remoteBusy || localBusy || localMore
+        stopButton.isEnabled = remoteBusy || localBusy || localMore || (deepStarted && deepQueue.remaining > 0 && deepPrepared)
+        deepButton.isEnabled = deepCanContinue
+        deepButton.setTitle(deepRunning ? "Глубокий поиск…" : deepStarted ? (deepQueue.remaining > 0 ? "Продолжить глубокий поиск" : "Обход диалогов завершён") : "Углубить поиск по диалогам",for:.normal)
         view.setNeedsLayout()
     }
     private func name(_ id: EngineMessage.Id) -> String {
@@ -2506,7 +2638,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             (row["latestText"] as? String) ?? "Содержимое не получено"
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        accountOK ? max(1, order.count + (localMore ? 1 : 0)) : 1
+        accountOK ? max(1, order.count + (localMore ? 1 : 0) + (deepCanContinue ? 1 : 0)) : 1
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
@@ -2534,8 +2666,11 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
                 attributed.addAttributes([.backgroundColor:UIColor.systemYellow.withAlphaComponent(0.55),.foregroundColor:UIColor.label],range:range)
             }
             return resultCard(title:cell.textLabel?.text ?? "",body:attributed,selected:intelligenceIDs.contains(id))
-        } else if localMore {
+        } else if localMore && indexPath.row == order.count {
             cell.textLabel?.text = localBusy ? "Загрузка архива…" : "Загрузить ещё из архива"
+        } else if deepCanContinue {
+            cell.textLabel?.text = deepStarted ? "Продолжить глубокий поиск" : "Углубить поиск по диалогам"
+            cell.textLabel?.textColor = .systemOrange; cell.accessoryType = .disclosureIndicator
         } else {
             cell.textLabel?.text = remoteBusy || localBusy ? "Поиск продолжается…" : "Нет результатов"
             cell.selectionStyle = .none
@@ -2559,7 +2694,8 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         tableView.deselectRow(at: indexPath, animated: true)
         guard accountOK else { return }
         guard order.indices.contains(indexPath.row) else {
-            if localMore { fetchArchive(generation); updateStatus() }
+            if localMore && indexPath.row == order.count { fetchArchive(generation); updateStatus() }
+            else if deepCanContinue { startDeepSearch() }
             return
         }
         let id = order[indexPath.row]
