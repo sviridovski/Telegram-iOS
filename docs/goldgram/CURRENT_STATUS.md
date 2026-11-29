@@ -1,6 +1,6 @@
 # CURRENT_STATUS — verified checkpoint
 
-  > **2026-11-29 local user date — #304 partial device feedback; #305 deep search UI/coverage candidate CI running.** Start with [START_HERE.md](./START_HERE.md).
+  > **2026-11-29 local user date — #304 partial device feedback; #305 deep search UI/coverage CI green; device test pending.** Start with [START_HERE.md](./START_HERE.md).
 
 ## P0 development priority (user-approved 2026-11-25)
 
@@ -13,11 +13,11 @@
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `82368e763331fb39409a0370a5b730338c2dbf53` (#305 Deep Search UI/coverage), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46208374220) in_progress |
-| Last green CI | [#304](https://github.com/sviridovski/Telegram-iOS/actions/runs/46204680373), success, 32m17s, IPA 15288526167 |
+| HEAD | `82368e763331fb39409a0370a5b730338c2dbf53` (#305 Deep Search UI/coverage), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46208374220) success |
+| Last green CI | [#305](https://github.com/sviridovski/Telegram-iOS/actions/runs/46208374220), success, 23m42s (run_started_at→updated_at), IPA 15289281591 |
 | Last installed | #304; partial deep coverage and mockup mismatch reported; #303 last accepted. |
 | Failed candidate | #289 native preflight test_goldgram_ai.py:56 stale string assertion after refactor; #288 missing sample ui.read fixed in #289; #287 failure not separately diagnosed. |
-| Next task | Verify #305 tiles, term-first coverage, progress and resume on iPhone, investigate remaining index gaps if needed; then standalone tile + Channel Intelligence 2.0. |
+| Next task | Install #305 and verify tiles, term-first coverage, progress and resume on iPhone, investigate remaining index gaps if needed; then standalone tile + Channel Intelligence 2.0. |
 | Recovery | #303 `20cbf554a9f20528f742d61b6db3b708f47dab54` accepted in demonstrated scenarios; #301 previous fallback. |
 
 ## #252 corrections retained in #253
@@ -795,3 +795,9 @@ User approves original AI Commander 3.0 proposal and requests usage statistics, 
 - Candidate #305 82368e763331fb39409a0370a5b730338c2dbf53, parent #304, verified branch HEAD; [CI #305](https://github.com/sviridovski/Telegram-iOS/actions/runs/46208374220) in_progress at check, two files +106/-39. Actual UIKit two-column quick/deep tiles with gold SF symbols, rounded backgrounds, accessibility vertical layout, real UIProgressView and distinct first-page primary-term coverage, terminal dialog/term pair count, percent and new Telegram-result count since deep start. AI Intelligence entry styled as tile too. Existing filters and result cards retained; whole-screen design not claimed identical to mockup. Deep tile directly starts a new search with quick warm-up then explicit deep continuation, or resumes existing results; running tile pauses without losing queue, stop terminates, foreground-only, no background continuation. First-page tasks ordered term-major across available peers (base term first), then variants, deeper pages round-robin appended. This improves early breadth for multi-term queries, not mathematical completeness after full queue. Manual batch cap increased 120→480 with one request in flight and slower 0.75s spacing (previous 0.35s); timeout pauses rather than bypassing server limits. Existing 50-page/term-peer and 5000 Telegram result caps, available dialog snapshot, actual match/filter/dedup, account guards, archive behavior unchanged. Progress counts terminal limited pairs separately; first-page count is not all-history coverage. No new AI upload, access bypass, storage, Ghost, Collector, Live Bridge, GoldAPI or CI workflow/cache changes.
 - Isolated queue/fixture compiled locally via Linux swiftc -swift-version 5, 13/13 actual assertions passed including synthetic 382×9 case: first 120 requests cover 120 unique primary-term peer first pages, after 382 first pages proceeds to next term; compaction and cursor tests retained. Exact FNV hashes 92135c25 and d5c7587f verified against committed source. Native iOS compile/UI, Telegram coverage and request timing not yet device tested. Do not guarantee more results or a full scan.
 - Acceptance: install after green #305, verify actual quick/deep tiles and progress, same query/date/sources and word-form setting in both modes, compare initial and additional result counts, verify first-page coverage, pause/resume, background pause, new filter reset, no duplicates and AI regression. User can choose a specific dialog or disable word forms to diagnose index coverage. If still sparse after broad coverage, investigate underlying Telegram search response/local fallback and per-dialog known-message control case rather than increase limits blindly. Then standalone Goldgram tile + Channel Intelligence 2.0 as approved; comparison/comments/batching/center follow. CI 15–20 min target remains open.
+
+
+## #305 — CI success checkpoint (2026-11-29)
+
+- GitHub Actions run [#305](https://github.com/sviridovski/Telegram-iOS/actions/runs/46208374220), exact source SHA `82368e763331fb39409a0370a5b730338c2dbf53`: completed/success; mx, native, build all success. API run_started_at 00:51:07Z → updated_at 01:14:49Z = 23m42s; native job 21m14s, mx 46s, build 2m22s. IPA artifact 15289281591 (Swiftgram-13.2-gold-next-Mx-1.0.0), not expired. No cache-hit claim without logs.
+- Device acceptance remains pending; #304 last known installed and #303 last accepted in demonstrated scenarios. Next: install #305, test actual tiles/progress, compare quick/deep on identical query/filters, coverage and pause/resume, AI. If sparse, diagnose native Telegram search on known message before further limit increases. Channel Intelligence 2.0 follows acceptance. No source, workflow, SQLite, Ghost, Collector or Bridge changes in this checkpoint; no build requested for docs.
