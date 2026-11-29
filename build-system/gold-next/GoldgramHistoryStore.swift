@@ -2815,18 +2815,21 @@ fileprivate extension GoldgramHistoryStore {
                     if try lastSavedRevision(db: db, peerId: peer, messageId: id, peerKind: kind) == nil, let baseline {
                         try archiveSQL("INSERT INTO revisions(peer_kind,peer_id,message_id,version_index,observed_at,revision_provenance,content) VALUES(?,?,?,0,?,?,?);", db: db, ints: scope + [now,known ? 1 : 2], text: baseline)
                     }
+                    let source = event == 2 && retained ? "goldgram_native_retained_v1" : event == 1 ? "goldgram_native_live_v2" : "goldgram_native_v1"
+                    var duplicateEdit = false
+                    // Claim the edit in this transaction before appending a revision.
+                    // A Postbox handoff may retry after COMMIT but before its acknowledgement.
+                    if event != 0 {
+                        try archiveSQL("INSERT OR IGNORE INTO events(peer_kind,peer_id,message_id,event_kind,source,server_time,observed_at,event_key) VALUES(?,?,?,?, '\(source)',NULLIF(?,0),?,?);", db: db, ints: scope + [Int64(event),edited,now], text: key)
+                        duplicateEdit = event == 1 && sqlite3_changes(db) == 0
+                    }
                     let last = try lastSavedRevision(db: db, peerId: peer, messageId: id, peerKind: kind)
                     // A delete receipt with no native body must never replace
                     // text already saved by an earlier observation in SQLite.
-                    let hasContent = !baselineOnly && (event != 2 || retained)
+                    let hasContent = !baselineOnly && !duplicateEdit && (event != 2 || retained)
                     if hasContent && last?.text != content {
                         guard last?.index != Int64.max else { throw StorageError.sqlite(SQLITE_TOOBIG) }
                         try archiveSQL("INSERT INTO revisions(peer_kind,peer_id,message_id,version_index,observed_at,server_edit_at,revision_provenance,content) VALUES(?,?,?,?,?,NULLIF(?,0),3,?);", db: db, ints: scope + [(last?.index ?? -1)+1,now,edited], text: content)
-                    }
-                    let source = event == 2 && retained ? "goldgram_native_retained_v1" : event == 1 ? "goldgram_native_live_v2" : "goldgram_native_v1"
-                    // source is a fixed enum above, never a user-supplied SQL fragment.
-                    if event != 0 {
-                        try archiveSQL("INSERT OR IGNORE INTO events(peer_kind,peer_id,message_id,event_kind,source,server_time,observed_at,event_key) VALUES(?,?,?,?, '\(source)',NULLIF(?,0),?,?);", db: db, ints: scope + [Int64(event),edited,now], text: key)
                     }
                     if event == 0 && known && baseline != nil {
                         try recordAttempt(db: db, token: payload["evidenceAttempt"] as? String,

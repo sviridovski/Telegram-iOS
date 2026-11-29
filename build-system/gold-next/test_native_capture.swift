@@ -282,6 +282,26 @@ struct NativeCaptureFixture {
         precondition(row("SELECT content FROM revisions WHERE message_id=1503 ORDER BY version_index DESC LIMIT 1") == ["После правки"])
         precondition(!FileManager.default.fileExists(atPath: pending.path))
 
+        // Replay the first edit after a later one, as a timed-out Postbox
+        // handoff can do. A genuinely new return to the same text still counts.
+        try send(1503, event: 1, text: "Вторая правка", before: "После правки")
+        precondition(goldgramFlushCaptureV1() == 1)
+        try send(1503, event: 1, text: "После правки")
+        precondition(goldgramFlushCaptureV1() == 1)
+        precondition(row("SELECT COUNT(*) FROM events WHERE message_id=1503 AND event_kind=1") == ["2"])
+        precondition(row("SELECT COUNT(*) FROM revisions WHERE message_id=1503") == ["3"])
+        precondition(row("SELECT content FROM revisions WHERE message_id=1503 ORDER BY version_index DESC LIMIT 1") == ["Вторая правка"])
+        precondition(sqlite3_exec(db, "CREATE TRIGGER fixture_edit_fail BEFORE INSERT ON revisions WHEN NEW.message_id=1503 BEGIN SELECT RAISE(ABORT, 'fixture'); END;", nil, nil, nil) == SQLITE_OK)
+        try send(1503, event: 1, text: "После правки", before: "Вторая правка")
+        precondition(goldgramFlushCaptureV1() == 0)
+        precondition(row("SELECT COUNT(*) FROM events WHERE message_id=1503 AND event_kind=1") == ["2"])
+        precondition(sqlite3_exec(db, "DROP TRIGGER fixture_edit_fail;", nil, nil, nil) == SQLITE_OK)
+        try send(1503, event: 1, text: "После правки", before: "Вторая правка")
+        precondition(goldgramFlushCaptureV1() == 1)
+        precondition(row("SELECT COUNT(*) FROM events WHERE message_id=1503 AND event_kind=1") == ["3"])
+        precondition(row("SELECT COUNT(*) FROM revisions WHERE message_id=1503") == ["4"])
+        precondition(row("SELECT content FROM revisions WHERE message_id=1503 ORDER BY version_index DESC LIMIT 1") == ["После правки"])
+
         // #203: production writer triggers maintain an exact, materialized
         // projection IN THE SAME SQLite. Neither a second DB nor a JSON cache.
         precondition(row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='goldgram_ui_fast_rows_v1'") == ["1"],
