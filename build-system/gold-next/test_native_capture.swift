@@ -8,6 +8,40 @@ import Darwin
 @main
 struct NativeCaptureFixture {
     static func main() throws {
+        // P0: actual production scope, real SQLite and cancelled fence.
+        precondition(GoldgramSQLiteLease.perform { lease -> Bool in
+            var pointer:OpaquePointer?
+            precondition(sqlite3_open(":memory:",&pointer) == SQLITE_OK)
+            let db = pointer!
+            lease.attach(db)
+            precondition(lease.configureBusy(db,fast:true) == SQLITE_OK)
+            precondition(GoldgramSQLiteLease.current === lease)
+            precondition(GoldgramSQLiteLease.perform { $0 === lease } == true)
+            precondition(sqlite3_exec(db,"CREATE TABLE p0(v INTEGER); BEGIN IMMEDIATE; INSERT INTO p0 VALUES(1);",nil,nil,nil) == SQLITE_OK)
+            lease.expire()
+            lease.expire()
+            precondition(lease.cancelled)
+            precondition(GoldgramSQLiteLease.perform { _ in true } == nil)
+            let rc = sqlite3_exec(db,"WITH RECURSIVE r(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM r WHERE x<100000) SELECT sum(x) FROM r;",nil,nil,nil)
+            precondition(rc == SQLITE_INTERRUPT)
+            lease.detach(db)
+            if sqlite3_get_autocommit(db) == 0 {
+                precondition(sqlite3_exec(db,"ROLLBACK;",nil,nil,nil) == SQLITE_OK)
+            }
+            var stmt:OpaquePointer?
+            precondition(sqlite3_prepare_v2(db,"SELECT COUNT(*) FROM p0;",-1,&stmt,nil) == SQLITE_OK)
+            precondition(sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int(stmt,0) == 0)
+            sqlite3_finalize(stmt)
+            precondition(sqlite3_close(db) == SQLITE_OK)
+            return true
+        } == true)
+        precondition(GoldgramSQLiteLease.current == nil)
+        let timeoutFence = GoldgramSQLiteFence()
+        precondition(timeoutFence.wait(until:.now()) == 0)
+        timeoutFence.complete { fatalError("late fence must not acknowledge or clear error") }
+        let goodFence = GoldgramSQLiteFence()
+        goodFence.complete { 1 }
+        precondition(goodFence.wait(until:.now() + .seconds(1)) == 1)
         // #227: deterministic route choice, shared cursor, one poll at a time.
         precondition(GoldgramLiveRoutePolicy.selectedHost(
             wifi: true, localHost: "192.168.1.102", now: 1_000, localRetryAt: 0)
@@ -208,7 +242,15 @@ struct NativeCaptureFixture {
             precondition(sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK)
         }
         precondition(entered.wait(timeout: .now() + 5) == .success)
+        // Committed original lookup must not enqueue behind the blocked
+        // writer. This also proves it reads only committed WAL state.
+        let beforeLookup = ProcessInfo.processInfo.systemUptime
+        let committed = goldgramReadOriginalV1(account,2,99,1)
+        precondition(committed != nil)
+        if let committed { free(committed) }
+        precondition(ProcessInfo.processInfo.systemUptime-beforeLookup < 2)
         goldgramArchiveAdmissionV1(-1)
+        precondition(goldgramReadOriginalV1(account,2,99,1) == nil)
         try send(1503, event: 0, text: "До блокировки", known: true)
         release.signal()
         precondition(goldgramFlushCaptureV1() == 0)
@@ -220,6 +262,7 @@ struct NativeCaptureFixture {
         precondition(goldgramFlushCaptureV1() == 1)
         precondition(row("SELECT original_text FROM messages WHERE message_id=1503") == ["До блокировки"])
         precondition(!FileManager.default.fileExists(atPath: pending.path))
+        precondition(goldgramHasOriginalV1(account,2,99,1503) == 1)
         // Crash between commit and unlink: only the file survives; idempotent
         // replay must preserve the newer revision and acknowledge the spool.
         try send(1503, event: 1, text: "После правки")

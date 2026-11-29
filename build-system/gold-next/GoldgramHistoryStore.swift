@@ -10,13 +10,155 @@ import Security
 import Network
 #endif
 #if canImport(UIKit)
-import UIKit
+@preconcurrency import UIKit
 #endif
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
 #endif
+
+// BEGIN GOLDGRAM_SQLITE_LEASE_V1
+// SQL owners register live handles. Expiration only interrupts; never waits
+// for the serial writer or Postbox and never closes a foreign connection.
+final class GoldgramSQLiteLease: @unchecked Sendable {
+    private static let key = "GoldgramSQLiteLeaseV1"
+    private let lock = NSLock()
+    private var expired = false
+    private var ended = false
+    private var handles = Set<OpaquePointer>()
+    private let started = ProcessInfo.processInfo.systemUptime
+    #if os(iOS)
+    private static let applicationLock = NSLock()
+    private static var application: UIApplication?
+    private var task = UIBackgroundTaskIdentifier.invalid
+    private static func boundApplication() -> UIApplication? {
+        applicationLock.lock(); defer { applicationLock.unlock() }
+        return application
+    }
+    #endif
+
+    static func bindApplicationOnMain() {
+        #if os(iOS)
+        guard Thread.isMainThread else { return }
+        let app = MainActor.assumeIsolated { UIApplication.shared }
+        applicationLock.lock(); application = app; applicationLock.unlock()
+        #endif
+    }
+    static var current: GoldgramSQLiteLease? {
+        Thread.current.threadDictionary[key] as? GoldgramSQLiteLease
+    }
+    var cancelled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return expired || ended
+    }
+    private func begin() -> Bool {
+        #if os(iOS)
+        // UIKit permits calling beginBackgroundTask on a worker thread.
+        guard let app = Self.boundApplication() else { return false }
+        let id = app.beginBackgroundTask(withName:"Goldgram SQLite") { [weak self] in
+            self?.expire()
+        }
+        guard id != .invalid else { return false }
+        lock.lock()
+        let ok = !expired && !ended
+        if ok { task = id }
+        lock.unlock()
+        if !ok { app.endBackgroundTask(id) }
+        return ok
+        #else
+        return true
+        #endif
+    }
+    static func perform<T>(_ body:(GoldgramSQLiteLease)->T) -> T? {
+        if let active = current {
+            guard !active.cancelled else { return nil }
+            return body(active)
+        }
+        let lease = GoldgramSQLiteLease()
+        guard lease.begin() else { return nil }
+        Thread.current.threadDictionary[key] = lease
+        defer {
+            Thread.current.threadDictionary.removeObject(forKey:key)
+            lease.finish()
+        }
+        return body(lease)
+    }
+    func attach(_ db:OpaquePointer) {
+        lock.lock()
+        handles.insert(db)
+        let stop = expired || ended
+        lock.unlock()
+        sqlite3_progress_handler(db,500,{ raw in
+            guard let raw else { return 1 }
+            return Unmanaged<GoldgramSQLiteLease>.fromOpaque(raw).takeUnretainedValue().cancelled ? 1 : 0
+        },Unmanaged.passUnretained(self).toOpaque())
+        if stop { sqlite3_interrupt(db) }
+    }
+    func detach(_ db:OpaquePointer) {
+        lock.lock(); handles.remove(db); lock.unlock()
+        sqlite3_progress_handler(db,0,nil,nil)
+        sqlite3_busy_handler(db,nil,nil)
+    }
+
+    // Preserve the previous timeout ceilings, but poll cancellation between
+    // 10 ms sleeps instead of waiting out SQLite's default busy timeout.
+    func configureBusy(_ db:OpaquePointer,fast:Bool = false) -> Int32 {
+        let short: @convention(c) (UnsafeMutableRawPointer?,Int32)->Int32 = { raw,attempt in
+            guard let raw,attempt < 10 else { return 0 }
+            let lease = Unmanaged<GoldgramSQLiteLease>.fromOpaque(raw).takeUnretainedValue()
+            guard !lease.cancelled else { return 0 }
+            _ = sqlite3_sleep(10)
+            return lease.cancelled ? 0 : 1
+        }
+        let normal: @convention(c) (UnsafeMutableRawPointer?,Int32)->Int32 = { raw,attempt in
+            guard let raw,attempt < 250 else { return 0 }
+            let lease = Unmanaged<GoldgramSQLiteLease>.fromOpaque(raw).takeUnretainedValue()
+            guard !lease.cancelled else { return 0 }
+            _ = sqlite3_sleep(10)
+            return lease.cancelled ? 0 : 1
+        }
+        return sqlite3_busy_handler(db,fast ? short : normal,Unmanaged.passUnretained(self).toOpaque())
+    }
+    static func configureCurrentBusy(_ db:OpaquePointer,fast:Bool = false) -> Int32 {
+        current?.configureBusy(db,fast:fast) ?? sqlite3_busy_timeout(db,fast ? 100 : 2500)
+    }
+    static func attachCurrent(_ db:OpaquePointer) { current?.attach(db) }
+    static func detachCurrent(_ db:OpaquePointer) { current?.detach(db) }
+    func expire() {
+        lock.lock()
+        guard !expired && !ended else { lock.unlock(); return }
+        expired = true
+        for db in handles { sqlite3_interrupt(db) }
+        #if os(iOS)
+        let id = task; task = .invalid
+        #endif
+        lock.unlock()
+        #if os(iOS)
+        if id != .invalid { Self.boundApplication()?.endBackgroundTask(id) }
+        #endif
+        NSLog("Goldgram SQLite P0: expired; interrupt requested")
+    }
+    private func finish() {
+        lock.lock()
+        guard !ended else { lock.unlock(); return }
+        ended = true
+        let outstanding = handles.count
+        let wasExpired = expired
+        #if os(iOS)
+        let id = task; task = .invalid
+        #endif
+        lock.unlock()
+        #if os(iOS)
+        if id != .invalid { Self.boundApplication()?.endBackgroundTask(id) }
+        #endif
+        let ms = Int((ProcessInfo.processInfo.systemUptime-started)*1000)
+        if ms >= 500 || wasExpired || outstanding != 0 {
+            NSLog("Goldgram SQLite P0: scope ended ms=%d outstanding=%d",ms,outstanding)
+        }
+    }
+}
+// END GOLDGRAM_SQLITE_LEASE_V1
 
 enum GoldgramHistoryStore {
     enum StorageError: Error {
@@ -36,6 +178,7 @@ enum GoldgramHistoryStore {
     private static let admissionLock = NSLock()
     private static var generation: UInt64 = 0
     private static var admitted = true
+    private static var readAdmitted = true
     private static var deferred: [() -> Void] = []
 
     fileprivate static var archiveIsOpen: Bool {
@@ -44,9 +187,82 @@ enum GoldgramHistoryStore {
         return admitted
     }
 
+    fileprivate static var archiveReadIsOpen: Bool {
+        admissionLock.lock(); defer { admissionLock.unlock() }
+        return admitted && readAdmitted
+    }
+
+    // Each actual operation, not each queued request, owns a finite assertion.
+    fileprivate static func runWriter(_ work: () -> Void) -> Bool {
+        guard archiveIsOpen else { return false }
+        return GoldgramSQLiteLease.perform { lease in
+            guard archiveIsOpen,!lease.cancelled else { return false }
+            defer {
+                for (account,db) in Array(archiveConnections) {
+                    lease.detach(db)
+                    if lease.cancelled || !archiveIsOpen || sqlite3_get_autocommit(db) == 0 {
+                        if sqlite3_get_autocommit(db) == 0 { _ = sqlite3_exec(db,"ROLLBACK;",nil,nil,nil) }
+                        if sqlite3_close(db) == SQLITE_OK { archiveConnections.removeValue(forKey:account) }
+                        else { nativeWriteFailed = true }
+                    }
+                }
+            }
+            work()
+            return true
+        } ?? false
+    }
+
+    // Read only committed WAL snapshots. Never wait on the serial writer
+    // while Postbox owns its own transaction. Failure is UNKNOWN.
+    fileprivate static func committedRead<T>(accountId:Int64,_ body:(OpaquePointer)->T) -> T? {
+        guard accountId > 0,archiveReadIsOpen else { return nil }
+        #if os(iOS)
+        guard !Thread.isMainThread else { return nil }
+        #endif
+        return GoldgramSQLiteLease.perform { lease -> T? in
+            guard archiveReadIsOpen,!lease.cancelled else { return nil }
+            let path = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+                .appendingPathComponent("Goldgram/Accounts/\(accountId)",isDirectory:true)
+                .appendingPathComponent("goldgram_history.sqlite").path
+            var ptr:OpaquePointer?
+            let rc = sqlite3_open_v2(path,&ptr,SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,nil)
+            guard rc == SQLITE_OK,let db = ptr else {
+                if let ptr { sqlite3_close(ptr) }
+                return nil
+            }
+            lease.attach(db)
+            defer { lease.detach(db); sqlite3_close(db) }
+            guard lease.configureBusy(db,fast:true) == SQLITE_OK,
+                  sqlite3_exec(db,"PRAGMA query_only = ON;",nil,nil,nil) == SQLITE_OK,
+                  sqlite3_exec(db,"BEGIN;",nil,nil,nil) == SQLITE_OK else { return nil }
+            defer {
+                sqlite3_progress_handler(db,0,nil,nil)
+                _ = sqlite3_exec(db,"ROLLBACK;",nil,nil,nil)
+            }
+            guard !lease.cancelled else { return nil }
+            return body(db)
+        } ?? nil
+    }
+
+    fileprivate static func captureFenceResult() -> Int32 {
+        guard archiveIsOpen,deferred.isEmpty else { return 0 }
+        let failed = nativeWriteFailed
+        nativeWriteFailed = false
+        return failed ? 0 : 1
+    }
+
+    private static func drainDeferredWork() {
+        while archiveIsOpen,!deferred.isEmpty {
+            let work = deferred.removeFirst()
+            if !runWriter(work) { deferred.insert(work,at:0); break }
+            if nativeRetryRequested { nativeRetryRequested = false; break }
+        }
+    }
+
     static func enqueueArchiveWork(_ work: @escaping () -> Void) {
         storageQueue.async {
-            if archiveIsOpen { work() } else { deferred.append(work) }
+            deferred.append(work)
+            drainDeferredWork()
         }
     }
 
@@ -54,9 +270,15 @@ enum GoldgramHistoryStore {
         admissionLock.lock()
         generation &+= 1
         let requested = generation
+        if !open { readAdmitted = false }
         if !open && immediate { admitted = false }
         admissionLock.unlock()
-        if !open && immediate { return }
+        if !open && immediate {
+            storageQueue.async {
+                if !archiveIsOpen { closeArchiveConnections() }
+            }
+            return
+        }
         storageQueue.async {
             admissionLock.lock()
             guard requested == generation else {
@@ -64,14 +286,16 @@ enum GoldgramHistoryStore {
                 return
             }
             admitted = open
+            readAdmitted = open
             admissionLock.unlock()
-            guard open else { return }
-            let pending = deferred
-            deferred.removeAll()
-            for work in pending {
-                if archiveIsOpen { work() } else { deferred.append(work) }
+            NSLog("Goldgram SQLite P0: admission %@ deviceUptime=%.1f",open ? "open" : "closed",ProcessInfo.processInfo.systemUptime)
+            guard open else {
+                // The host's retiring-window fence waits for this cleanup.
+                closeArchiveConnections()
+                return
             }
-            if archiveIsOpen { restoreDeferredOriginals() }
+            drainDeferredWork()
+            if archiveIsOpen && deferred.isEmpty { restoreDeferredOriginals() }
         }
     }
 
@@ -98,6 +322,9 @@ enum GoldgramHistoryStore {
 
     static func createOrOpen(accountId: Int64) throws -> URL {
         guard accountId > 0 else { throw StorageError.invalidAccount }
+        #if os(iOS)
+        guard !Thread.isMainThread,GoldgramSQLiteLease.current?.cancelled == false else { throw StorageError.sqlite(SQLITE_INTERRUPT) }
+        #endif
 
         let fileManager = FileManager.default
         let support = fileManager.urls(
@@ -140,9 +367,10 @@ enum GoldgramHistoryStore {
             }
             throw StorageError.sqlite(opened)
         }
-        defer { sqlite3_close(db) }
+        GoldgramSQLiteLease.attachCurrent(db)
+        defer { GoldgramSQLiteLease.detachCurrent(db); sqlite3_close(db) }
 
-        guard sqlite3_busy_timeout(db, 2500) == SQLITE_OK else {
+        guard GoldgramSQLiteLease.configureCurrentBusy(db) == SQLITE_OK else {
             throw StorageError.sqlite(sqlite3_errcode(db))
         }
         try execute("PRAGMA foreign_keys = ON;", on: db)
@@ -220,6 +448,10 @@ enum GoldgramHistoryStore {
     private static func execute(
         _ sql: String, on db: OpaquePointer
     ) throws {
+        let rollback = sql == "ROLLBACK;"
+        if GoldgramSQLiteLease.current?.cancelled == true && !rollback { throw StorageError.sqlite(SQLITE_INTERRUPT) }
+        if rollback { sqlite3_progress_handler(db,0,nil,nil) }
+        defer { if rollback { GoldgramSQLiteLease.attachCurrent(db) } }
         let code = sqlite3_exec(db, sql, nil, nil, nil)
         guard code == SQLITE_OK else {
             // Only return SQLite error codes. Never log message contents,
@@ -382,6 +614,7 @@ enum GoldgramHistoryStore {
     private static func recordAttempt(
         db: OpaquePointer, token: String?, source: String, outcome: String
     ) throws {
+        guard GoldgramSQLiteLease.current?.cancelled != true else { return }
         guard let token, UUID(uuidString: token) != nil else { return }
         let acceptedSource = ["geo_sensor", "geo_minimized", "geo_unclassified"].contains(source)
             ? source : "geo_unclassified"
@@ -467,6 +700,17 @@ enum GoldgramHistoryStore {
 // explicitly opt-in. The host supplies its authenticated accountPeerId.
 fileprivate extension GoldgramHistoryStore {
     static var archiveConnections: [Int64: OpaquePointer] = [:]
+    static var nativeRetryRequested = false
+
+    static func closeArchiveConnections() {
+        for (account,db) in Array(archiveConnections) {
+            GoldgramSQLiteLease.detachCurrent(db)
+            if sqlite3_get_autocommit(db) == 0 { _ = sqlite3_exec(db,"ROLLBACK;",nil,nil,nil) }
+            let rc = sqlite3_close(db)
+            if rc == SQLITE_OK { archiveConnections.removeValue(forKey:account) }
+            else { nativeWriteFailed = true; NSLog("Goldgram SQLite P0: close code=%d",rc) }
+        }
+    }
 
     // Access and cleanup are both serialized with archive transactions.
     static var lastArchiveAccess = DispatchTime.now()
@@ -482,16 +726,24 @@ fileprivate extension GoldgramHistoryStore {
                 scheduleArchiveTrim()
                 return
             }
-            for db in archiveConnections.values {
-                sqlite3_db_release_memory(db)
+            _ = runWriter {
+                for db in archiveConnections.values { sqlite3_db_release_memory(db) }
             }
         }
     }
 
     static func archiveConnection(for accountId: Int64) throws -> OpaquePointer {
+        #if os(iOS)
+        guard GoldgramSQLiteLease.current?.cancelled == false else { throw StorageError.sqlite(SQLITE_INTERRUPT) }
+        #endif
         lastArchiveAccess = .now()
         scheduleArchiveTrim()
-        if let cached = archiveConnections[accountId] { return cached }
+        if GoldgramSQLiteLease.current?.cancelled == true { throw StorageError.sqlite(SQLITE_INTERRUPT) }
+        if let cached = archiveConnections[accountId] {
+            GoldgramSQLiteLease.attachCurrent(cached)
+            guard GoldgramSQLiteLease.configureCurrentBusy(cached) == SQLITE_OK else { throw StorageError.sqlite(SQLITE_ERROR) }
+            return cached
+        }
         let url = try createOrOpen(accountId: accountId)
         var pointer: OpaquePointer?
         let rc = sqlite3_open_v2(
@@ -502,8 +754,10 @@ fileprivate extension GoldgramHistoryStore {
             if let pointer = pointer { sqlite3_close(pointer) }
             throw StorageError.sqlite(rc)
         }
-        guard sqlite3_busy_timeout(db, 2500) == SQLITE_OK,
+        GoldgramSQLiteLease.attachCurrent(db)
+        guard GoldgramSQLiteLease.configureCurrentBusy(db) == SQLITE_OK,
               sqlite3_exec(db, "PRAGMA foreign_keys = ON;", nil, nil, nil) == SQLITE_OK else {
+            GoldgramSQLiteLease.detachCurrent(db)
             sqlite3_close(db)
             throw StorageError.sqlite(SQLITE_ERROR)
         }
@@ -515,6 +769,10 @@ fileprivate extension GoldgramHistoryStore {
         _ sql: String, db: OpaquePointer,
         ints: [Int64], text: String? = nil
     ) throws {
+        let rollback = sql == "ROLLBACK;"
+        if GoldgramSQLiteLease.current?.cancelled == true && !rollback { throw StorageError.sqlite(SQLITE_INTERRUPT) }
+        if rollback { sqlite3_progress_handler(db,0,nil,nil) }
+        defer { if rollback { GoldgramSQLiteLease.attachCurrent(db) } }
         var statement: OpaquePointer?
         let prepared = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
         guard prepared == SQLITE_OK, let stmt = statement else {
@@ -540,6 +798,7 @@ fileprivate extension GoldgramHistoryStore {
         }
         let result = sqlite3_step(stmt)
         guard result == SQLITE_DONE else {
+            if result == SQLITE_BUSY || result == SQLITE_LOCKED || result == SQLITE_INTERRUPT { NSLog("Goldgram SQLite P0: step code=%d",result) }
             throw StorageError.sqlite(result)
         }
     }
@@ -1069,6 +1328,9 @@ typealias GoldgramNativeNavigate = @convention(c) (
 public final class GoldgramArchiveReader: NSObject {
     private static let accountLock = NSLock()
     private static let archiveReadQueue = DispatchQueue(label: "goldgram.history.read.v235", qos: .userInitiated)
+    fileprivate static func afterReads(_ done:@escaping ()->Void) {
+        archiveReadQueue.async { done() }
+    }
     private static var selectedAccount: Int64 = 0
     private static var nativeNavigate: GoldgramNativeNavigate?
     private static var journalTimer: DispatchSourceTimer?
@@ -1708,10 +1970,8 @@ public final class GoldgramArchiveReader: NSObject {
         // their previous FIFO/admission behavior. A committed write notifies
         // the screen to refresh; an in-progress write is never exposed.
         if ["dialogs", "messages", "combined", "totals"].contains(mode) {
-            archiveReadQueue.async {
-                if GoldgramHistoryStore.archiveIsOpen { readWork() }
-                else { GoldgramHistoryStore.enqueueArchiveWork(readWork) }
-            }
+            // Never enqueue optional UI reads behind a closed admission gate.
+            archiveReadQueue.async { readWork() }
         } else {
             GoldgramHistoryStore.enqueueArchiveWork(readWork)
         }
@@ -1939,6 +2199,17 @@ public final class GoldgramArchiveReader: NSObject {
         offset: Int32, limit: Int32, editedOnly: Bool, diagnosticSince: Int64,
         geoSince: Int64, geoUntil: Int64, attemptTokens: [String], localSearch: LocalSearch? = nil
     ) -> [String: Any] {
+        guard GoldgramHistoryStore.archiveReadIsOpen else { return ["status":"unavailable","items":[]] }
+        return GoldgramSQLiteLease.perform { lease -> [String:Any] in
+            guard GoldgramHistoryStore.archiveReadIsOpen,!lease.cancelled else { return ["status":"unavailable","items":[]] }
+            return readProtected(accountId:accountId,mode:mode,kinds:kinds,peerId:peerId,peerKind:peerKind,sources:sources,deletedOnly:deletedOnly,offset:offset,limit:limit,editedOnly:editedOnly,diagnosticSince:diagnosticSince,geoSince:geoSince,geoUntil:geoUntil,attemptTokens:attemptTokens,localSearch:localSearch)
+        } ?? ["status":"unavailable","items":[]]
+    }
+
+    private static func readProtected(
+        accountId:Int64,mode:String,kinds:[Int32],peerId:Int64,peerKind:Int32,sources:[(kind:Int32,id:Int64)],deletedOnly:Bool,
+        offset:Int32,limit:Int32,editedOnly:Bool,diagnosticSince:Int64,geoSince:Int64,geoUntil:Int64,attemptTokens:[String],localSearch:LocalSearch?
+    ) -> [String:Any] {
         // Opening a missing DB in READONLY mode must never create one.
         let support = FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask
@@ -1957,8 +2228,9 @@ public final class GoldgramArchiveReader: NSObject {
             if let pointer = pointer { sqlite3_close(pointer) }
             return ["status": "unavailable", "items": []]
         }
-        defer { sqlite3_close(db) }
-        guard sqlite3_busy_timeout(db, 2500) == SQLITE_OK,
+        GoldgramSQLiteLease.attachCurrent(db)
+        defer { GoldgramSQLiteLease.detachCurrent(db); sqlite3_close(db) }
+        guard GoldgramSQLiteLease.configureCurrentBusy(db) == SQLITE_OK,
               sqlite3_exec(db, "PRAGMA query_only = ON;", nil, nil, nil) == SQLITE_OK else {
             return ["status": "unavailable", "items": []]
         }
@@ -1967,7 +2239,10 @@ public final class GoldgramArchiveReader: NSObject {
         guard sqlite3_exec(db, "BEGIN;", nil, nil, nil) == SQLITE_OK else {
             return ["status": "unavailable", "items": []]
         }
-        defer { _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil) }
+        defer {
+            sqlite3_progress_handler(db,0,nil,nil)
+            _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+        }
 
         var versionStatement: OpaquePointer?
         guard sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &versionStatement, nil) == SQLITE_OK,
@@ -2361,6 +2636,7 @@ public final class GoldgramArchiveReader: NSObject {
 
 @_cdecl("goldgram_bind_active_account_v1")
 public func goldgramBindActiveAccountV1(_ id: Int64) {
+    GoldgramSQLiteLease.bindApplicationOnMain()
     GoldgramArchiveReader.updateSelectedAccount(id)
 }
 
@@ -2442,8 +2718,8 @@ fileprivate extension GoldgramHistoryStore {
         guard let files = try? FileManager.default.contentsOfDirectory(at: pendingDirectory,
             includingPropertiesForKeys: nil) else { return }
         for file in files where file.pathExtension == "pending" {
-            guard archiveIsOpen else { return }
-            guard let data = try? Data(contentsOf: file),
+            guard archiveIsOpen,deferred.isEmpty else { return }
+            guard let data = GoldgramSQLiteLease.perform({ _ in try? Data(contentsOf:file) }) ?? nil,
                   var payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             else { continue }
             // Repair only the baseline when a newer edit is already committed.
@@ -2464,12 +2740,19 @@ fileprivate extension GoldgramHistoryStore {
         let now = (replayFile == nil ? nil : (payload["pendingObservedAt"] as? NSNumber)?.int64Value)
             ?? Int64(Date().timeIntervalSince1970 * 1000)
         if kind == -1 && peer == 0 && event == 2 {
-            enqueueArchiveWork {
+            func writeUnresolved() {
                 do {
                     let db = try archiveConnection(for: account)
                     try archiveSQL("INSERT OR IGNORE INTO unresolved_deletions(message_id, observed_at, update_key) VALUES(?, ?, ?);", db: db, ints: [Int64(id), now], text: "native.global")
-                } catch { }
+                } catch {
+                    nativeWriteFailed = true
+                    if GoldgramSQLiteLease.current?.cancelled == true {
+                        nativeRetryRequested = true
+                        deferred.insert(writeUnresolved,at:0)
+                    }
+                }
             }
+            enqueueArchiveWork(writeUnresolved)
             return true
         }
         guard (0...3).contains(kind), peer > 0,
@@ -2496,7 +2779,7 @@ fileprivate extension GoldgramHistoryStore {
         for byte in identity.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
         let enqueueState = lifecycleState()
         let key = event == 2 ? "native.delete.\(kind).\(peer).\(id)" : "native.edit.\(kind).\(peer).\(id).\(hash)"
-        let write: (URL?) -> Void = { pendingFile in
+        func write(_ pendingFile: URL?) {
             do {
                 let db = try archiveConnection(for: account)
                 try archiveSQL("BEGIN IMMEDIATE;", db: db, ints: [])
@@ -2559,19 +2842,32 @@ fileprivate extension GoldgramHistoryStore {
                     }
                     throw error
                 }
-            } catch { nativeWriteFailed = true /* Keep the durable extension handoff for retry. */ }
+            } catch {
+                nativeWriteFailed = true
+                if GoldgramSQLiteLease.current?.cancelled == true {
+                    nativeRetryRequested = true
+                    deferred.insert({ write(pendingFile) },at:0)
+                }
+            }
         }
         if let replayFile {
             // Called exclusively by restoreDeferredOriginals on storageQueue.
-            if archiveIsOpen { write(replayFile) }
+            if archiveIsOpen { _ = runWriter { write(replayFile) } }
         } else {
             storageQueue.async {
-                if archiveIsOpen { write(nil); return }
+                if archiveIsOpen {
+                    deferred.append { write(nil) }
+                    drainDeferredWork()
+                    return
+                }
                 if event == 0 && known {
                     do {
-                        let file = try stageOriginal(payload, key: "\(account)_\(kind)_\(peer)_\(id)", observed: now)
-                        deferred.append { write(file) }
-                        return
+                        if let file = try GoldgramSQLiteLease.perform({ _ in
+                            Result { try stageOriginal(payload,key:"\(account)_\(kind)_\(peer)_\(id)",observed:now) }
+                        })?.get() {
+                            deferred.append { write(file) }
+                            return
+                        }
                     } catch { nativeWriteFailed = true }
                 }
                 deferred.append { write(nil) }
@@ -2595,22 +2891,46 @@ public func goldgramCaptureEventV1(_ raw: UnsafePointer<CChar>?) -> Int32 {
 @_cdecl("goldgram_has_original_v1")
 public func goldgramHasOriginalV1(_ account: Int64, _ kind: Int32, _ peer: Int64, _ id: Int32) -> Int32 {
     guard account > 0, (0...3).contains(kind), peer > 0, id > 0 else { return -1 }
-    return GoldgramHistoryStore.storageQueue.sync {
-        guard GoldgramHistoryStore.archiveIsOpen, let db = try? GoldgramHistoryStore.archiveConnection(for: account),
-              let known = try? GoldgramHistoryStore.originalIsKnown(db: db,
-                  scope: [Int64(kind), peer, Int64(id)]) else { return -1 }
+    return GoldgramHistoryStore.committedRead(accountId:account) { db -> Int32 in
+        guard let known = try? GoldgramHistoryStore.originalIsKnown(db:db,
+                  scope:[Int64(kind),peer,Int64(id)]) else { return -1 }
         return known ? 1 : 0
+    } ?? -1
+}
+
+// A timed-out caller cannot acknowledge a future fence or clear its error.
+final class GoldgramSQLiteFence: @unchecked Sendable {
+    private let lock = NSLock()
+    private let signal = DispatchSemaphore(value:0)
+    private var waiting = true
+    private var value:Int32?
+    func complete(_ result:()->Int32) {
+        lock.lock()
+        guard waiting else { lock.unlock(); return }
+        value = result(); waiting = false
+        lock.unlock(); signal.signal()
+    }
+    func wait(until deadline:DispatchTime) -> Int32 {
+        _ = signal.wait(timeout:deadline)
+        lock.lock(); defer { lock.unlock() }
+        waiting = false
+        return value ?? 0
     }
 }
 
 @_cdecl("goldgram_flush_capture_v1")
 public func goldgramFlushCaptureV1() -> Int32 {
-    return GoldgramHistoryStore.storageQueue.sync {
-        guard GoldgramHistoryStore.archiveIsOpen else { return 0 }
-        let failed = GoldgramHistoryStore.nativeWriteFailed
-        GoldgramHistoryStore.nativeWriteFailed = false
-        return failed ? 0 : 1
+    #if os(iOS)
+    guard !Thread.isMainThread,GoldgramHistoryStore.archiveIsOpen else { return 0 }
+    let fence = GoldgramSQLiteFence()
+    GoldgramHistoryStore.storageQueue.async {
+        fence.complete { GoldgramHistoryStore.captureFenceResult() }
     }
+    // Keep the durable Postbox handoff on timeout; never acknowledge it.
+    return fence.wait(until:.now() + .milliseconds(500))
+    #else
+    return GoldgramHistoryStore.storageQueue.sync { GoldgramHistoryStore.captureFenceResult() }
+    #endif
 }
 
 // Only a positively observed original may repair inline history after eviction.
@@ -2618,8 +2938,7 @@ public func goldgramFlushCaptureV1() -> Int32 {
 @_cdecl("goldgram_read_original_v1")
 public func goldgramReadOriginalV1(_ account: Int64, _ kind: Int32, _ peer: Int64, _ id: Int32) -> UnsafeMutablePointer<CChar>? {
     guard account > 0, (0...3).contains(kind), peer > 0, id > 0 else { return nil }
-    return GoldgramHistoryStore.storageQueue.sync {
-        guard GoldgramHistoryStore.archiveIsOpen, let db = try? GoldgramHistoryStore.archiveConnection(for: account) else { return nil }
+    return GoldgramHistoryStore.committedRead(accountId:account) { db -> UnsafeMutablePointer<CChar>? in
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT original_text FROM messages WHERE peer_kind=? AND peer_id=? AND message_id=? AND original_observed=1 AND original_text IS NOT NULL;", -1, &statement, nil) == SQLITE_OK, let stmt = statement else {
             if let statement { sqlite3_finalize(statement) }; return nil
@@ -2630,19 +2949,22 @@ public func goldgramReadOriginalV1(_ account: Int64, _ kind: Int32, _ peer: Int6
         let text = String(decoding: UnsafeBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(stmt, 0))), as: UTF8.self)
         guard let data = try? JSONSerialization.data(withJSONObject: ["text": text]), let json = String(data: data, encoding: .utf8) else { return nil }
         return strdup(json)
-    }
+    } ?? nil
 }
 
 
 @_cdecl("goldgram_archive_admission_v1")
 public func goldgramArchiveAdmissionV1(_ open: Int32) {
+    GoldgramSQLiteLease.bindApplicationOnMain()
     GoldgramHistoryStore.setAdmission(open > 0, immediate: open < 0)
 }
 
 @_cdecl("goldgram_archive_barrier_v1")
 public func goldgramArchiveBarrierV1(_ context: UnsafeMutableRawPointer,
                                      _ done: @escaping @convention(c) (UnsafeMutableRawPointer) -> Void) {
-    GoldgramHistoryStore.storageQueue.async { done(context) }
+    GoldgramHistoryStore.storageQueue.async {
+        GoldgramArchiveReader.afterReads { done(context) }
+    }
 }
 
 
@@ -3723,9 +4045,7 @@ public func goldgramVerifiedInlineHistoryV1(
     guard accountId > 0, (0...3).contains(peerKind), peerId > 0, messageId > 0,
           UserDefaults.standard.bool(forKey: "GoldgramSQLiteCaptureEnabled"),
           GoldgramArchiveReader.activeAccountId()?.int64Value == accountId else { return nil }
-    return GoldgramHistoryStore.storageQueue.sync {
-        guard GoldgramHistoryStore.archiveIsOpen,
-              let db = try? GoldgramHistoryStore.archiveConnection(for: accountId) else { return nil }
+    return GoldgramHistoryStore.committedRead(accountId:accountId) { db -> UnsafeMutablePointer<CChar>? in
         var head: OpaquePointer?
         let headSQL = """
         SELECT original_text FROM messages
@@ -3795,7 +4115,7 @@ public func goldgramVerifiedInlineHistoryV1(
               json.count <= 350000,
               let text = String(data: json, encoding: .utf8) else { return nil }
         return strdup(text)
-    }
+    } ?? nil
 }
 
 extension GoldgramHistoryStore {
@@ -3859,6 +4179,7 @@ extension GoldgramHistoryStore {
     static func notifyPreviouslyImportedInline(accountId: Int64) {
         guard accountId > 0 else { return }
         storageQueue.async {
+            _ = runWriter {
             guard GoldgramArchiveReader.activeAccountId()?.int64Value == accountId,
                   UserDefaults.standard.bool(forKey: "GoldgramSQLiteCaptureEnabled"),
                   archiveIsOpen,
@@ -3915,6 +4236,7 @@ extension GoldgramHistoryStore {
                     name: Notification.Name("GoldgramArchiveChanged"),
                     object: NSNumber(value: accountId),
                     userInfo: ["inlineScopes": scopes, "inlineOnly": true])
+            }
             }
         }
     }
@@ -4673,11 +4995,14 @@ fileprivate enum GoldgramChatEditBadge {
         lock.unlock()
 
         GoldgramHistoryStore.storageQueue.async {
-            let result = try? load(account: account, peerKey: peerKey, messageId: messageId)
+            var result:Entry?
+            let ran = GoldgramHistoryStore.runWriter {
+                result = try? load(account:account,peerKey:peerKey,messageId:messageId)
+            }
             lock.lock()
             let valid = epoch == requestedEpoch
             if valid {
-                cache[key] = result ?? Entry(count: -1, peerKind: 0, peerId: 0)
+                if ran { cache[key] = result ?? Entry(count: -1, peerKind: 0, peerId: 0) }
                 // Cap idle cache growth without touching the production SQLite.
                 if cache.count > 2500 { cache.removeAll(keepingCapacity: true) }
                 pending.remove(key)

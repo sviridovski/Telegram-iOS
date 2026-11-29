@@ -76,6 +76,10 @@ enum GoldgramLegacyImporter {
     private static func run(
         _ sql: String, db: OpaquePointer, values: [Value] = []
     ) throws {
+        let rollback = sql == "ROLLBACK;"
+        if GoldgramSQLiteLease.current?.cancelled == true && !rollback { throw MigrationError.database(SQLITE_INTERRUPT) }
+        if rollback { sqlite3_progress_handler(db,0,nil,nil) }
+        defer { if rollback { GoldgramSQLiteLease.attachCurrent(db) } }
         var stmt: OpaquePointer?
         let prepared = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
         guard prepared == SQLITE_OK, let statement = stmt else {
@@ -118,7 +122,8 @@ enum GoldgramLegacyImporter {
             if let handle = handle { sqlite3_close(handle) }
             throw MigrationError.database(opened)
         }
-        defer { sqlite3_close(db) }
+        GoldgramSQLiteLease.attachCurrent(db)
+        defer { GoldgramSQLiteLease.detachCurrent(db); sqlite3_close(db) }
         try run("PRAGMA foreign_keys = ON;", db: db)
 
         let defaults = UserDefaults.standard
