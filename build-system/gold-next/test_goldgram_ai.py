@@ -497,3 +497,21 @@ assert "UIStackView(arrangedSubviews:[quickButton,deepButton])" in search
 assert "submitSearch(deep:true)" in search
 assert "if deepRunning { pauseDeepSearch" in search
 assert "deepQueue.firstPassPeers.count" in search
+
+# Channel Intelligence 2.0: scope, settings, dashboard and existing consent path.
+assert "presentIntelligenceFromController:" in search
+assert "intelligenceOnly:true" in search
+assert "candidates.filter { GoldgramIntelligenceEntry.channelRejection($0) == nil }" in search
+assert "chosenChat = channel.id; chosenChatName = channel.compactDisplayTitle" in search
+assert "message.id.peerId == channel.id" in search
+assert "GoldgramIntelligenceEntry.rejection(context:context,message:message,peer:message.enginePeers[channel.id] ?? channel)" in search
+assert "channelOnly:intelligenceChannel != nil" in search
+assert "self.authorHint = nil; self.chatHint = nil" in search
+assert "topic:scoped ? term : nil,coverage:coverage" in search
+assert "if scoped && (remoteBusy || deepRunning || deepCanContinue) { stopSearch() }" in search
+assert "intelligenceChannel == nil ? deepBatchLimit : 60" in search
+assert "self.intelligenceChannel == nil ? self.deepPageLimit : 10" in search
+assert "settingsOnly:true" in search
+mx_recipe = (root / "build-system/gold-next/prepare_mx.py").read_text()
+assert "identifier:35 compact:NO" in mx_recipe and "presentIntelligenceFromController:" in mx_recipe
+print("Channel Intelligence 2.0: 14 source contract checks passed")

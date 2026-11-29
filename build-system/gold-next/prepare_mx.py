@@ -2241,3 +2241,26 @@ patch_260('  if (identifier == 33) {', '''  if (identifier == 34) {
   if (identifier == 33) {''', 'plugins route')
 mx_ui_path.write_text(mx_ui_source)
 print('Goldgram #267: Plugins dashboard entry')
+
+# Channel Intelligence: stable ID, existing layout preferences.
+patch_260('NSArray *known = @[@29,@30,@31,@33,@34,@0,@20,@24,@27,@28,@25,@21,@22,@4,@23];',
+    'NSArray *known = @[@29,@30,@31,@33,@34,@35,@0,@20,@24,@27,@28,@25,@21,@22,@4,@23];', 'intelligence layout ids')
+patch_260('[@[@29, @33, @34, @0, @25] containsObject:identifier]',
+    '[@[@29, @33, @34, @35, @0, @25] containsObject:identifier]', 'intelligence wide tile')
+patch_260(media_tile_anchor_261, '''  [stack addArrangedSubview:[self goldgramDashboardTile:
+    @"AI Intelligence"
+    subtitle:russian ? @"Тематический анализ каналов" : @"Channel topic analysis"
+    symbol:@"sparkles" tint:UIColor.systemOrangeColor identifier:35 compact:NO]];
+''' + media_tile_anchor_261, 'intelligence tile')
+patch_260('  if (identifier == 34) {', '''  if (identifier == 35) {
+    Class bridge = NSClassFromString(@"GoldgramAuthorSearchBridge");
+    SEL action = NSSelectorFromString(@"presentIntelligenceFromController:");
+    if ([bridge respondsToSelector:action]) {
+      typedef void (*OpenIntelligence)(id, SEL, UIViewController *);
+      ((OpenIntelligence)[bridge methodForSelector:action])(bridge, action, self);
+    }
+    return;
+  }
+  if (identifier == 34) {''', 'intelligence route')
+mx_ui_path.write_text(mx_ui_source)
+print('Goldgram: Channel Intelligence 2.0 dashboard entry')

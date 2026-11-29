@@ -15,7 +15,7 @@ import QuickLook
 
 // BEGIN GOLDGRAM_LAYOUT_MODEL_V1
 private struct GoldgramLayoutPreferences: Codable, Equatable {
-    static let dashboardIDs = [29, 30, 31, 33, 34, 0, 20, 24, 27, 28, 25, 21, 22, 4, 23]
+    static let dashboardIDs = [29, 30, 31, 33, 34, 35, 0, 20, 24, 27, 28, 25, 21, 22, 4, 23]
     static let menuIDs = [100, 101, 102, 103]
     static let key = "Goldgram.LayoutPreferences.v1"
     var dashboardOrder = Self.dashboardIDs
@@ -30,9 +30,10 @@ private struct GoldgramLayoutPreferences: Codable, Equatable {
     }
 
     mutating func normalize() {
-        let oldDefault = Self.dashboardIDs.filter { $0 != 33 && $0 != 34 }
-        let previousDefault = Self.dashboardIDs.filter { $0 != 34 }
-        if dashboardOrder == oldDefault || dashboardOrder == previousDefault { dashboardOrder = Self.dashboardIDs }
+        let oldDefault = Self.dashboardIDs.filter { $0 != 33 && $0 != 34 && $0 != 35 }
+        let previousDefault = Self.dashboardIDs.filter { $0 != 34 && $0 != 35 }
+        let pluginsDefault = Self.dashboardIDs.filter { $0 != 35 }
+        if dashboardOrder == oldDefault || dashboardOrder == previousDefault || dashboardOrder == pluginsDefault { dashboardOrder = Self.dashboardIDs }
         dashboardOrder = Self.order(dashboardOrder, known: Self.dashboardIDs)
         dashboardHidden = dashboardOrder.filter { dashboardHidden.contains($0) }
         dashboardPinned = dashboardOrder.filter { dashboardPinned.contains($0) && !dashboardHidden.contains($0) }
@@ -70,7 +71,7 @@ private final class GoldgramLayoutScreen: UITableViewController {
     private var preferences: GoldgramLayoutPreferences
 
     private static let names: [Int: String] = [
-        29: "Расширенный поиск", 30: "Личное избранное", 31: "Карточки контактов", 33: "Единый медиацентр", 34: "Плагины",
+        29: "Расширенный поиск", 30: "Личное избранное", 31: "Карточки контактов", 33: "Единый медиацентр", 34: "Плагины", 35: "AI Intelligence",
         0: "Режим невидимки", 20: "Изменённые", 24: "Удалённые",
         27: "Личные сообщения", 28: "Группы и чаты", 25: "Каналы и комментарии",
         21: "Приватность", 22: "Медиа", 4: "Геопозиция", 23: "Другие функции",
@@ -219,6 +220,16 @@ public final class GoldgramAuthorSearchBridge: NSObject {
     public static func presentMediaCenterFromController(_ controller: UIViewController) {
         guard let context = primaryContext, isCurrentAccount(context) else { return }
         presentPersonal(GoldgramMediaCenter(context: context), from: controller)
+    }
+
+    @objc(presentIntelligenceFromController:)
+    public static func presentIntelligenceFromController(_ controller: UIViewController) {
+        guard let context = primaryContext, isCurrentAccount(context) else { return }
+        let screen = GoldgramIntelligenceHome(context:context)
+        let nav = UINavigationController(rootViewController:screen)
+        screen.navigationItem.leftBarButtonItem = UIBarButtonItem(title:"Закрыть",style:.plain,target:nil,action:nil)
+        screen.navigationItem.leftBarButtonItem?.primaryAction = UIAction(title:"Закрыть") { [weak nav] _ in nav?.dismiss(animated:true) }
+        controller.present(nav,animated:true)
     }
 
     @objc(presentPluginsFromController:)
@@ -842,6 +853,7 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
     private let context: AccountContext
     private let choose: (EnginePeer?) -> Void
     private let chooseMedia: ((EnginePeer?, [EnginePeer]) -> Void)?
+    private let intelligenceOnly:Bool
     private let query = UISearchBar()
     private let disposable = MetaDisposable()
     private var peers: [EnginePeer] = []
@@ -851,10 +863,11 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
     private var loaded = false
     private var partial = false
 
-    init(context: AccountContext, choose: @escaping (EnginePeer?) -> Void) {
+    init(context: AccountContext, intelligenceOnly:Bool = false, choose: @escaping (EnginePeer?) -> Void) {
         self.context = context
         self.choose = choose
         self.chooseMedia = nil
+        self.intelligenceOnly = intelligenceOnly
         super.init(style: .insetGrouped)
     }
 
@@ -862,6 +875,7 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
         self.context = context
         self.choose = { _ in }
         self.chooseMedia = chooseMedia
+        self.intelligenceOnly = false
         super.init(style: .insetGrouped)
     }
     required init?(coder: NSCoder) { return nil }
@@ -869,7 +883,7 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Выбрать диалог"
+        title = intelligenceOnly ? "Выбрать канал" : "Выбрать диалог"
         query.placeholder = "Название чата или канала"
         query.delegate = self
         query.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 56)
@@ -887,6 +901,9 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
                     self.activity[peer.id] = max(self.activity[peer.id] ?? 0, date)
                 }
                 if seen.insert(peer.id).inserted { candidates.append(peer) }
+            }
+            if self.intelligenceOnly {
+                candidates = candidates.filter { GoldgramIntelligenceEntry.channelRejection($0) == nil }
             }
             if self.chooseMedia != nil {
                 candidates = candidates.filter { GoldgramMediaEntry.acceptsPeer($0) }
@@ -926,21 +943,25 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
         let term = (query.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         filtered = peers.filter {
             term.isEmpty || $0.compactDisplayTitle.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil ||
-                (chooseMedia != nil && (($0.addressName ?? "").range(of: term.trimmingCharacters(in: CharacterSet(charactersIn: "@")), options: [.caseInsensitive]) != nil ||
+                ((chooseMedia != nil || intelligenceOnly) && (($0.addressName ?? "").range(of: term.trimmingCharacters(in: CharacterSet(charactersIn: "@")), options: [.caseInsensitive]) != nil ||
                     String($0.id.id._internalGetInt64Value()).contains(term)))
         }
         tableView.reloadData()
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        1 + filtered.count
+        (intelligenceOnly ? 0 : 1) + filtered.count
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         !loaded ? "Загружаю список диалогов…" :
         partial ? "Показаны доступные диалоги из основной и архивной папок; список может быть неполным." :
-        "Только доступные облачные диалоги текущего аккаунта."
+        (intelligenceOnly ? "Только обычные каналы с подпиской. Защищённые каналы исключены." : "Только доступные облачные диалоги текущего аккаунта.")
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: chooseMedia == nil ? .default : .subtitle, reuseIdentifier: nil)
+        if intelligenceOnly {
+            cell.textLabel?.text = filtered[indexPath.row].compactDisplayTitle
+            return cell
+        }
         cell.textLabel?.text = indexPath.row == 0 ? "Все диалоги" : filtered[indexPath.row - 1].compactDisplayTitle
         guard chooseMedia != nil, indexPath.row > 0 else { return cell }
         let peer = filtered[indexPath.row - 1]
@@ -978,6 +999,11 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
         return cell
     }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        if intelligenceOnly {
+            guard GoldgramAuthorSearchBridge.isCurrentAccount(context),filtered.indices.contains(indexPath.row),
+                  GoldgramIntelligenceEntry.channelRejection(filtered[indexPath.row]) == nil else { return }
+            choose(filtered[indexPath.row]); navigationController?.popViewController(animated:true); return
+        }
         guard GoldgramAuthorSearchBridge.isCurrentAccount(context),
               indexPath.row == 0 || filtered.indices.contains(indexPath.row - 1) else { return }
         let peer = indexPath.row == 0 ? nil : filtered[indexPath.row - 1]
@@ -1179,6 +1205,8 @@ private final class GoldgramAIQueryScreen: UIViewController {
     private let config: GoldgramAIConfig
     private let account: String
     private let apply: (GoldgramAIQueryFilters) -> Void
+    private let settingsOnly:Bool
+    private let channelOnly:Bool
     private var filters: GoldgramAIQueryFilters
     private var queryText = ""
     private var terms: [String] = []
@@ -1195,8 +1223,9 @@ private final class GoldgramAIQueryScreen: UIViewController {
     private let periodNames = ["Любая дата","Сегодня","7 дней","30 дней"]
     private var valid: Bool { GoldgramAuthorSearchBridge.isCurrentAccount(context) && goldgramAIAllowed(account: account) }
     private var active: Bool { valid && viewIfLoaded?.window != nil && navigationController?.topViewController === self && UIApplication.shared.applicationState == .active }
-    init(context: AccountContext, filters: GoldgramAIQueryFilters, apply: @escaping (GoldgramAIQueryFilters) -> Void) {
+    init(context: AccountContext, filters: GoldgramAIQueryFilters, settingsOnly:Bool = false, channelOnly:Bool = false, apply: @escaping (GoldgramAIQueryFilters) -> Void) {
         self.context = context; self.filters = filters; self.apply = apply
+        self.settingsOnly = settingsOnly; self.channelOnly = channelOnly
         let id = String(context.account.peerId.id._internalGetInt64Value())
         self.account = id; self.config = GoldgramAIConfig(account: id + ".native-search")
         super.init(nibName: nil,bundle: nil)
@@ -1204,7 +1233,7 @@ private final class GoldgramAIQueryScreen: UIViewController {
     required init?(coder: NSCoder) { return nil }
     deinit { NotificationCenter.default.removeObserver(self); broker?.cancel(); if let lease { GoldgramAIQueryLease.release(account,lease) } }
     override func viewDidLoad() {
-        super.viewDidLoad(); title = "AI-поиск"
+        super.viewDidLoad(); title = settingsOnly ? "Модель и финансы" : "AI-поиск"
         view.backgroundColor = .systemGroupedBackground
         let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical; stack.spacing = 12; stack.translatesAutoresizingMaskIntoConstraints = false
@@ -1261,6 +1290,13 @@ private final class GoldgramAIQueryScreen: UIViewController {
         for child in stack.arrangedSubviews { stack.removeArrangedSubview(child); child.removeFromSuperview() }
         guard valid else { caption("AI недоступен: аккаунт изменён или включён безопасный режим. Обычный поиск остаётся доступен."); return }
         let idle = broker == nil
+        if settingsOnly {
+            caption("Общие настройки AI-поиска и Intelligence. Ключ хранится в Keychain.")
+            tileRow([("API-ключ",config.readKey() == nil ? "Не задан" : "В Keychain","key",{ [weak self] in self?.editKey() }),("Модель AI",config.model,"brain",{ [weak self] in self?.editModel() })])
+            tileRow([("Финансы","Статистика и лимит","chart.bar",{ [weak self] in self?.finance() })])
+            caption(status)
+            return
+        }
         caption("Обычный поиск остаётся без изменений. DeepSeek получит только введённый запрос и системную инструкцию, не переписку.")
         tileRow([("Что ищем?",queryText.isEmpty ? "Введите запрос" : String(queryText.prefix(180)),"text.magnifyingglass",{ [weak self] in self?.editQuery() })],enabled:idle)
         tileRow([("API-ключ",config.readKey() == nil ? "Не задан" : "В Keychain","key",{ [weak self] in self?.editKey() }),("Модель AI",config.model,"brain",{ [weak self] in self?.editModel() })],enabled:idle)
@@ -1274,6 +1310,12 @@ private final class GoldgramAIQueryScreen: UIViewController {
         }
         tileRow([("Словоформы",filters.morphology ? "Включены" : "Выключены","textformat",{ [weak self] in guard let self else { return }; self.filters.morphology.toggle(); self.render() }),
                  ("Синонимы AI",filters.synonyms ? "Все предложенные слова" : "Одно выбранное слово","arrow.triangle.branch",{ [weak self] in guard let self else { return }; self.filters.synonyms.toggle(); self.render() })],enabled:idle)
+        if channelOnly {
+            caption("Поиск ограничен выбранным каналом. AI предлагает слова, но не меняет канал, источник или автора.")
+            tileRow([("Период",dateLabel(),"calendar",{ [weak self] in self?.choosePeriod() }),("Финансы","Статистика и лимит","chart.bar",{ [weak self] in self?.finance() })],enabled:idle)
+            if analyzed { tileRow([("Применить и искать","Подтвердить тему","checkmark.circle.fill",{ [weak self] in self?.finish() })],enabled:idle) }
+            return
+        }
         tileRow([("Источники",sourceNames[filters.source],"tray.full",{ [weak self] in self?.chooseSource() }),
                  ("Автор",authorHint.map { "Выбрать: "+$0 } ?? filters.authorName ?? "Любой","person.crop.circle",{ [weak self] in self?.pickAuthor() })],enabled:idle)
         tileRow([("Период",dateLabel(),"calendar",{ [weak self] in self?.choosePeriod() }),
@@ -1428,6 +1470,11 @@ private final class GoldgramAIQueryScreen: UIViewController {
                 self.notice("Разбор не выполнен: "+error+". Обычный поиск доступен."); return
             }
             self.terms = plan.terms; self.filters.term = plan.terms.first ?? ""
+            if self.channelOnly {
+                self.authorHint = nil; self.chatHint = nil
+                self.analyzed = true; self.notice("AI предложил поисковые слова. Канал и период сохранены.")
+                return
+            }
             if let source = plan.source { self.filters.source = source; if source != 1 { self.filters.event = 0 }; if source != 0 { self.filters.media = 0 } }
             if let event = plan.event { self.filters.event = event; if event != 0 { self.filters.source = 1; self.filters.media = 0 } }
             if let media = plan.media { self.filters.media = media; if media != 0 { self.filters.source = 0; self.filters.event = 0 } }
@@ -1565,12 +1612,76 @@ private struct GoldgramIntelligenceEntry: Equatable {
     }
 }
 
+private final class GoldgramIntelligenceHome: UIViewController {
+    private let context:AccountContext
+    private let stack = UIStackView()
+    private var channel:EnginePeer?
+    private var valid:Bool {
+        GoldgramAuthorSearchBridge.isCurrentAccount(context) && goldgramAIAllowed(account:String(context.account.peerId.id._internalGetInt64Value()))
+    }
+    init(context:AccountContext) { self.context = context; super.init(nibName:nil,bundle:nil) }
+    required init?(coder:NSCoder) { return nil }
+    override func viewDidLoad() {
+        super.viewDidLoad(); title = "AI Intelligence 2.0"; view.backgroundColor = .systemGroupedBackground
+        let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical; stack.spacing = 12; stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll); scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor),scroll.bottomAnchor.constraint(equalTo:view.safeAreaLayoutGuide.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo:view.leadingAnchor),scroll.trailingAnchor.constraint(equalTo:view.trailingAnchor),
+            stack.topAnchor.constraint(equalTo:scroll.contentLayoutGuide.topAnchor,constant:16),stack.bottomAnchor.constraint(equalTo:scroll.contentLayoutGuide.bottomAnchor,constant:-16),
+            stack.leadingAnchor.constraint(equalTo:scroll.frameLayoutGuide.leadingAnchor,constant:16),stack.trailingAnchor.constraint(equalTo:scroll.frameLayoutGuide.trailingAnchor,constant:-16)
+        ])
+    }
+    override func viewWillAppear(_ animated:Bool) { super.viewWillAppear(animated); render() }
+    private func tile(_ title:String,_ subtitle:String,_ symbol:String,enabled:Bool = true,action:@escaping ()->Void) {
+        let b = UIButton(type:.system); b.layer.cornerRadius = 16; b.backgroundColor = .secondarySystemGroupedBackground
+        if #available(iOS 15.0,*) {
+            var c = UIButton.Configuration.plain(); c.title = title; c.subtitle = subtitle
+            c.image = UIImage(systemName:symbol); c.imagePlacement = .leading; c.imagePadding = 12
+            c.baseForegroundColor = .label; c.contentInsets = NSDirectionalEdgeInsets(top:16,leading:16,bottom:16,trailing:16)
+            b.configuration = c
+        } else { b.setTitle(title+"\n"+subtitle,for:.normal) }
+        b.titleLabel?.numberOfLines = 0; b.titleLabel?.adjustsFontForContentSizeCategory = true
+        b.accessibilityLabel = title+", "+subtitle; b.heightAnchor.constraint(greaterThanOrEqualToConstant:88).isActive = true
+        b.isEnabled = enabled; b.addAction(UIAction { _ in action() },for:.touchUpInside); stack.addArrangedSubview(b)
+    }
+    private func render() {
+        for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
+        let note = UILabel(); note.numberOfLines = 0; note.font = .preferredFont(forTextStyle:.subheadline); note.textColor = .secondaryLabel
+        note.text = valid ? "Выберите канал, тему и период. Проверьте публикации и подтвердите отправку только выбранного текста в DeepSeek." : "AI недоступен: аккаунт изменён или включён безопасный режим."
+        stack.addArrangedSubview(note)
+        guard valid else { return }
+        tile("Выбрать канал",channel?.compactDisplayTitle ?? "Каналы с подпиской","megaphone") { [weak self] in
+            guard let self,self.valid else { return }
+            let picker = GoldgramUnifiedDialogPicker(context:self.context,intelligenceOnly:true) { [weak self] peer in self?.channel = peer }
+            self.navigationController?.pushViewController(picker,animated:true)
+        }
+        tile("Тематический анализ","Тема, даты, публикации и выводы","sparkles",enabled:channel != nil) { [weak self] in
+            guard let self,self.valid,let channel = self.channel,GoldgramIntelligenceEntry.channelRejection(channel) == nil else { return }
+            let screen = GoldgramUnifiedSearchScreen(context:self.context,chatId:channel.id,intelligenceChannel:channel)
+            self.navigationController?.pushViewController(screen,animated:true)
+        }
+        tile("Выбор публикаций","Обычный поиск и шесть задач анализа","doc.text.magnifyingglass") { [weak self] in
+            guard let self,self.valid else { return }
+            self.navigationController?.pushViewController(GoldgramUnifiedSearchScreen(context:self.context,chatId:nil),animated:true)
+        }
+        tile("Модель и финансы","API-ключ, модель, статистика и лимит","chart.bar") { [weak self] in
+            guard let self,self.valid else { return }
+            let filters = GoldgramAIQueryFilters(term:"",source:0,event:0,media:0,period:3,oldest:false)
+            let screen = GoldgramAIQueryScreen(context:self.context,filters:filters,settingsOnly:true) { _ in }
+            self.navigationController?.pushViewController(screen,animated:true)
+        }
+    }
+}
+
 private final class GoldgramIntelligenceScreen: UIViewController {
     private let context:AccountContext
     private let account:String
     private let config:GoldgramAIConfig
     private let open:(EngineMessage.Id)->Void
     private let selection:[EngineMessage.Id]
+    private let coverage:String?
     private let watch = MetaDisposable()
     private var entries:[GoldgramIntelligenceEntry] = []
     private var ready = false
@@ -1583,8 +1694,12 @@ private final class GoldgramIntelligenceScreen: UIViewController {
     private let stack = UIStackView()
     private var valid:Bool { GoldgramAuthorSearchBridge.isCurrentAccount(context) && goldgramAIAllowed(account:account) }
     private var active:Bool { valid && viewIfLoaded?.window != nil && navigationController?.topViewController === self && UIApplication.shared.applicationState == .active }
-    init(context:AccountContext,ids:[EngineMessage.Id],open:@escaping (EngineMessage.Id)->Void) {
-        self.context = context; self.selection = ids; self.open = open
+    init(context:AccountContext,ids:[EngineMessage.Id],topic:String? = nil,coverage:String? = nil,open:@escaping (EngineMessage.Id)->Void) {
+        self.context = context; self.selection = ids; self.open = open; self.coverage = coverage
+        if let topic {
+            self.task = 5
+            self.question = "По теме: " + String(topic.prefix(300)) + ". Составь хронологию публикаций и тематические выводы, отмечай различия и неопределённость. Не обобщай на весь канал за пределами выборки."
+        }
         let account = String(context.account.peerId.id._internalGetInt64Value())
         self.account = account; self.config = GoldgramAIConfig(account:account+".native-search")
         super.init(nibName:nil,bundle:nil)
@@ -1675,6 +1790,7 @@ private final class GoldgramIntelligenceScreen: UIViewController {
         for child in stack.arrangedSubviews { stack.removeArrangedSubview(child); child.removeFromSuperview() }
         guard valid else { label("Аккаунт изменён или AI недоступен."); return }
         label("Только выбранные публикации каналов, на которые вы подписаны. DeepSeek получит текст и дату, без ID диалогов, вложений или всего архива. Для закрытого канала проверьте, что передача выбранного текста разрешена.")
+        if let coverage { label(coverage) }
         label("Источники · \(entries.count) / \(GoldgramIntelligenceRules.maxSources)",heading:true)
         for (i,entry) in entries.enumerated() {
             row([("[\(i+1)] "+entry.title,String(entry.source.text.prefix(100)),"doc.text",{ [weak self] in self?.showSource(i) })],enabled:broker == nil)
@@ -1793,6 +1909,7 @@ private struct GoldgramDeepSearchQueue<Peer:Hashable, Cursor> {
 
 private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearchBarDelegate {
     private let context: AccountContext
+    private let intelligenceChannel:EnginePeer?
     private var chosenChat: EnginePeer.Id?
     private var chosenChatName: String?
     private var author: EnginePeer?
@@ -1888,12 +2005,12 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
     private let maxResults = 5000
 
     init(context: AccountContext, chatId: EnginePeer.Id?, initialAuthorId: EnginePeer.Id? = nil,
-         initialAuthorName: String? = nil) {
-        self.context = context
+         initialAuthorName: String? = nil,intelligenceChannel:EnginePeer? = nil) {
+        self.context = context; self.intelligenceChannel = intelligenceChannel
         self.personalAuthorId = initialAuthorId
         self.personalAuthorName = initialAuthorName
         self.chosenChat = chatId
-        self.chosenChatName = chatId == nil ? nil : "Текущий чат"
+        self.chosenChatName = intelligenceChannel?.compactDisplayTitle ?? (chatId == nil ? nil : "Текущий чат")
         super.init(style: .insetGrouped)
     }
     required init?(coder: NSCoder) { return nil }
@@ -1907,7 +2024,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Расширенный поиск 3.0"
+        title = intelligenceChannel == nil ? "Расширенный поиск 3.0" : "Тематический анализ"
         let ai = UIButton(type: .system)
         ai.setTitle("✦ AI-поиск", for: .normal)
         ai.titleLabel?.font = .preferredFont(forTextStyle: .headline)
@@ -1921,8 +2038,8 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
                                        target: self, action: #selector(openPersonalContacts))
         contacts.accessibilityLabel = "Личные карточки контактов"
         navigationItem.rightBarButtonItems = [favorites, contacts]
-        source.selectedSegmentIndex = 2
-        period.selectedSegmentIndex = 0
+        source.selectedSegmentIndex = intelligenceChannel == nil ? 2 : 0
+        period.selectedSegmentIndex = intelligenceChannel == nil ? 0 : 3
         event.selectedSegmentIndex = 0
         input.placeholder = "Слово или фразы через |"
         input.autocorrectionType = .no
@@ -1973,8 +2090,18 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         info.textColor = .secondaryLabel
         info.font = .preferredFont(forTextStyle: .footnote)
         info.text = "Введите текст или выберите автора, диалог либо период."
-        let stack = UIStackView(arrangedSubviews: [ai, source, input, formRow, authorButton, dialogButton, period,
-            dateButton, mediaButton, event, sort, presetsButton, actions, reset, deepProgressLabel, deepProgress, stopButton, intelligenceButton, note, info])
+        let controls:[UIView]
+        if let intelligenceChannel {
+            let channel = UILabel(); channel.numberOfLines = 0; channel.font = .preferredFont(forTextStyle:.headline)
+            channel.text = intelligenceChannel.compactDisplayTitle
+            input.placeholder = "Тема или слова через |"
+            note.text = "Найдите публикации по теме. Нажмите на карточку, чтобы выбрать или убрать её (до 8), удерживайте для меню. AI анализирует только подтверждённую выборку, а не весь канал."
+            navigationItem.rightBarButtonItems = nil
+            controls = [channel,ai,input,formRow,period,dateButton,sort,actions,deepProgressLabel,deepProgress,stopButton,intelligenceButton,note,info]
+        } else {
+            controls = [ai,source,input,formRow,authorButton,dialogButton,period,dateButton,mediaButton,event,sort,presetsButton,actions,reset,deepProgressLabel,deepProgress,stopButton,intelligenceButton,note,info]
+        }
+        let stack = UIStackView(arrangedSubviews:controls)
         stack.axis = .vertical
         stack.spacing = 7
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -2066,7 +2193,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         guard accountOK else { return }
         input.resignFirstResponder()
         let filters = GoldgramAIQueryFilters(term: input.text ?? "", morphology: morphology.isOn, source: source.selectedSegmentIndex, event: event.selectedSegmentIndex, media: mediaMode, period: period.selectedSegmentIndex, oldest: sort.selectedSegmentIndex == 1, from: customFrom, through: customThrough, authorID: author?.id ?? personalAuthorId, authorName: author?.compactDisplayTitle ?? personalAuthorName, chatID: chosenChat, chatName: chosenChatName)
-        let screen = GoldgramAIQueryScreen(context: context, filters: filters) { [weak self] value in
+        let screen = GoldgramAIQueryScreen(context: context, filters: filters,channelOnly:intelligenceChannel != nil) { [weak self] value in
             guard let self, self.accountOK, self.navigationController?.topViewController === self else { return }
             self.input.text = value.term; self.morphology.isOn = value.morphology; self.source.selectedSegmentIndex = value.source; self.event.selectedSegmentIndex = value.event; self.mediaMode = value.media
             self.period.selectedSegmentIndex = value.period; self.sort.selectedSegmentIndex = value.oldest ? 1 : 0
@@ -2306,6 +2433,14 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         input.resignFirstResponder()
         invalidate("Поиск…")
         term = (input.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let channel = intelligenceChannel {
+            guard goldgramAIAllowed(account:String(accountId)),GoldgramIntelligenceEntry.channelRejection(channel) == nil,!term.isEmpty else {
+                invalidate("Выберите допустимый канал и введите тему."); return
+            }
+            chosenChat = channel.id; chosenChatName = channel.compactDisplayTitle
+            source.selectedSegmentIndex = 0; event.selectedSegmentIndex = 0; mediaMode = 0
+            author = nil; personalAuthorId = nil; personalAuthorName = nil
+        }
         guard term.count <= 1230, term.components(separatedBy:"|").count <= 6, term.components(separatedBy:"|").allSatisfy({ $0.trimmingCharacters(in:.whitespacesAndNewlines).count <= 200 && $0.trimmingCharacters(in:.whitespacesAndNewlines).utf8.count <= 512 }) else { invalidate("До 6 слов/фраз по 200 символов."); return }
         let expanded = GoldgramSearchTerms.expand(GoldgramSearchTerms.base(term),morphology:morphology.isOn)
         guard term.isEmpty || !expanded.terms.isEmpty else { invalidate("Введите поисковые слова."); return }
@@ -2383,6 +2518,10 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
                   since == nil || message.timestamp >= (since ?? 0),
                   until == nil || message.timestamp <= (until ?? Int32.max),
                   matchesMedia(message), queryTerms == [""] || !GoldgramSearchTerms.ranges(message.text,terms:queryTerms).isEmpty else { continue }
+            if let channel = intelligenceChannel {
+                guard message.id.peerId == channel.id,
+                      GoldgramIntelligenceEntry.rejection(context:context,message:message,peer:message.enginePeers[channel.id] ?? channel) == nil else { continue }
+            }
             if remoteRows.count >= maxResults && remoteRows[message.id] == nil { partial = true; break }
             remoteRows[message.id] = message
         }
@@ -2546,7 +2685,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             if deepQueue.limited > 0 { partial = true }
             pauseDeepSearch("Обход завершён; полнота индекса Telegram не гарантируется"); return
         }
-        guard deepBatchRequests < deepBatchLimit else { pauseDeepSearch("Порция завершена. Нажмите «Продолжить глубокий поиск»."); return }
+        guard deepBatchRequests < (intelligenceChannel == nil ? deepBatchLimit : 60) else { pauseDeepSearch("Порция завершена. Нажмите «Продолжить глубокий поиск»."); return }
         guard allowed.contains(job.peer),queryTerms.indices.contains(job.term) else { partial = true; pauseDeepSearch("Область поиска изменилась"); return }
         deepBatchRequests += 1; deepAllRequests += 1
         let request = deepAllRequests
@@ -2564,7 +2703,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
                 guard let self,self.generation == token,self.deepSerial == serial,self.deepRunning,self.deepAllRequests == request else { return }
                 guard self.deepActive else { self.pauseDeepSearch("Пауза: вернитесь к поиску"); return }
                 self.collect(result.messages.map { EngineMessage($0) },token:token,rebuildNow:false)
-                let limited = !result.completed && (job.page+1 >= self.deepPageLimit || job.cursor == nextState)
+                let limited = !result.completed && (job.page+1 >= (self.intelligenceChannel == nil ? self.deepPageLimit : 10) || job.cursor == nextState)
                 self.deepQueue.advance(nextCursor:nextState,completed:result.completed,limited:limited)
                 if limited { self.partial = true }
                 // Invalidate this request's timer before scheduling the next request.
@@ -2740,7 +2879,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         NSLayoutConstraint.activate([card.topAnchor.constraint(equalTo:cell.contentView.topAnchor,constant:5),card.bottomAnchor.constraint(equalTo:cell.contentView.bottomAnchor,constant:-5),card.leadingAnchor.constraint(equalTo:cell.contentView.leadingAnchor,constant:4),card.trailingAnchor.constraint(equalTo:cell.contentView.trailingAnchor,constant:-4)])
         let heading = UILabel(); heading.text = title; heading.font = .preferredFont(forTextStyle:.headline); heading.numberOfLines = 2; heading.adjustsFontForContentSizeCategory = true
         let text = UILabel(); text.font = .preferredFont(forTextStyle:.subheadline); text.numberOfLines = 8; text.attributedText = body; text.adjustsFontForContentSizeCategory = true
-        let action = UILabel(); action.text = selected ? "✓ Выбрано для AI · Открыть сообщение  ›" : "Открыть сообщение  ›"; action.font = .preferredFont(forTextStyle:.footnote); action.textColor = .systemOrange
+        let action = UILabel(); action.text = intelligenceChannel != nil ? (selected ? "✓ Выбрано · Нажмите для отмены" : "Нажмите для выбора") : (selected ? "✓ Выбрано для AI · Открыть сообщение  ›" : "Открыть сообщение  ›"); action.font = .preferredFont(forTextStyle:.footnote); action.textColor = .systemOrange
         card.addArrangedSubview(heading); card.addArrangedSubview(text); card.addArrangedSubview(action)
         cell.accessibilityLabel = title+", "+body.string; cell.accessibilityTraits.insert(.button)
         return cell
@@ -2754,6 +2893,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             return
         }
         let id = order[indexPath.row]
+        if intelligenceChannel != nil { toggleIntelligence(id); return }
         if remoteRows[id] != nil { jump(id) }
         else if let row = localRows[id] { showArchive(id, row: row) }
     }
@@ -2767,6 +2907,10 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             if self.intelligenceIDs.contains(id) || id.peerId.namespace == Namespaces.Peer.CloudChannel {
                 let selected = self.intelligenceIDs.contains(id)
                 actions.append(UIAction(title:selected ? "Убрать из AI Intelligence" : "Выбрать для AI Intelligence",image:UIImage(systemName:selected ? "checkmark.circle.fill" : "sparkles")) { [weak self] _ in self?.toggleIntelligence(id) })
+            }
+            if self.intelligenceChannel != nil {
+                actions.append(UIAction(title:"Открыть публикацию",image:UIImage(systemName:"arrow.up.right")) { [weak self] _ in self?.jump(id) })
+                return UIMenu(children:actions)
             }
             if self.localRows[id] != nil {
                 actions.append(UIAction(title: "Сохранённая версия", image: UIImage(systemName: "doc.text")) { [weak self = self] _ in
@@ -2864,7 +3008,14 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         guard !intelligenceChecking else { showError("Дождитесь проверки выбранной публикации."); return }
         guard !intelligenceIDs.isEmpty else { showError("Удерживайте карточку найденной публикации канала, на который подписаны, и выберите «Выбрать для AI Intelligence». До 8 публикаций, до 2400 байт текста в каждой."); return }
         guard intelligenceIDs.allSatisfy({ remoteRows[$0] != nil }) else { showError("Некоторые выбранные публикации недоступны. Снимите выбор или повторите поиск."); return }
-        let screen = GoldgramIntelligenceScreen(context:context,ids:intelligenceIDs) { [weak self] id in
+        let scoped = intelligenceChannel != nil
+        let ids = scoped ? intelligenceIDs.sorted { lhs,rhs in
+            let a = timestamp(lhs), b = timestamp(rhs)
+            return a == b ? lhs.id < rhs.id : a < b
+        } : intelligenceIDs
+        let coverage:String? = scoped ? "Выбрано \(ids.count) из \(remoteRows.count) доступных совпадений. Поиск ограничен индексом Telegram и лимитами; исключённые публикации не подсчитаны. Выводы относятся только к выбранной выборке." : nil
+        if scoped && (remoteBusy || deepRunning || deepCanContinue) { stopSearch() }
+        let screen = GoldgramIntelligenceScreen(context:context,ids:ids,topic:scoped ? term : nil,coverage:coverage) { [weak self] id in
             guard let self,self.accountOK,self.remoteRows[id] != nil,self.navigationController?.topViewController === self else { return }
             self.jump(id)
         }
