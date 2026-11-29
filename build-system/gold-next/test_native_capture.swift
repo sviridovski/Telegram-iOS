@@ -151,7 +151,11 @@ struct NativeCaptureFixture {
         precondition(goldgramReadOriginalV1(account, 2, 99, 2) == nil, "unknown original must stay unknown")
         precondition(goldgramReadOriginalV1(account, 3, 99, 1) == nil, "peer-kind isolation")
         try send(5, event: 0, text: "Оригинал\0с переносом\nстроки", known: true)
-        let escaped = goldgramReadOriginalV1(account, 2, 99, 5)!
+        // A committed WAL read no longer waits for an enqueued write.
+        precondition(goldgramFlushCaptureV1() == 1)
+        guard let escaped = goldgramReadOriginalV1(account, 2, 99, 5) else {
+            preconditionFailure("committed original missing after successful fence")
+        }
         defer { free(escaped) }
         let escapedJSON = try JSONSerialization.jsonObject(with: String(cString: escaped).data(using: .utf8)!) as! [String: String]
         precondition(escapedJSON["text"] == "Оригинал\0с переносом\nстроки", "C bridge preserves embedded NUL and Unicode")
@@ -237,17 +241,20 @@ struct NativeCaptureFixture {
         let release = DispatchSemaphore(value: 0)
         GoldgramHistoryStore.enqueueArchiveWork {
             precondition(sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK)
+            precondition(sqlite3_exec(db,"UPDATE messages SET original_text='P0 uncommitted fixture' WHERE peer_kind=2 AND peer_id=99 AND message_id=1;",nil,nil,nil) == SQLITE_OK)
             entered.signal()
             precondition(release.wait(timeout: .now() + 5) == .success)
-            precondition(sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK)
+            precondition(sqlite3_exec(db, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
         }
         precondition(entered.wait(timeout: .now() + 5) == .success)
         // Committed original lookup must not enqueue behind the blocked
         // writer. This also proves it reads only committed WAL state.
         let beforeLookup = ProcessInfo.processInfo.systemUptime
         let committed = goldgramReadOriginalV1(account,2,99,1)
-        precondition(committed != nil)
-        if let committed { free(committed) }
+        guard let committed else { preconditionFailure("committed read blocked behind writer") }
+        let committedJSON = try JSONSerialization.jsonObject(with: Data(String(cString:committed).utf8)) as? [String:String]
+        free(committed)
+        precondition(committedJSON?["text"] == "Оригинал", "uncommitted text must not leak from a WAL snapshot")
         precondition(ProcessInfo.processInfo.systemUptime-beforeLookup < 2)
         goldgramArchiveAdmissionV1(-1)
         precondition(goldgramReadOriginalV1(account,2,99,1) == nil)

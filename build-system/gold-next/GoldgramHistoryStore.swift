@@ -41,7 +41,13 @@ final class GoldgramSQLiteLease: @unchecked Sendable {
     static func bindApplicationOnMain() {
         #if os(iOS)
         guard Thread.isMainThread else { return }
+        #if compiler(>=5.9)
         let app = MainActor.assumeIsolated { UIApplication.shared }
+        #else
+        // The pinned Mx Swift compiler predates assumeIsolated. This C ABI
+        // is invoked on main; the runtime guard above rejects all other callers.
+        let app = UIApplication.shared
+        #endif
         applicationLock.lock(); application = app; applicationLock.unlock()
         #endif
     }
