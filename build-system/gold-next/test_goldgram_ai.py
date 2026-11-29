@@ -546,16 +546,63 @@ assert "pair(button(\"Словоформы\"" in search
 assert "button(\"Найти и проанализировать\"" in search
 assert "private var synonyms = true" in search
 assert "private var morphology = true" in search
-assert "GoldgramChannelSample.candidates(chronological,limit:sampleLimit)" in search
+assert "GoldgramChannelSample.candidates(chronological,limit:self.sampleLimit)" in search
 assert "toggleIntelligence(id,automatic:true)" in search
 assert "guard generation == token,autoSampleRunning" in search
 assert "self.autoSampleFailed += 1" in search
 assert "autoSampleRunning = false; autoSampleCandidates.removeAll()" in search
-assert "guard deepCanContinue,deepActive,!autoSampleRunning" in search
+assert "guard deepCanContinue,deepActive,!semanticBusy" in search
 assert "if !success { self.autoSampleFailed += 1 }" in search
 assert "guard synonyms else { launch(channel,topic:topic,terms:original); return }" in search
 assert "GoldgramSearchTerms.base((original+plan.terms).joined(separator:\"|\"))" in search
 assert "\"content\":topic" in search
 assert "self.entries == snapshot" in search
-assert "if channelOptions != nil && (autoSampleRunning || remoteBusy) { stopSearch() }" in search
+assert "if channelOptions != nil && (semanticBusy || remoteBusy) { stopSearch() }" in search
 assert "let options = GoldgramChannelOptions(topic:topic,terms:terms.joined(separator:\" | \")" in search
+
+# Channel Intelligence 2.2: strict semantic classification, full-source bounds and candidate priority.
+semantic = search.split("// BEGIN GOLDGRAM_SEMANTIC_V1\n",1)[1].split("// END GOLDGRAM_SEMANTIC_V1",1)[0]
+fixture = r'''
+func envelope(_ content:String, finish:String="stop") -> String {
+    let v:[String:Any] = ["choices":[["finish_reason":finish,"message":["content":content]]]]
+    return String(data:try! JSONSerialization.data(withJSONObject:v),encoding:.utf8)!
+}
+precondition(GoldgramSemanticRules.priority(topic:"Рост цен на жильё",text:"Цены на жильё выросли") > GoldgramSemanticRules.priority(topic:"Рост цен на жильё",text:"Цены на овощи выросли"))
+precondition(GoldgramSemanticRules.priority(topic:"Рост цен на жильё",text:"Рост цен на жильё") > GoldgramSemanticRules.priority(topic:"Рост цен на жильё",text:"Рост и цены, жильё"))
+precondition(GoldgramSemanticRules.payload(topic:"Тема",texts:["Полный текст"]) != nil)
+precondition(GoldgramSemanticRules.payload(topic:"Тема",texts:[]) == nil)
+precondition(GoldgramSemanticRules.payload(topic:"Тема",texts:Array(repeating:"x",count:17)) == nil)
+precondition(GoldgramSemanticRules.payload(topic:"Тема",texts:[String(repeating:"я",count:1201)]) == nil)
+precondition(GoldgramSemanticRules.payload(topic:"Тема",texts:Array(repeating:String(repeating:"x",count:2400),count:16)) == nil)
+precondition(GoldgramSemanticRules.parse(envelope(#"{"grades":[{"source":2,"grade":0},{"source":1,"grade":2}]}"#),count:2) == [2,0])
+precondition(GoldgramSemanticRules.parse(envelope(#"{"grades":[{"source":1,"grade":1}]}"#),count:1) == [1])
+precondition(GoldgramSemanticRules.parse(envelope(#"{"grades":[{"source":1,"grade":2},{"source":1,"grade":0}]}"#),count:2) == nil)
+precondition(GoldgramSemanticRules.parse(envelope(#"{"grades":[{"source":3,"grade":2}]}"#),count:1) == nil)
+precondition(GoldgramSemanticRules.parse(envelope(#"{"grades":[{"source":1,"grade":true}]}"#),count:1) == nil)
+precondition(GoldgramSemanticRules.parse(envelope(#"{"grades":[{"source":1,"grade":2.5}]}"#),count:1) == nil)
+precondition(GoldgramSemanticRules.parse(envelope(#"{"grades":[{"source":1,"grade":3}]}"#),count:1) == nil)
+precondition(GoldgramSemanticRules.parse(envelope(#"{"grades":[]}"#),count:1) == nil)
+precondition(GoldgramSemanticRules.parse(envelope(#"{"grades":[{"source":1,"grade":2}]}"#,finish:"length"),count:1) == nil)
+print("Channel semantic rules: 16 checks passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+semantic+fixture)
+    subprocess.run(["swift",str(path)],check=True,timeout=90)
+
+assert "GoldgramSemanticRules.priority(topic:options.topic,text:message.text)" in search
+assert "GoldgramSemanticRules.payload(topic:topic,texts:batch.map { $0.source.text })" in search
+assert "values.compactMap({ $0 }) == batch" in search
+assert "self.semanticFresh && self.semanticEntries == batch" in search
+assert "grades[$0.offset] == 2" in search
+assert "semanticEvaluated.formUnion(batch.map { $0.id })" in search
+assert "!semanticEvaluated.contains($0.id)" in search
+assert "if let semanticMatches { order = order.filter { semanticMatches.contains($0) } }" in search
+assert "semanticMatches?.contains(id) != true" in search
+assert "channelOptions != nil && semanticMatches == nil" in search
+assert "semanticWatchToken == serial" in search
+assert "semanticBroker?.cancel()" in search
+assert "semanticEntries.append(entry)" in search
+assert "Кандидат · смысл ещё не проверен" in search
+assert "Проверить смысл / ещё" in search
+assert "semanticEvaluated.removeAll()" in search
