@@ -1,6 +1,6 @@
 # CURRENT_STATUS — verified checkpoint
 
-  > **2026-11-29 local user date — #304 partial device feedback; #305 deep search UI/coverage CI green; device test pending.** Start with [START_HERE.md](./START_HERE.md).
+  > **2026-11-29 — #305 accepted by user; #306 Channel Intelligence 2.0 candidate CI running.** Start with [START_HERE.md](./START_HERE.md).
 
 ## P0 development priority (user-approved 2026-11-25)
 
@@ -13,12 +13,12 @@
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `82368e763331fb39409a0370a5b730338c2dbf53` (#305 Deep Search UI/coverage), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46208374220) success |
+| HEAD | `50b7cc152ae2aac45935dac7ce93559b56dca9e2` (#306 Channel Intelligence 2.0), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46217776137) in_progress |
 | Last green CI | [#305](https://github.com/sviridovski/Telegram-iOS/actions/runs/46208374220), success, 23m42s (run_started_at→updated_at), IPA 15289281591 |
-| Last installed | #304; partial deep coverage and mockup mismatch reported; #303 last accepted. |
+| Last installed | #305, user reports checked and satisfied; general acceptance only. |
 | Failed candidate | #289 native preflight test_goldgram_ai.py:56 stale string assertion after refactor; #288 missing sample ui.read fixed in #289; #287 failure not separately diagnosed. |
-| Next task | Install #305 and verify tiles, term-first coverage, progress and resume on iPhone, investigate remaining index gaps if needed; then standalone tile + Channel Intelligence 2.0. |
-| Recovery | #303 `20cbf554a9f20528f742d61b6db3b708f47dab54` accepted in demonstrated scenarios; #301 previous fallback. |
+| Next task | Verify #306 CI/IPA, standalone tile, dashboard migration, scoped topic/date search, explicit selection and AI report, settings/finance, source navigation, rejection/stop. Then Intelligence 3.0 comparison. |
+| Recovery | #305 `82368e763331fb39409a0370a5b730338c2dbf53` accepted generally; #303 previous accepted fallback. |
 
 ## #252 corrections retained in #253
 
@@ -801,3 +801,12 @@ User approves original AI Commander 3.0 proposal and requests usage statistics, 
 
 - GitHub Actions run [#305](https://github.com/sviridovski/Telegram-iOS/actions/runs/46208374220), exact source SHA `82368e763331fb39409a0370a5b730338c2dbf53`: completed/success; mx, native, build all success. API run_started_at 00:51:07Z → updated_at 01:14:49Z = 23m42s; native job 21m14s, mx 46s, build 2m22s. IPA artifact 15289281591 (Swiftgram-13.2-gold-next-Mx-1.0.0), not expired. No cache-hit claim without logs.
 - Device acceptance remains pending; #304 last known installed and #303 last accepted in demonstrated scenarios. Next: install #305, test actual tiles/progress, compare quick/deep on identical query/filters, coverage and pause/resume, AI. If sparse, diagnose native Telegram search on known message before further limit increases. Channel Intelligence 2.0 follows acceptance. No source, workflow, SQLite, Ghost, Collector or Bridge changes in this checkpoint; no build requested for docs.
+
+## 2026-11-29 — #305 accepted; #306 Channel Intelligence 2.0 candidate
+
+- User: «Бро, проверил 305, все устраивает, можем идти дальше». #305 is accepted in general, not a claim each boundary scenario was tested. CI green and artifact confirmed earlier; retain SHA 82368e763331fb39409a0370a5b730338c2dbf53 as rollback.
+- Published [code 50b7cc152ae2aac45935dac7ce93559b56dca9e2](https://github.com/sviridovski/Telegram-iOS/commit/50b7cc152ae2aac45935dac7ce93559b56dca9e2), parent #305, branch HEAD verified. [CI #306](https://github.com/sviridovski/Telegram-iOS/actions/runs/46217776137) in_progress when checked; four files +228/-32 (native search, Mx recipe, AI source tests and layout tests). No code version or CI number reserved for subsequent stages.
+- Standalone Goldgram dashboard tile stable ID 35, wide, native modal, current-account/safe-mode guard. Existing order/pin/hide preferences normalized without reset; old default layouts get new tile at default position, custom orders retain ordering and append new ID. Landing: choose channel, thematic analysis, manual publication selection, shared native-search key/model/finance. Old expanded-search entry and six tasks remain. No new JS API, separate credentials, database, archive writes, Collector, Live Bridge, Ghost packet behavior or workflow/cache changes.
+- Scoped picker filters available root/archive list to subscribed unprotected broadcast channels, including ordinary closed channels; no all-dialog option. Topic and dates (default 30 days), manual OR, limited word forms, optional AI alternatives use existing search; AI planner sends only user-entered query with existing explicit consent, cannot change source/author/channel; only fixed channel Telegram search, no archive. Quick/deep reused; scoped deep caps 60 requests per batch and 10 pages per term, normal #305 limits unchanged. Results require existing eligibility checks and exact selected channel; tap selects/deselects up to 8 and long press opens source. Source preview/analysis uses existing fresh exact message and peer observation, strict source references, explicit external request consent, per-account lease and shared usage/budget. Chronological ID order and prefilled thematic question; report states selected vs eligible returned matches, search limitations and that excluded counts are not measured. No exhaustive channel or independent truth claims.
+- Validation before publish: 41 exact Swift edit anchor checks, three pure sections confirmed byte-identical, 45 simple source-string assertions evaluated successfully against actual GitHub blob (including 13 new native checks); added Mx route assertion and Swift layout migration fixture to existing CI. Full Python/Swift suite, generated Mx compile, iOS UI and end-to-end behavior NOT verified locally; CI/iPhone pending. Mx recipe changed so Mx rebuild expected; no cache reset or workflow edits, native cache family unchanged.
+- Acceptance: install only after green CI and IPA. Check dashboard tile default/custom/pin/hide and both entry paths; selected channel only, root/archive subscribed channel choice by title/username, reject protected/unjoined/groups, safe-mode/account isolation, topic/date/OR/word forms and scoped AI alternatives, quick/deep coverage/stop, tap select/remove, limit eight, source preview, explicit consent and decline, real report with valid references, source jump/back, shared model/key/finance and prior ordinary #305 search. Review closed channel sharing permission before sending. Limit remains 8×2400 UTF-8 bytes, longer publications/large sample deferred to batching. Then Intelligence 3.0 multi-channel comparison.
