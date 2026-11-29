@@ -36,21 +36,14 @@ final class GoldgramSQLiteLease: @unchecked Sendable {
         applicationLock.lock(); defer { applicationLock.unlock() }
         return application
     }
-    #endif
 
+    @MainActor
     static func bindApplicationOnMain() {
-        #if os(iOS)
         guard Thread.isMainThread else { return }
-        #if compiler(>=5.9)
-        let app = MainActor.assumeIsolated { UIApplication.shared }
-        #else
-        // The pinned Mx Swift compiler predates assumeIsolated. This C ABI
-        // is invoked on main; the runtime guard above rejects all other callers.
         let app = UIApplication.shared
-        #endif
         applicationLock.lock(); application = app; applicationLock.unlock()
-        #endif
     }
+    #endif
     static var current: GoldgramSQLiteLease? {
         Thread.current.threadDictionary[key] as? GoldgramSQLiteLease
     }
@@ -2962,9 +2955,15 @@ public func goldgramReadOriginalV1(_ account: Int64, _ kind: Int32, _ peer: Int6
 }
 
 
+#if os(iOS)
+// SharedWakeupManager calls this synchronous C entry point on the main queue.
+@MainActor
+#endif
 @_cdecl("goldgram_archive_admission_v1")
 public func goldgramArchiveAdmissionV1(_ open: Int32) {
+    #if os(iOS)
     GoldgramSQLiteLease.bindApplicationOnMain()
+    #endif
     GoldgramHistoryStore.setAdmission(open > 0, immediate: open < 0)
 }
 
