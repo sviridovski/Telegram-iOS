@@ -18,6 +18,92 @@ import Darwin
 import Glibc
 #endif
 
+// Stability Diagnostics 1.0: fixed vocabulary and numeric metrics only.
+// Unified logging owns persistence/rotation; no diagnostic file or SQLite lock.
+// Best effort: OS retention and throttling can drop events, never use as a receipt.
+struct GoldgramDiagnosticBudget {
+    private var window: Int = -1
+    private var count = 0
+    mutating func allow(at uptime: TimeInterval, limit: Int) -> Bool {
+        let minute = Int(uptime / 60)
+        if window != minute { window = minute; count = 0 }
+        guard count < limit else { return false }
+        count += 1
+        return true
+    }
+}
+
+enum GoldgramStabilityDiagnostics {
+    enum Event: String {
+        case leaseBegin = "lease_begin", leaseDenied = "lease_denied"
+        case leaseEnd = "lease_end", leaseExpired = "lease_expired"
+        case admissionRequest = "admission_request", admissionApplied = "admission_applied"
+        case queueWait = "queue_wait", sqlBegin = "sql_begin", sqlEnd = "sql_end"
+        case close = "close", fence = "fence"
+    }
+    enum SQLKind: Int {
+        case other = 0, begin, commit, rollback, insert, update, delete, select, pragma, ddl
+        static func classify(_ sql: String) -> SQLKind {
+            // SQL templates are not emitted or retained.
+            let verb = sql.split(whereSeparator: { $0.isWhitespace }).first?.uppercased() ?? ""
+            switch verb {
+            case "BEGIN", "BEGIN;": return .begin
+            case "COMMIT", "COMMIT;": return .commit
+            case "ROLLBACK", "ROLLBACK;": return .rollback
+            case "INSERT": return .insert
+            case "UPDATE": return .update
+            case "DELETE": return .delete
+            case "SELECT": return .select
+            case "PRAGMA": return .pragma
+            case "CREATE", "ALTER", "DROP": return .ddl
+            default: return .other
+            }
+        }
+        var transactionControl: Bool { self == .begin || self == .commit || self == .rollback }
+    }
+    private static let session = UUID().uuidString
+    private static let started = ProcessInfo.processInfo.systemUptime
+    private static let lock = NSLock()
+    private static var routine = GoldgramDiagnosticBudget()
+    private static var errors = GoldgramDiagnosticBudget()
+    private static var lifecycle = GoldgramDiagnosticBudget()
+
+    static func ms(_ started: TimeInterval) -> Int {
+        max(0, Int((ProcessInfo.processInfo.systemUptime - started) * 1000))
+    }
+    private static func residentBytes() -> UInt64 {
+        #if os(iOS)
+        var info = mach_task_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? UInt64(info.resident_size) : 0
+        #else
+        return 0
+        #endif
+    }
+    static func emit(_ event: Event, op: UInt64 = 0, ms: Int = 0, code: Int32 = 0,
+                     detail: Int = 0, transactionMs: Int = -1,
+                     important: Bool = false, lifecycleEvent: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        // Never wait for a diagnostics lock, including on expiration/main.
+        guard lock.try() else { return }
+        let permitted: Bool
+        if lifecycleEvent { permitted = lifecycle.allow(at: now, limit: 12) }
+        else if important { permitted = errors.allow(at: now, limit: 30) }
+        else { permitted = routine.allow(at: now, limit: 12) }
+        lock.unlock()
+        guard permitted else { return }
+        let age = max(0, Int(now - started))
+        let ram = lifecycleEvent || event == .leaseExpired ? residentBytes() : 0
+        let line = "GoldgramStabilityV1 session=\(session) event=\(event.rawValue) op=\(op) system_uptime_s=\(Int(now)) diagnostic_age_s=\(age) ms=\(ms) rc=\(code) detail=\(detail) tx_ms=\(transactionMs) resident_bytes=\(ram)"
+        NSLog("%@", line)
+    }
+}
+
 // BEGIN GOLDGRAM_SQLITE_LEASE_V1
 // SQL owners register live handles. Expiration only interrupts; never waits
 // for the serial writer or Postbox and never closes a foreign connection.
@@ -28,6 +114,24 @@ final class GoldgramSQLiteLease: @unchecked Sendable {
     private var ended = false
     private var handles = Set<OpaquePointer>()
     private let started = ProcessInfo.processInfo.systemUptime
+    fileprivate let diagnosticID = UInt64.random(in: 1...UInt64.max)
+    fileprivate var diagnosticSample: Bool { diagnosticID % 64 == 0 }
+    // Accessed only by the owner thread inside archiveSQL/execute.
+    private var diagnosticTransactionStart: TimeInterval?
+    fileprivate func diagnosticSQL(_ kind: GoldgramStabilityDiagnostics.SQLKind, started: TimeInterval, code: Int32) {
+        let ok = code == SQLITE_OK || code == SQLITE_DONE
+        var txMs = -1
+        if kind == .begin && ok { diagnosticTransactionStart = started }
+        if kind == .commit || kind == .rollback {
+            if let begin = diagnosticTransactionStart { txMs = GoldgramStabilityDiagnostics.ms(begin) }
+            if ok { diagnosticTransactionStart = nil }
+        }
+        let ms = GoldgramStabilityDiagnostics.ms(started)
+        if !ok || ms >= 100 || txMs >= 250 || (diagnosticSample && kind.transactionControl) {
+            GoldgramStabilityDiagnostics.emit(.sqlEnd, op: diagnosticID, ms: ms, code: code,
+                detail: kind.rawValue, transactionMs: txMs, important: !ok || ms >= 100 || txMs >= 250)
+        }
+    }
     #if os(iOS)
     private static let applicationLock = NSLock()
     private static var application: UIApplication?
@@ -75,7 +179,11 @@ final class GoldgramSQLiteLease: @unchecked Sendable {
             return body(active)
         }
         let lease = GoldgramSQLiteLease()
-        guard lease.begin() else { return nil }
+        guard lease.begin() else {
+            GoldgramStabilityDiagnostics.emit(.leaseDenied, op: lease.diagnosticID, important: true)
+            return nil
+        }
+        if lease.diagnosticSample { GoldgramStabilityDiagnostics.emit(.leaseBegin, op: lease.diagnosticID) }
         Thread.current.threadDictionary[key] = lease
         defer {
             Thread.current.threadDictionary.removeObject(forKey:key)
@@ -136,6 +244,8 @@ final class GoldgramSQLiteLease: @unchecked Sendable {
         #if os(iOS)
         if id != .invalid { Self.boundApplication()?.endBackgroundTask(id) }
         #endif
+        GoldgramStabilityDiagnostics.emit(.leaseExpired, op: diagnosticID,
+            ms: GoldgramStabilityDiagnostics.ms(started), important: true)
         NSLog("Goldgram SQLite P0: expired; interrupt requested")
     }
     private func finish() {
@@ -152,6 +262,11 @@ final class GoldgramSQLiteLease: @unchecked Sendable {
         if id != .invalid { Self.boundApplication()?.endBackgroundTask(id) }
         #endif
         let ms = Int((ProcessInfo.processInfo.systemUptime-started)*1000)
+        if diagnosticSample || ms >= 100 || wasExpired || outstanding != 0 {
+            GoldgramStabilityDiagnostics.emit(.leaseEnd, op: diagnosticID, ms: ms,
+                code: wasExpired ? SQLITE_INTERRUPT : SQLITE_OK, detail: outstanding,
+                important: ms >= 100 || wasExpired || outstanding != 0)
+        }
         if ms >= 500 || wasExpired || outstanding != 0 {
             NSLog("Goldgram SQLite P0: scope ended ms=%d outstanding=%d",ms,outstanding)
         }
@@ -259,7 +374,10 @@ enum GoldgramHistoryStore {
     }
 
     static func enqueueArchiveWork(_ work: @escaping () -> Void) {
+        let queued = ProcessInfo.processInfo.systemUptime
         storageQueue.async {
+            let wait = GoldgramStabilityDiagnostics.ms(queued)
+            if wait >= 100 { GoldgramStabilityDiagnostics.emit(.queueWait, ms: wait, important: true) }
             deferred.append(work)
             drainDeferredWork()
         }
@@ -272,9 +390,13 @@ enum GoldgramHistoryStore {
         if !open { readAdmitted = false }
         if !open && immediate { admitted = false }
         admissionLock.unlock()
+        GoldgramStabilityDiagnostics.emit(.admissionRequest, detail: open ? 1 : (immediate ? -1 : 0), lifecycleEvent: true)
         if !open && immediate {
             storageQueue.async {
-                if !archiveIsOpen { closeArchiveConnections() }
+                if !archiveIsOpen {
+                    closeArchiveConnections()
+                    GoldgramStabilityDiagnostics.emit(.admissionApplied, detail: -1, lifecycleEvent: true)
+                }
             }
             return
         }
@@ -287,6 +409,7 @@ enum GoldgramHistoryStore {
             admitted = open
             readAdmitted = open
             admissionLock.unlock()
+            GoldgramStabilityDiagnostics.emit(.admissionApplied, detail: open ? 1 : 0, lifecycleEvent: true)
             NSLog("Goldgram SQLite P0: admission %@ deviceUptime=%.1f",open ? "open" : "closed",ProcessInfo.processInfo.systemUptime)
             guard open else {
                 // The host's retiring-window fence waits for this cleanup.
@@ -447,11 +570,20 @@ enum GoldgramHistoryStore {
     private static func execute(
         _ sql: String, on db: OpaquePointer
     ) throws {
+        let diagnosticLease = GoldgramSQLiteLease.current
+        let diagnosticKind = GoldgramStabilityDiagnostics.SQLKind.classify(sql)
+        let diagnosticStart = ProcessInfo.processInfo.systemUptime
+        var diagnosticCode = SQLITE_INTERRUPT
+        if diagnosticLease?.diagnosticSample == true && diagnosticKind.transactionControl {
+            GoldgramStabilityDiagnostics.emit(.sqlBegin, op: diagnosticLease?.diagnosticID ?? 0, detail: diagnosticKind.rawValue)
+        }
+        defer { diagnosticLease?.diagnosticSQL(diagnosticKind, started: diagnosticStart, code: diagnosticCode) }
         let rollback = sql == "ROLLBACK;"
         if GoldgramSQLiteLease.current?.cancelled == true && !rollback { throw StorageError.sqlite(SQLITE_INTERRUPT) }
         if rollback { sqlite3_progress_handler(db,0,nil,nil) }
         defer { if rollback { GoldgramSQLiteLease.attachCurrent(db) } }
         let code = sqlite3_exec(db, sql, nil, nil, nil)
+        diagnosticCode = code
         guard code == SQLITE_OK else {
             // Only return SQLite error codes. Never log message contents,
             // SQL parameters, or chat/person identifiers.
@@ -705,7 +837,9 @@ fileprivate extension GoldgramHistoryStore {
         for (account,db) in Array(archiveConnections) {
             GoldgramSQLiteLease.detachCurrent(db)
             if sqlite3_get_autocommit(db) == 0 { _ = sqlite3_exec(db,"ROLLBACK;",nil,nil,nil) }
+            let closeStarted = ProcessInfo.processInfo.systemUptime
             let rc = sqlite3_close(db)
+            GoldgramStabilityDiagnostics.emit(.close, ms: GoldgramStabilityDiagnostics.ms(closeStarted), code: rc, important: rc != SQLITE_OK)
             if rc == SQLITE_OK { archiveConnections.removeValue(forKey:account) }
             else { nativeWriteFailed = true; NSLog("Goldgram SQLite P0: close code=%d",rc) }
         }
@@ -768,12 +902,21 @@ fileprivate extension GoldgramHistoryStore {
         _ sql: String, db: OpaquePointer,
         ints: [Int64], text: String? = nil
     ) throws {
+        let diagnosticLease = GoldgramSQLiteLease.current
+        let diagnosticKind = GoldgramStabilityDiagnostics.SQLKind.classify(sql)
+        let diagnosticStart = ProcessInfo.processInfo.systemUptime
+        var diagnosticCode = SQLITE_INTERRUPT
+        if diagnosticLease?.diagnosticSample == true && diagnosticKind.transactionControl {
+            GoldgramStabilityDiagnostics.emit(.sqlBegin, op: diagnosticLease?.diagnosticID ?? 0, detail: diagnosticKind.rawValue)
+        }
+        defer { diagnosticLease?.diagnosticSQL(diagnosticKind, started: diagnosticStart, code: diagnosticCode) }
         let rollback = sql == "ROLLBACK;"
         if GoldgramSQLiteLease.current?.cancelled == true && !rollback { throw StorageError.sqlite(SQLITE_INTERRUPT) }
         if rollback { sqlite3_progress_handler(db,0,nil,nil) }
         defer { if rollback { GoldgramSQLiteLease.attachCurrent(db) } }
         var statement: OpaquePointer?
         let prepared = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        diagnosticCode = prepared
         guard prepared == SQLITE_OK, let stmt = statement else {
             if let statement = statement { sqlite3_finalize(statement) }
             throw StorageError.sqlite(prepared)
@@ -781,6 +924,7 @@ fileprivate extension GoldgramHistoryStore {
         defer { sqlite3_finalize(stmt) }
         for (i, value) in ints.enumerated() {
             let code = sqlite3_bind_int64(stmt, Int32(i + 1), value)
+            diagnosticCode = code
             guard code == SQLITE_OK else { throw StorageError.sqlite(code) }
         }
         if let text = text {
@@ -793,9 +937,11 @@ fileprivate extension GoldgramHistoryStore {
                     Int32(bytes.count), transient
                 )
             }
+            diagnosticCode = bound
             guard bound == SQLITE_OK else { throw StorageError.sqlite(bound) }
         }
         let result = sqlite3_step(stmt)
+        diagnosticCode = result
         guard result == SQLITE_DONE else {
             if result == SQLITE_BUSY || result == SQLITE_LOCKED || result == SQLITE_INTERRUPT { NSLog("Goldgram SQLite P0: step code=%d",result) }
             throw StorageError.sqlite(result)
@@ -2862,7 +3008,10 @@ fileprivate extension GoldgramHistoryStore {
             // Called exclusively by restoreDeferredOriginals on storageQueue.
             if archiveIsOpen { _ = runWriter { write(replayFile) } }
         } else {
+            let queued = ProcessInfo.processInfo.systemUptime
             storageQueue.async {
+                let wait = GoldgramStabilityDiagnostics.ms(queued)
+                if wait >= 100 { GoldgramStabilityDiagnostics.emit(.queueWait, ms: wait, important: true) }
                 if archiveIsOpen {
                     deferred.append { write(nil) }
                     drainDeferredWork()
@@ -2935,7 +3084,10 @@ public func goldgramFlushCaptureV1() -> Int32 {
         fence.complete { GoldgramHistoryStore.captureFenceResult() }
     }
     // Keep the durable Postbox handoff on timeout; never acknowledge it.
-    return fence.wait(until:.now() + .milliseconds(500))
+    let started = ProcessInfo.processInfo.systemUptime
+    let result = fence.wait(until:.now() + .milliseconds(500))
+    if result == 0 { GoldgramStabilityDiagnostics.emit(.fence, ms: GoldgramStabilityDiagnostics.ms(started), detail: 0, important: true) }
+    return result
     #else
     return GoldgramHistoryStore.storageQueue.sync { GoldgramHistoryStore.captureFenceResult() }
     #endif
