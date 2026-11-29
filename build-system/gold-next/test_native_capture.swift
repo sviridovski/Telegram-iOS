@@ -8,6 +8,18 @@ import Darwin
 @main
 struct NativeCaptureFixture {
     static func main() throws {
+        // Stability diagnostics: actual bounded rate policy and fixed SQL labels.
+        var budget = GoldgramDiagnosticBudget()
+        precondition(budget.allow(at: 60, limit: 2))
+        precondition(budget.allow(at: 61, limit: 2))
+        precondition(!budget.allow(at: 119, limit: 2))
+        precondition(budget.allow(at: 120, limit: 2))
+        precondition(GoldgramStabilityDiagnostics.SQLKind.classify("BEGIN IMMEDIATE;") == .begin)
+        precondition(GoldgramStabilityDiagnostics.SQLKind.classify("COMMIT;") == .commit)
+        precondition(GoldgramStabilityDiagnostics.SQLKind.classify("ROLLBACK;") == .rollback)
+        precondition(GoldgramStabilityDiagnostics.SQLKind.classify("INSERT INTO private_table VALUES(?)") == .insert)
+        precondition(GoldgramStabilityDiagnostics.SQLKind.classify("unrecognized private text") == .other)
+        print("Goldgram Stability Diagnostics V1: fixed labels and rate limit OK")
         // P0: actual production scope, real SQLite and cancelled fence.
         precondition(GoldgramSQLiteLease.perform { lease -> Bool in
             var pointer:OpaquePointer?

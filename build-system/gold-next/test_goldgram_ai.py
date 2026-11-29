@@ -401,7 +401,14 @@ let object = try! JSONSerialization.jsonObject(with:Data(payload.utf8)) as! [Str
 precondition(object["question"] as? String == "")
 precondition((object["sources"] as! [[String:Any]])[0]["source"] as? Int == 1)
 precondition(GoldgramIntelligenceRules.payload([],task:0,question:"") == nil)
-precondition(GoldgramIntelligenceRules.payload(Array(repeating:a,count:9),task:0,question:"") == nil)
+precondition(GoldgramIntelligenceRules.payload(Array(repeating:a,count:20),task:0,question:"") != nil)
+precondition(GoldgramIntelligenceRules.payload(Array(repeating:a,count:20),task:2,question:"",groups:Array(repeating:1,count:10)+Array(repeating:2,count:10))?.contains("\"channel\"") == true)
+precondition(GoldgramIntelligenceRules.payload([a,a],task:2,question:"",groups:[1,1]) == nil)
+precondition(GoldgramIntelligenceRules.payload([a,a],task:2,question:"",groups:[1,5]) == nil)
+precondition(GoldgramIntelligenceRules.payload([a,a],task:2,question:"",groups:[1]) == nil)
+precondition(GoldgramIntelligenceRules.payload(Array(repeating:.init(date:"x",text:String(repeating:"a",count:2400)),count:20),task:0,question:"") == nil)
+
+precondition(GoldgramIntelligenceRules.payload(Array(repeating:a,count:21),task:0,question:"") == nil)
 precondition(GoldgramIntelligenceRules.payload([a],task:5,question:" ") == nil)
 precondition(GoldgramIntelligenceRules.payload([a],task:5,question:"Что известно?") != nil)
 precondition(GoldgramIntelligenceRules.payload([a],task:6,question:"") == nil)
@@ -412,6 +419,8 @@ func envelope(_ content:String, finish:String="stop") -> String {
 }
 precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"Утверждение","refs":[1,2]}]}"#),count:2)?.first?.refs == [1,2])
 precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[3]}]}"#),count:2) == nil)
+precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[20]}]}"#),count:20) != nil)
+precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[21]}]}"#),count:20) == nil)
 precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[true]}]}"#),count:2) == nil)
 precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[1.5]}]}"#),count:2) == nil)
 precondition(GoldgramIntelligenceRules.parse(envelope(#"{"findings":[{"text":"x","refs":[]}]}"#),count:2) == nil)
@@ -422,7 +431,7 @@ precondition(GoldgramIntelligenceRules.channelRejection(broadcast:true,member:tr
 precondition(GoldgramIntelligenceRules.channelRejection(broadcast:false,member:true,protected:false) != nil)
 precondition(GoldgramIntelligenceRules.channelRejection(broadcast:false,member:false,protected:true) != nil)
 precondition(GoldgramIntelligenceRules.channelRejection(broadcast:true,member:false,protected:true) != nil)
-print("AI Intelligence V1.1: 20 checks passed")
+print("AI Intelligence: extended source bounds and group payload checks passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp)/"main.swift"
@@ -527,12 +536,17 @@ precondition(Array(GoldgramChannelSample.candidates(Array(1...100),limit:3).pref
 precondition(GoldgramChannelSample.candidates(Array(1...100),limit:8).count == 24)
 precondition(Set(GoldgramChannelSample.candidates(Array(1...100),limit:8)).count == 24)
 precondition(GoldgramChannelSample.candidates([1,2,2,3,4,5],limit:5) == [1,2,3,4,5])
+precondition(GoldgramChannelSample.candidates(Array(1...100),limit:20).count == 60)
+precondition(GoldgramChannelSample.roundRobin([[1,2,3],[11,12,13]],limit:4) == [1,11,2,12])
+precondition(GoldgramChannelSample.balanced([Array(1...100),Array(101...200)],limit:20).count == 20)
+precondition(GoldgramChannelSample.balanced([[1],[11,12,13,14,15,16]],limit:6).count == 4)
+precondition(GoldgramChannelSample.balanced([[1,2],[]],limit:4) == [1,2])
 precondition(GoldgramChannelSample.topic("  Новости  ") == "Новости")
 precondition(GoldgramChannelSample.topic(" \n ") == nil)
 precondition(GoldgramChannelSample.topic("a\nb") == nil)
 precondition(GoldgramChannelSample.topic(String(repeating:"a",count:201)) == nil)
 precondition(GoldgramChannelSample.topic(String(repeating:"😀",count:129)) == nil)
-print("Channel Intelligence sample: 13 checks passed")
+print("Channel Intelligence sample and balanced comparison checks passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp)/"main.swift"
@@ -631,3 +645,14 @@ assert "presenter.present(self.archiveNavigation, animated: false)" in shared
 # #310: explicit weak screen capture in both nested closures (Swift 6 compiler).
 assert "root.dismiss(animated:true) { [weak self, weak screen] in" in search
 assert "{ [weak self,weak screen] restored in" in search
+
+# AI Compare scope and actual enlarged selection contracts.
+assert "static let maxSources = 20" in search
+assert "static let limits = [3,5,8,12,16,20]" in search
+assert "comparisonChannels.first(where:{ $0.id == message.id.peerId })" in search
+assert "allowed = Set(peers); total = peers.count; pending = peers" in search
+assert "GoldgramChannelSample.roundRobin(groups,limit:GoldgramSemanticRules.maxCandidates)" in search
+assert "GoldgramChannelSample.balanced(groups,limit:self.sampleLimit)" in search
+assert "Set(groups).count != comparisonChannels.count" in search
+assert "groups:groups" in search
+assert "GoldgramIntelligenceRules.comparePrompt" in search
