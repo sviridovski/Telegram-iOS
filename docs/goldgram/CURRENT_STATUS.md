@@ -1,8 +1,12 @@
 # CURRENT_STATUS — verified checkpoint
 
-  > **2026-11-29 — #306 CI green; #307 Channel Intelligence 2.1 candidate CI running.** Start with [START_HERE.md](./START_HERE.md).
+  > **2026-11-29 — #310 accepted; #311 SQLite Stability P0 candidate, all new features paused.** Start with [START_HERE.md](./START_HERE.md).
 
-## P0 development priority (user-approved 2026-11-25)
+## Current absolute priority — SQLite Stability P0 (2026-11-29)
+
+P0 #311: первое исправление защиты SQLite при suspension; не окончательная приёмка. Операции записи/чтения получают ограниченную UIKit background task до SQLite I/O; expiration отменяет SQL, не ждёт очереди; очищаются активные транзакции/кэш соединений на writer queue. Чтения оригиналов из committed WAL независимо от writer; busy wait проверяет cancellation, flush на iOS ограничен 500 мс и при timeout не подтверждает handoff. Закрытие допуска блокирует новые чтения, барьер учитывает UI read queue. Схема/данные не изменены. Добавлены реальные SQLite fixtures в CI, iOS compile и тест устройства пока не подтверждены. Открыто: долговечное восстановление всех прерванных native events при kill, ограниченный собственный журнал, длительные транзакции и 5–7 суток проверки. Не считать зелёный CI решением P0.
+
+## Historical engine priority (2026-11-25; superseded by SQLite P0)
 
 **Universal Goldgram Plugin Engine first.** [PRIORITY_ROADMAP.md](./PRIORITY_ROADMAP.md) is the controlling forward plan: finish reusable GGAPI/GoldAPI, plugin-owned UI/settings and callbacks, multi-plugin lifecycle, hot reload/import, secure scoped services, diagnostics, SDK and real-device tests before optional new plugin or native Goldgram features. AI Commander 2.1.8 is the first reference plugin, not a hardcoded replacement. After user-confirmed engine acceptance, resume both independent plugins and native Goldgram development. Critical regressions/security/privacy and CI fixes remain allowed. Preserve Ghost, SQLite, Collector, Live Bridge and target 15–20 min builds.
 
@@ -13,12 +17,12 @@
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `f21f770bb312e005806b62f99b553266b6773414` (#310 compile-only fix for #309 navigation), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46254433745) queued at check |
-| Last green CI | #308, [success](https://github.com/sviridovski/Telegram-iOS/actions/runs/46226078810), 30m56s, IPA 15296986193 |
-| Last installed | #305, user reports checked and satisfied; general acceptance only. |
+| HEAD | `51c9ac4f0444b61c3d7781c5069ec93bc5c9b8c5` (#311 P0 SQLite suspension protection), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46303005617) in_progress |
+| Last green CI | #310, [success](https://github.com/sviridovski/Telegram-iOS/actions/runs/46254433745), 32m05s, IPA 15308318153 |
+| Last installed | #310, user reports all works; no long-duration stability acceptance yet. |
 | Failed candidate | #289 native preflight test_goldgram_ai.py:56 stale string assertion after refactor; #288 missing sample ui.read fixed in #289; #287 failure not separately diagnosed. |
-| Next task | Verify #310 CI/IPA and exact native article jump, no dashboard overlay, Back/swipe to same report and scroll, repeated jumps, direct result jump, normal search/archive/media regression and source/account revalidation. Then accept semantic relevance and proceed to 3.0. |
-| Recovery | #305 `82368e763331fb39409a0370a5b730338c2dbf53` accepted generally; #303 previous accepted fallback. |
+| Next task | P0 #311 CI and short regression, then 5–7 day device soak with crash/uptime logging; inspect durability/expiration and finish remaining P0 items. No Intelligence 3.0 until P0 acceptance. |
+| Recovery | #310 `f21f770bb312e005806b62f99b553266b6773414` user accepted; #305 previous baseline. |
 
 ## #252 corrections retained in #253
 
@@ -855,3 +859,13 @@ User approves original AI Commander 3.0 proposal and requests usage statistics, 
 - Published [code f21f770bb312e005806b62f99b553266b6773414](https://github.com/sviridovski/Telegram-iOS/commit/f21f770bb312e005806b62f99b553266b6773414), parent #309, branch HEAD verified. [CI #310](https://github.com/sviridovski/Telegram-iOS/actions/runs/46254433745) queued at check. One source line changed: outer root.dismiss capture explicitly [weak self, weak screen] to match existing inner weak screen; two additional source assertions. Retains #309 native navigation/report restoration, no workflow/cache-key/Mx/SQLite/Ghost/Collector/Live Bridge/GoldAPI changes.
 - Local standalone Swift 6.2.1 (Linux) compiled and executed nested weak capture regression with -swift-version 6 successfully. 102/102 simple source-string checks against candidate source and unchanged SharedAccountContext.swift passed. This is not a full UIKit or iOS build. CI and iPhone acceptance pending.
 - Acceptance remains as #309: source fully foregrounded; native Back/swipe returns same report/scroll, no repeat DeepSeek request when sources unchanged; repeated jumps, direct result and ordinary archive/search navigation, account/background/revalidation. #308 last green, known return bug; #305 last general user acceptance.
+
+## 2026-11-29 — #310 user accepted; #311 SQLite Stability P0.1 candidate
+
+- User reported #310 all excellent; green CI verified at f21f770bb312e005806b62f99b553266b6773414, 32m05s, IPA 15308318153. No 5–7 day stability claim. User explicitly prioritizes frequent forced termination after approximately three days device uptime; new feature work paused. START_HERE contains prior IPS/sysdiagnose findings, not a fresh analysis of original traces in this session.
+- Code [51c9ac4f0444b61c3d7781c5069ec93bc5c9b8c5](https://github.com/sviridovski/Telegram-iOS/commit/51c9ac4f0444b61c3d7781c5069ec93bc5c9b8c5), parent #310, verified branch HEAD. [CI #311](https://github.com/sviridovski/Telegram-iOS/actions/runs/46303005617) in_progress. Changed 3 files: GoldgramHistoryStore.swift, GoldgramLegacyImporter.swift, test_native_capture.swift (+427/-54). No schema, journal mode, database reset, WAL/SHM removal, Ghost, Collector scripts, Live Bridge wire protocol, AI, native UI, workflow/cache-key changes. Mx source changed so Mx cache miss/rebuild expected.
+- Existing lifecycle admission and writer FIFO retained. Added GoldgramSQLiteLease: UIKit application reference bound from existing main-thread C entry, finite background assertion before actual worker I/O (not queued requests), handle registration, progress callback and cooperative busy handler (writer prior 2500ms ceiling, committed lookup 100ms), expiration interrupts registered SQL and balances task without waiting for writer/Postbox. On scope exit detach handlers, rollback open writer transaction and close affected connections on the owning queue. Cached writer handles close on admission drain; reader gate closes immediately and UI reads no longer queue behind closed gate. Reader barrier included in existing async drain. Legacy importer participates in protected scope. This mitigates identified risks; OS may still suspend before cleanup at expiration, and UIKit behavior not verified.
+- Three synchronous Postbox lookup ABIs now use independent bounded READONLY committed snapshot, return unknown/unavailable rather than waiting behind writer, and never create database. Newly queued but uncommitted originals may not yet be visible: test delayed recovery and archive/inline display. iOS flush fence waits at most 500ms under normal scheduling, fails closed on timeout, does not clear pending write failure when caller abandoned fence or deferred work remains. Native cancellation retry retained in FIFO memory; existing durable baseline spool and extension handoff preserved, but full durable replay of every interrupted native event across process kill not implemented. Phone8 importer SQL/receipts unchanged; must test retry/dedup. No claim of no lost events.
+- Diagnostics now include privacy-safe system NSLog on admission, expiration, close error, slow work, contention/interruption; device uptime separately on admission. Dedicated bounded persistent journal with per-operation transaction/wait/footprint metrics remains open. No blind busy timeout increase or added database.
+- Validation before publish: exact patch anchors and unchanged key SQL/schema text checked. Added actual Swift/SQLite fixtures for cancellation/rollback, nested scope ownership, abandoned and successful fences, committed original lookup while writer blocked, closed gate and reopen; CI execution/full iOS typecheck not confirmed at this checkpoint. No unsupported local pass claim. Existing tests retained.
+- Acceptance: confirm #311 green and IPA, install over existing #310 without removing app/data; short regression of archive/history, original/edit/delete, duplicate replay, importer, AI navigation, Ghost, account changes, block/unblock during writes/search/import/clear. Verify no missing archive rows, no severe lag or battery regression. Then 5–7 days normal use with uptime and crash logs, no forced reboot solely to reset the suspected three-day threshold. If OS/device stability requires reboot, do not force test continuation. P0 remains open until evidence; continue audit of expiry/failed writes, durable spool/replay and long transaction splitting/diagnostic journal as required. 
