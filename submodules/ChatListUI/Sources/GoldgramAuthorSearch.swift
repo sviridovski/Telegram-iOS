@@ -3564,7 +3564,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         returnOffset = tableView.contentOffset; handingOff = true
         let snapshot = navigation.view.snapshotView(afterScreenUpdates:false)
         let highlight = queryTerms.filter { !$0.isEmpty }
-        root.dismiss(animated:true) { [weak self] in
+        root.dismiss(animated:true) { [weak self, weak screen] in
             guard let self else { return }
             var opened = false
             if self.accountOK,root.presentedViewController == nil,navigation.presentingViewController == nil {

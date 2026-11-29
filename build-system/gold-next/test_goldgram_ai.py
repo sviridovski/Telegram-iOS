@@ -627,3 +627,7 @@ assert "modalChain:chain" in shared
 assert "GoldgramAuthorSearchBridge.restoreSearchPresentation(root:presenter,chain:chain" in shared
 assert "chain.allSatisfy({ $0.presentingViewController == nil && $0.presentedViewController == nil })" in shared
 assert "presenter.present(self.archiveNavigation, animated: false)" in shared
+
+# #310: explicit weak screen capture in both nested closures (Swift 6 compiler).
+assert "root.dismiss(animated:true) { [weak self, weak screen] in" in search
+assert "{ [weak self,weak screen] restored in" in search
