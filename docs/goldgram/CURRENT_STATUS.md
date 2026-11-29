@@ -1,10 +1,10 @@
 # CURRENT_STATUS — verified checkpoint
 
-  > **2026-11-29 — #315 CI green in 18m35s. Device acceptance pending. #310 remains the last accepted on iPhone.** Start with [START_HERE.md](./START_HERE.md).
+  > **2026-11-29 — #315 CI green in 18m35s; installed on iPhone, original/edit/Live scenarios confirmed by user. Long-duration P0 acceptance pending.** Start with [START_HERE.md](./START_HERE.md).
 
 ## Current absolute priority — SQLite Stability P0 (2026-11-29)
 
-#313 устраняет повторное добавление старой правки. #312 и #313 упали в Mx из-за `MainActor.assumeIsolated` в iPhoneOS 16.5 SDK. #314 убрал вызов на пути открытия архива, но тестовая сборка macOS обнаружила второй вызов привязки UIKit в C ABI выбранного аккаунта. #315 оформляет обе точки входа `@MainActor` на iOS. Семь локальных проверок прошли. Открыты проверка iPhone 5–7 суток, сохранность прерванных событий, закрытие SQLite/WAL, журнал и длительные транзакции.
+#313 устраняет повторное добавление старой правки. #312 и #313 упали в Mx из-за `MainActor.assumeIsolated` в iPhoneOS 16.5 SDK. #314 убрал вызов на пути открытия архива, но тестовая сборка macOS обнаружила второй вызов привязки UIKit в C ABI выбранного аккаунта. #315 оформляет обе точки входа `@MainActor` на iOS. Семь локальных проверок прошли. 29.11 пользователь установил #315: оригиналы и редакции пришли, Live работает. Открыты длительная проверка iPhone 5–7 суток, отдельные фоновые/негативные сценарии, сохранность прерванных событий, закрытие SQLite/WAL, журнал и длительные транзакции. Пользователь предложил не останавливать разработку на время проверки; параллельный аудит P0 и подготовка следующих утверждённых улучшений изолированно, без смены тестовой сборки, — предложенный рабочий режим.
 
 По исходным IPS и sysdiagnose обе выгрузки произошли в рамках одного запуска iPhone, примерно через 2д16ч52м и 3д9ч12м после загрузки. Spindump содержит отдельные счётчики Time Since Boot и Time Awake Since Boot. На приёмке фиксировать время с загрузки, время без сна и возраст процесса раздельно.
 
@@ -21,9 +21,9 @@
 | Feature branch | `gold-next-243-author-search` |
 | HEAD | `bc3c6a85bf9071fab3adeb345221f77dfcebc3fb` (#315 P0), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305717760) success, 18m35s |
 | Last green CI | [#315](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305717760), native, Mx and package success. Verified final [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305717760/artifacts/15328626465) 15328626465, dSYMs 15328112386. |
-| Last installed | #310, user reports all works; no long-duration stability acceptance yet. |
+| Last installed | #315, user confirms original and edited messages arrived and Live works; no long-duration stability acceptance yet. |
 | Failed candidate | [#314](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305627108) native fixture did not compile because the selected-account C entry point called an iOS-only helper on macOS. Mx jobs for [#313](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305342211) and [#312](https://github.com/sviridovski/Telegram-iOS/actions/runs/46304315017) failed on MainActor.assumeIsolated with the iPhoneOS 16.5 SDK. |
-| Next task | Install #315 over #310 without removing the app. Verify archive, native edit replay, background writes, Collector/Live Bridge and account switching. Run 5–7 days on iPhone before P0 acceptance. Continue the durability, diagnostics and SQLite close/expiration audit. |
+| Next task | Keep #315 installed for 5–7 days; verify remaining deletion/replay, background writes, account switching, Ghost, search/AI and recovery. Continue durability, diagnostics and SQLite close/expiration audit concurrently; prepare subsequent approved work in an isolated branch, without installing intermediate builds unless necessary. P0 remains open; any new crash requires IPS review. |
 | Recovery | #310 `f21f770bb312e005806b62f99b553266b6773414` user accepted; #305 previous baseline. |
 
 ## #252 corrections retained in #253

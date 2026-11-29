@@ -931,3 +931,9 @@ User approves original AI Commander 3.0 proposal and requests usage statistics, 
 
 - [#315](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305717760) succeeded in 18m35s on `bc3c6a85bf9071fab3adeb345221f77dfcebc3fb`. Native 141480467215, Mx 141480467550 and package 141485281508 all succeeded. The package verified the staged inputs, Mx contents, SHA-256 calculation and UUID-matched dSYMs.
 - Final sideload [IPA artifact](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305717760/artifacts/15328626465) 15328626465 and dSYM artifact 15328112386 both report the same workflow and exact code SHA. This is the latest CI-verified P0 candidate. #310 remains the latest accepted iPhone build. P0 device acceptance requires the focused archive/background regression and 5–7 days of recorded use.
+
+## 2026-11-29 — #315 initial device feedback and parallel work
+
+- User confirms #315 installed: originals arrived, edited messages arrived, and Live works. These are the only individually confirmed device scenarios in this report; deletion/replay, account switching, Ghost, background expiration and long-duration stability are not yet confirmed.
+- User proposes not waiting idle for five days. Proposed working mode: keep #315 as the device test baseline for 5–7 days, continue P0 durability/diagnostics audit and prepare subsequent approved improvements in an isolated development branch; no intermediate installation unless necessary. Any build change must be recorded and its stability evidence kept separate. No new code branch or build created by this documentation update.
+- P0 remains open: if 0xDEAD10CC recurs, preserve and inspect the new IPS and relevant logs. Record device boot/awake/process uptime separately; no forced reboot merely for testing. #310 remains the previous general recovery checkpoint.
