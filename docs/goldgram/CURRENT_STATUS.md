@@ -1,10 +1,10 @@
 # CURRENT_STATUS — verified checkpoint
 
-  > **2026-11-29 — #310 accepted on device. #312 failed in Mx. #314 combines the compatibility fix with #313 native edit replay deduplication. CI running.** Start with [START_HERE.md](./START_HERE.md).
+  > **2026-11-29 — #310 accepted on device. #312 Mx failed; #315 adds selected-account SDK compatibility. CI queued.** Start with [START_HERE.md](./START_HERE.md).
 
 ## Current absolute priority — SQLite Stability P0 (2026-11-29)
 
-P0 #311 → #314. #312 прошёл native job с SQLite и iOS typecheck, затем упал в Mx. Mx компилируется с iPhoneOS 16.5 SDK, где `MainActor.assumeIsolated` недоступен даже при новом компиляторе. #313 устраняет дубли при повторной доставке ранее сохранённой правки, включая rollback и повтор. #314 использует `@MainActor` на существующей точке входа C ABI, которую `SharedWakeupManager` вызывает с главной очереди. Семь локальных проверок прошли. CI #314 продолжается. Открыты сохранность всех прерванных native events после kill, закрытие SQLite/WAL при suspension, ограниченный журнал, длительные транзакции и проверка на iPhone 5–7 суток.
+P0 #311 → #315. #312 прошёл native job с SQLite и iOS typecheck, затем упал в Mx. Mx компилируется с iPhoneOS 16.5 SDK, где `MainActor.assumeIsolated` недоступен даже при новом компиляторе. #313 устраняет дубли при повторной доставке ранее сохранённой правки, включая rollback и повтор. #314 использует `@MainActor` на существующей точке входа C ABI, которую `SharedWakeupManager` вызывает с главной очереди. Семь локальных проверок прошли. CI #314 продолжается. #315 также защитил второй C ABI `goldgram_bind_active_account_v1`: условный `@MainActor` и вызов UIKit только на iOS; `updateSelectedAccount` и C signature сохранены. #315 queued, компиляция и устройство пока не проверены. Открыты сохранность всех прерванных native events после kill, закрытие SQLite/WAL при suspension, ограниченный журнал, длительные транзакции и проверка на iPhone 5–7 суток.
 
 ## Historical engine priority (2026-11-25; superseded by SQLite P0)
 
@@ -17,11 +17,11 @@ P0 #311 → #314. #312 прошёл native job с SQLite и iOS typecheck, за�
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `d3c51cd31c0d984f7eca35fcf54166b86401a1e3` (#314 P0), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305627108) in_progress |
+| HEAD | `bc3c6a85bf9071fab3adeb345221f77dfcebc3fb` (#315 P0), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305717760) queued |
 | Last green CI | #310, [success](https://github.com/sviridovski/Telegram-iOS/actions/runs/46254433745), 32m05s, IPA 15308318153 |
 | Last installed | #310, user reports all works; no long-duration stability acceptance yet. |
 | Failed candidate | [#312](https://github.com/sviridovski/Telegram-iOS/actions/runs/46304315017) failed in Mx with the iPhoneOS 16.5 SDK and MainActor.assumeIsolated. Native job succeeded. #311 also failed in Mx and its native fixture read before COMMIT. |
-| Next task | Check #314 CI and packaged IPA by SHA, then run the short iPhone regression including native edit replay and background writes. Continue durability, bounded diagnostics and SQLite close/expiration audit. Run 5–7 days on device before P0 acceptance. |
+| Next task | Check #315 CI and packaged IPA by SHA, then run the short iPhone regression including native edit replay and background writes. Continue durability, bounded diagnostics and SQLite close/expiration audit. Run 5–7 days on device before P0 acceptance. |
 | Recovery | #310 `f21f770bb312e005806b62f99b553266b6773414` user accepted; #305 previous baseline. |
 
 ## #252 corrections retained in #253

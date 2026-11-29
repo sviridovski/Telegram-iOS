@@ -915,3 +915,8 @@ User approves original AI Commander 3.0 proposal and requests usage statistics, 
 - [#313](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305342211) was already building when the #312 logs arrived and inherited the same call. Its replay changes are included in #314.
 - [#314](https://github.com/sviridovski/Telegram-iOS/commit/d3c51cd31c0d984f7eca35fcf54166b86401a1e3) marks the iOS admission C entry point and UIKit binding `@MainActor`. Its existing callers are the main-queue wakeup manager, its UIKit expiration handler and its main-queue drain callback. This removes the SDK-dependent `assumeIsolated` call. The C symbol, event ordering and schema were preserved.
 - Seven existing local Python checks passed again on #314. [CI #314](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305627108) started for the exact SHA. Full iOS/Mx CI, IPA and iPhone verification are pending.
+
+## 2026-11-29 — #315: second UIKit binding entry point
+
+- #314 added @MainActor and iOS-only availability to bindApplicationOnMain, but goldgram_bind_active_account_v1 still called it unconditionally. The shared native selected-account publisher calls this C ABI; switchToAccount asserts main queue.
+- #315 `bc3c6a85bf9071fab3adeb345221f77dfcebc3fb` adds conditional @MainActor and iOS-only call for the second C ABI. Account selection update and C signature unchanged. One-file GitHub diff and HEAD verified; [CI #315](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305717760) queued. No new local compilation/device test claimed. No database/schema, Ghost, Collector, Live Bridge, cache or workflow changes. P0 remains open.
