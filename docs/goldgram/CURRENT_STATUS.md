@@ -1,6 +1,6 @@
 # CURRENT_STATUS — verified checkpoint
 
-  > **2026-11-29 — #310 accepted on device. #315 covers both UIKit entry points. CI in progress.** Start with [START_HERE.md](./START_HERE.md).
+  > **2026-11-29 — #315 CI green in 18m35s. Device acceptance pending. #310 remains the last accepted on iPhone.** Start with [START_HERE.md](./START_HERE.md).
 
 ## Current absolute priority — SQLite Stability P0 (2026-11-29)
 
@@ -19,11 +19,11 @@
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `bc3c6a85bf9071fab3adeb345221f77dfcebc3fb` (#315 P0), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305717760) in_progress |
-| Last green CI | #310, [success](https://github.com/sviridovski/Telegram-iOS/actions/runs/46254433745), 32m05s, IPA 15308318153 |
+| HEAD | `bc3c6a85bf9071fab3adeb345221f77dfcebc3fb` (#315 P0), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305717760) success, 18m35s |
+| Last green CI | [#315](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305717760), native, Mx and package success. Verified final [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305717760/artifacts/15328626465) 15328626465, dSYMs 15328112386. |
 | Last installed | #310, user reports all works; no long-duration stability acceptance yet. |
 | Failed candidate | [#314](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305627108) native fixture did not compile because the selected-account C entry point called an iOS-only helper on macOS. Mx jobs for [#313](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305342211) and [#312](https://github.com/sviridovski/Telegram-iOS/actions/runs/46304315017) failed on MainActor.assumeIsolated with the iPhoneOS 16.5 SDK. |
-| Next task | Check #315 CI and packaged IPA by SHA, then run the short iPhone regression including native edit replay and background writes. Continue durability, bounded diagnostics and SQLite close/expiration audit. Run 5–7 days on device before P0 acceptance. |
+| Next task | Install #315 over #310 without removing the app. Verify archive, native edit replay, background writes, Collector/Live Bridge and account switching. Run 5–7 days on iPhone before P0 acceptance. Continue the durability, diagnostics and SQLite close/expiration audit. |
 | Recovery | #310 `f21f770bb312e005806b62f99b553266b6773414` user accepted; #305 previous baseline. |
 
 ## #252 corrections retained in #253
