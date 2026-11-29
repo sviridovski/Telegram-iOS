@@ -346,3 +346,7 @@ Subscription-based broadcast-channel eligibility replaces public username condit
 ## Deep Search — #304 candidate
 
 Explicit in-session continuation over already authorized dialog/term cursor queue after quick search; existing identity merge, filters and SQLite read path unchanged. Bounded batches, page/result caps, visible progress and pause/cancellation. No additional persistent data store, protected access or AI upload. Details and pending device checks in AI_COMMANDER_3_PLAN.md.
+
+## Deep Search UI and coverage — #305 candidate
+
+Native quick/deep/Intelligence tiles, actual progress and in-session pause/resume. Term-major first-page queue across authorized dialogs before inflected terms, bounded 480-request batches with sequential pacing; existing result caps and matching rules unchanged. No extra persistence or access changes. See AI_COMMANDER_3_PLAN.md for checks and limits.
