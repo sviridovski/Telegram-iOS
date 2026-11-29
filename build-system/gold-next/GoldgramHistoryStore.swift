@@ -2633,9 +2633,15 @@ public final class GoldgramArchiveReader: NSObject {
     }
 }
 
+#if os(iOS)
+// Selected-account publication is on the main queue.
+@MainActor
+#endif
 @_cdecl("goldgram_bind_active_account_v1")
 public func goldgramBindActiveAccountV1(_ id: Int64) {
+    #if os(iOS)
     GoldgramSQLiteLease.bindApplicationOnMain()
+    #endif
     GoldgramArchiveReader.updateSelectedAccount(id)
 }
 
