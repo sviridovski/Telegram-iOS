@@ -507,7 +507,7 @@ assert "message.id.peerId == channel.id" in search
 assert "GoldgramIntelligenceEntry.rejection(context:context,message:message,peer:message.enginePeers[channel.id] ?? channel)" in search
 assert "channelOnly:intelligenceChannel != nil" in search
 assert "self.authorHint = nil; self.chatHint = nil" in search
-assert "topic:scoped ? term : nil,coverage:coverage" in search
+assert "topic:scoped ? (channelOptions?.topic ?? term) : nil,coverage:coverage" in search
 assert "if scoped && (remoteBusy || deepRunning || deepCanContinue) { stopSearch() }" in search
 assert "intelligenceChannel == nil ? deepBatchLimit : 60" in search
 assert "self.intelligenceChannel == nil ? self.deepPageLimit : 10" in search
@@ -515,3 +515,47 @@ assert "settingsOnly:true" in search
 mx_recipe = (root / "build-system/gold-next/prepare_mx.py").read_text()
 assert "identifier:35 compact:NO" in mx_recipe and "presentIntelligenceFromController:" in mx_recipe
 print("Channel Intelligence 2.0: 14 source contract checks passed")
+
+# Channel Intelligence 2.1 automatic selection: compile the pure model and test actual rules.
+sample = search.split("// BEGIN GOLDGRAM_CHANNEL_SAMPLE_V1\n",1)[1].split("// END GOLDGRAM_CHANNEL_SAMPLE_V1",1)[0]
+fixture = r'''
+precondition(GoldgramChannelSample.candidates([Int](),limit:8).isEmpty)
+precondition(GoldgramChannelSample.candidates([1,2],limit:4).isEmpty)
+precondition(GoldgramChannelSample.candidates([1,1],limit:3) == [1])
+precondition(GoldgramChannelSample.candidates([1,2],limit:3) == [1,2])
+precondition(Array(GoldgramChannelSample.candidates(Array(1...100),limit:3).prefix(3)) == [1,50,100])
+precondition(GoldgramChannelSample.candidates(Array(1...100),limit:8).count == 24)
+precondition(Set(GoldgramChannelSample.candidates(Array(1...100),limit:8)).count == 24)
+precondition(GoldgramChannelSample.candidates([1,2,2,3,4,5],limit:5) == [1,2,3,4,5])
+precondition(GoldgramChannelSample.topic("  Новости  ") == "Новости")
+precondition(GoldgramChannelSample.topic(" \n ") == nil)
+precondition(GoldgramChannelSample.topic("a\nb") == nil)
+precondition(GoldgramChannelSample.topic(String(repeating:"a",count:201)) == nil)
+precondition(GoldgramChannelSample.topic(String(repeating:"😀",count:129)) == nil)
+print("Channel Intelligence sample: 13 checks passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\n"+sample+fixture)
+    subprocess.run(["swift",str(path)],check=True,timeout=90)
+
+assert "title = \"AI Channel Intelligence\"" in search
+assert "pair(button(\"Канал\"" in search
+assert "pair(button(\"Публикации\"" in search
+assert "pair(button(\"Словоформы\"" in search
+assert "button(\"Найти и проанализировать\"" in search
+assert "private var synonyms = true" in search
+assert "private var morphology = true" in search
+assert "GoldgramChannelSample.candidates(chronological,limit:sampleLimit)" in search
+assert "toggleIntelligence(id,automatic:true)" in search
+assert "guard generation == token,autoSampleRunning" in search
+assert "self.autoSampleFailed += 1" in search
+assert "autoSampleRunning = false; autoSampleCandidates.removeAll()" in search
+assert "guard deepCanContinue,deepActive,!autoSampleRunning" in search
+assert "if !success { self.autoSampleFailed += 1 }" in search
+assert "guard synonyms else { launch(channel,topic:topic,terms:original); return }" in search
+assert "GoldgramSearchTerms.base((original+plan.terms).joined(separator:\"|\"))" in search
+assert "\"content\":topic" in search
+assert "self.entries == snapshot" in search
+assert "if channelOptions != nil && (autoSampleRunning || remoteBusy) { stopSearch() }" in search
+assert "let options = GoldgramChannelOptions(topic:topic,terms:terms.joined(separator:\" | \")" in search
