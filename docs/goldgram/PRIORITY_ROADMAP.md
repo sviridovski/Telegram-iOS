@@ -1,6 +1,6 @@
 # PRIORITY ROADMAP — Goldgram
 
-**Current P0 — SQLite Stability Fix 1.0 (29.11.2026).** #311 candidate. New feature development is frozen until P0 accepted; see [START_HERE](./START_HERE.md).
+**Current P0 — SQLite Stability Fix 1.0 (29.11.2026).** #312 candidate after #311 CI failure. New feature development is frozen until P0 accepted; see [START_HERE](./START_HERE.md).
 
 **Historical engine priority (2026-11-25; superseded by SQLite P0).** Finish and stabilize a powerful, reusable plugin platform BEFORE resuming optional standalone plugin features or unrelated native Goldgram enhancements. AI Command Center 2.1.8 is the first reference/acceptance plugin, not the architecture's special case. Critical bug, security, privacy, compatibility and CI fixes remain permitted during this phase. Do not treat this roadmap as implemented functionality.
 

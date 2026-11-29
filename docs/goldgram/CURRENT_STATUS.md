@@ -1,10 +1,10 @@
 # CURRENT_STATUS — verified checkpoint
 
-  > **2026-11-29 — #310 accepted; #311 SQLite Stability P0 candidate, all new features paused.** Start with [START_HERE.md](./START_HERE.md).
+  > **2026-11-29 — #310 accepted; #312 SQLite Stability P0 candidate after #311 CI failure, all new features paused.** Start with [START_HERE.md](./START_HERE.md).
 
 ## Current absolute priority — SQLite Stability P0 (2026-11-29)
 
-P0 #311: первое исправление защиты SQLite при suspension; не окончательная приёмка. Операции записи/чтения получают ограниченную UIKit background task до SQLite I/O; expiration отменяет SQL, не ждёт очереди; очищаются активные транзакции/кэш соединений на writer queue. Чтения оригиналов из committed WAL независимо от writer; busy wait проверяет cancellation, flush на iOS ограничен 500 мс и при timeout не подтверждает handoff. Закрытие допуска блокирует новые чтения, барьер учитывает UI read queue. Схема/данные не изменены. Добавлены реальные SQLite fixtures в CI, iOS compile и тест устройства пока не подтверждены. Открыто: долговечное восстановление всех прерванных native events при kill, ограниченный собственный журнал, длительные транзакции и 5–7 суток проверки. Не считать зелёный CI решением P0.
+P0 #311 → #312: первая защита SQLite при suspension, ещё не принята. SQLite операции получают UIKit background task до I/O; expiration вызывает interrupt, не ждёт writer; cancellation-aware progress/busy handlers, закрытие допуска и read-queue barrier, rollback и закрытие кэшированных handles на writer. Postbox читает committed WAL независимо от writer, iOS flush ограничен 500 мс и не подтверждает handoff по timeout. #311 CI failed: Mx старый Swift не поддерживает MainActor.assumeIsolated; native fixture читала до commit. #312 добавляет совместимый compiler guard и корректный commit fence с тестом изоляции WAL (незакоммиченная запись не видна; rollback). Схема и Collector/Bridge protocol не изменены. CI #312 ещё не подтверждён. Открыты durability всех прерванных native events при kill, bounded journal, длительные транзакции, 5–7 суток device soak. Не считать зелёный CI устранением DEAD10CC.
 
 ## Historical engine priority (2026-11-25; superseded by SQLite P0)
 
@@ -17,11 +17,11 @@ P0 #311: первое исправление защиты SQLite при suspensi
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `51c9ac4f0444b61c3d7781c5069ec93bc5c9b8c5` (#311 P0 SQLite suspension protection), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46303005617) in_progress |
+| HEAD | `79ce99556c8b8de98d89577e706abacb5e4df13d` (#312 P0), [CI](https://github.com/sviridovski/Telegram-iOS/actions/runs/46304315017) in_progress |
 | Last green CI | #310, [success](https://github.com/sviridovski/Telegram-iOS/actions/runs/46254433745), 32m05s, IPA 15308318153 |
 | Last installed | #310, user reports all works; no long-duration stability acceptance yet. |
-| Failed candidate | #289 native preflight test_goldgram_ai.py:56 stale string assertion after refactor; #288 missing sample ui.read fixed in #289; #287 failure not separately diagnosed. |
-| Next task | P0 #311 CI and short regression, then 5–7 day device soak with crash/uptime logging; inspect durability/expiration and finish remaining P0 items. No Intelligence 3.0 until P0 acceptance. |
+| Failed candidate | #311 Mx compiler incompatibility and native fixture pre-commit lookup, targeted fix #312; #289 native preflight test_goldgram_ai.py:56 stale string assertion after refactor; #288 missing sample ui.read fixed in #289; #287 failure not separately diagnosed. |
+| Next task | P0 #312 CI and short regression, complete durability/expiration/journal audit, then 5–7 day device soak with crash/uptime logging. No Intelligence 3.0 until P0 acceptance. |
 | Recovery | #310 `f21f770bb312e005806b62f99b553266b6773414` user accepted; #305 previous baseline. |
 
 ## #252 corrections retained in #253
