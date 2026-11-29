@@ -342,3 +342,7 @@ Native search result selection and session-local public broadcast-channel text a
 ## AI Intelligence 1.1 — #303 candidate
 
 Subscription-based broadcast-channel eligibility replaces public username condition. Explicit per-row selection resolves current local engine peer and original, may request the one selected message through existing Telegram loader, and reports rejection reasons. Preserve membership, protection, expiry, spoiler and existing account/consent/finance checks; no archive fallback or new persistent schema. Closed ordinary subscribed channels supported only for permitted selected text with consent. Details and pending checks in AI_COMMANDER_3_PLAN.md.
+
+## Deep Search — #304 candidate
+
+Explicit in-session continuation over already authorized dialog/term cursor queue after quick search; existing identity merge, filters and SQLite read path unchanged. Bounded batches, page/result caps, visible progress and pause/cancellation. No additional persistent data store, protected access or AI upload. Details and pending device checks in AI_COMMANDER_3_PLAN.md.
