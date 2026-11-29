@@ -606,3 +606,24 @@ assert "semanticEntries.append(entry)" in search
 assert "Кандидат · смысл ещё не проверен" in search
 assert "Проверить смысл / ещё" in search
 assert "semanticEvaluated.removeAll()" in search
+
+# #309 native Intelligence source handoff: same report, modal chain and live recheck.
+assert "presentPersonal(GoldgramIntelligenceHome(context:context),from:controller)" in search
+assert "public static var nativeNestedSearchJump" in search
+assert "chain.last === navigation" in search
+assert "root.dismiss(animated:true)" in search
+assert "navigation.topViewController === screen" in search
+assert "return self.jump(id,from:report)" in search
+assert "openAfterPreview(entry,attempt:0)" in search
+assert "if !sourceHandoff { entries = []; findings = []; ready = false }" in search
+assert "watch.set(nil); ready = false" in search
+assert "didReturn()" in search
+assert "sourceOffset = scroll.contentOffset" in search
+assert "if !self.entries.isEmpty && self.entries != next" in search
+assert "restoreSearchPresentation(root:root,chain:chain" in search
+assert "if handingOff || returnOffset != nil" in search
+assert "GoldgramAuthorSearchBridge.nativeNestedSearchJump =" in shared
+assert "modalChain:chain" in shared
+assert "GoldgramAuthorSearchBridge.restoreSearchPresentation(root:presenter,chain:chain" in shared
+assert "chain.allSatisfy({ $0.presentingViewController == nil && $0.presentedViewController == nil })" in shared
+assert "presenter.present(self.archiveNavigation, animated: false)" in shared

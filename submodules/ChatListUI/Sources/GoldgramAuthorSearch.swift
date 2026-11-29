@@ -194,6 +194,24 @@ public final class GoldgramAuthorSearchBridge: NSObject {
     // The TelegramUI host owns the native navigation stack and account checks.
     public static var nativeJump: ((AccountContext, EngineMessage.Id, UINavigationController, UIViewController, UIView?) -> Bool)?
     public static var nativeSearchJump: ((AccountContext, EngineMessage.Id, UINavigationController, UIViewController, UIView?, [String]) -> Bool)?
+    // Only used for the unified-search handoff when its UIKit navigation is
+    // above another modal. The native host must restore the complete chain.
+    public static var nativeNestedSearchJump: ((AccountContext, EngineMessage.Id, UINavigationController, UIViewController, UIView?, [String], [UIViewController]) -> Bool)?
+
+    public static func restoreSearchPresentation(root:UIViewController,chain:[UIViewController],valid:@escaping ()->Bool,completion:@escaping (Bool)->Void) {
+        func restore(_ presenter:UIViewController,_ index:Int) {
+            guard valid(),presenter.viewIfLoaded?.window != nil,presenter.presentedViewController == nil else { completion(false); return }
+            guard chain.indices.contains(index) else { completion(true); return }
+            let next = chain[index]
+            guard next.presentingViewController == nil,next.presentedViewController == nil else { completion(false); return }
+            presenter.present(next,animated:false) {
+                guard valid(),next.viewIfLoaded?.window != nil else { completion(false); return }
+                if index+1 == chain.count { completion(true) } else { restore(next,index+1) }
+            }
+        }
+        guard !chain.isEmpty else { completion(false); return }
+        restore(root,0)
+    }
 
     public static func bindPrimary(context: AccountContext?) {
         self.primaryContext = context
@@ -225,11 +243,8 @@ public final class GoldgramAuthorSearchBridge: NSObject {
     @objc(presentIntelligenceFromController:)
     public static func presentIntelligenceFromController(_ controller: UIViewController) {
         guard let context = primaryContext, isCurrentAccount(context) else { return }
-        let screen = GoldgramIntelligenceHome(context:context)
-        let nav = UINavigationController(rootViewController:screen)
-        screen.navigationItem.leftBarButtonItem = UIBarButtonItem(title:"Закрыть",style:.plain,target:nil,action:nil)
-        screen.navigationItem.leftBarButtonItem?.primaryAction = UIAction(title:"Закрыть") { [weak nav] _ in nav?.dismiss(animated:true) }
-        controller.present(nav,animated:true)
+        // Reuse the dashboard UIKit navigation; do not stack a second sheet.
+        presentPersonal(GoldgramIntelligenceHome(context:context),from:controller)
     }
 
     @objc(presentPluginsFromController:)
@@ -1901,7 +1916,11 @@ private final class GoldgramIntelligenceScreen: UIViewController {
     private let context:AccountContext
     private let account:String
     private let config:GoldgramAIConfig
-    private let open:(EngineMessage.Id)->Void
+    private let open:(EngineMessage.Id,GoldgramIntelligenceScreen)->Bool
+    private var sourceHandoff = false
+    private let didReturn:()->Void
+    private let scroll = UIScrollView()
+    private var sourceOffset:CGPoint?
     private let selection:[EngineMessage.Id]
     private let coverage:String?
     private let watch = MetaDisposable()
@@ -1916,8 +1935,8 @@ private final class GoldgramIntelligenceScreen: UIViewController {
     private let stack = UIStackView()
     private var valid:Bool { GoldgramAuthorSearchBridge.isCurrentAccount(context) && goldgramAIAllowed(account:account) }
     private var active:Bool { valid && viewIfLoaded?.window != nil && navigationController?.topViewController === self && UIApplication.shared.applicationState == .active }
-    init(context:AccountContext,ids:[EngineMessage.Id],topic:String? = nil,coverage:String? = nil,detailed:Bool = true,open:@escaping (EngineMessage.Id)->Void) {
-        self.context = context; self.selection = ids; self.open = open; self.coverage = coverage
+    init(context:AccountContext,ids:[EngineMessage.Id],topic:String? = nil,coverage:String? = nil,detailed:Bool = true,didReturn:@escaping ()->Void,open:@escaping (EngineMessage.Id,GoldgramIntelligenceScreen)->Bool) {
+        self.context = context; self.selection = ids; self.open = open; self.coverage = coverage; self.didReturn = didReturn
         if let topic {
             self.task = 5
             self.question = "По теме: " + String(topic.prefix(300)) + (detailed ? ". Подробный отчёт: основные события, хронология, повторяющиеся утверждения, изменения со временем, возможные противоречия и выводы с источниками." : ". Краткая сводка ключевых событий и выводов с источниками.") + " Отмечай неопределённость; не обобщай за пределами выборки."
@@ -1930,7 +1949,7 @@ private final class GoldgramIntelligenceScreen: UIViewController {
     deinit { watch.dispose(); broker?.cancel(); if let lease { GoldgramAIQueryLease.release(account,lease) }; NotificationCenter.default.removeObserver(self) }
     override func viewDidLoad() {
         super.viewDidLoad(); title = "AI Intelligence"; view.backgroundColor = .systemGroupedBackground
-        let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical; stack.spacing = 12; stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll); scroll.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -1944,15 +1963,22 @@ private final class GoldgramIntelligenceScreen: UIViewController {
     }
     override func viewDidAppear(_ animated:Bool) {
         super.viewDidAppear(animated)
-        if !ready && broker == nil { observe() }
+        didReturn()
+        if sourceHandoff {
+            sourceHandoff = false
+            // Restore existing results only after checking the same live sources.
+            if broker == nil { observe() }
+        } else if !ready && broker == nil { observe() }
     }
     override func viewWillDisappear(_ animated:Bool) {
         super.viewWillDisappear(animated)
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
-            watch.set(nil); stop(); entries = []; findings = []; ready = false
+            watch.set(nil); stop()
+            if !sourceHandoff { entries = []; findings = []; ready = false }
         }
     }
     @objc private func background() {
+        sourceHandoff = false; sourceOffset = nil
         watch.set(nil); stop(); entries = []; findings = []; ready = false; status = "Сеанс остановлен. Вернитесь в поиск и выберите публикации заново."; render()
     }
     private func observe() {
@@ -1973,10 +1999,16 @@ private final class GoldgramIntelligenceScreen: UIViewController {
                 self.stop(); self.entries = []; self.findings = []; self.ready = false; self.status = "Не удалось подтвердить все публикации или подписки. Вернитесь к результатам и измените выбор."; self.render(); return
             }
             if self.ready && self.entries == next { return }
-            if self.ready && self.entries != next {
+            if !self.entries.isEmpty && self.entries != next {
                 self.stop(); self.findings = []; self.status = "Публикации изменились. Проверьте текст и подтвердите новый запрос."
-            } else if !self.ready { self.status = "Выберите задачу. Перед отправкой будет показан полный запрос." }
+            } else if !self.ready && self.findings.isEmpty { self.status = "Выберите задачу. Перед отправкой будет показан полный запрос." }
             self.entries = next; self.ready = true; self.render()
+            if let offset = self.sourceOffset {
+                self.sourceOffset = nil
+                self.view.layoutIfNeeded()
+                let maxY = max(-self.scroll.adjustedContentInset.top,self.scroll.contentSize.height-self.scroll.bounds.height+self.scroll.adjustedContentInset.bottom)
+                self.scroll.setContentOffset(CGPoint(x:offset.x,y:min(maxY,max(-self.scroll.adjustedContentInset.top,offset.y))),animated:false)
+            }
         }))
     }
     private func stop() {
@@ -2043,14 +2075,29 @@ private final class GoldgramIntelligenceScreen: UIViewController {
         }
     }
     private func showSource(_ index:Int) {
-        guard active,ready,broker == nil,entries.indices.contains(index) else { return }
+        guard active,ready,broker == nil,!sourceHandoff,entries.indices.contains(index) else { return }
         let entry = entries[index]
         let alert = UIAlertController(title:entry.title,message:entry.source.date+"\n\n"+entry.source.text,preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Открыть сообщение",style:.default) { [weak self] _ in
-            guard let self,self.active,self.entries.contains(entry),let nav = self.navigationController else { return }
-            let callback = self.open; nav.popViewController(animated:false); callback(entry.id)
+            self?.openAfterPreview(entry,attempt:0)
         })
         alert.addAction(UIAlertAction(title:"Закрыть",style:.cancel)); present(alert,animated:true)
+    }
+    private func openAfterPreview(_ entry:GoldgramIntelligenceEntry,attempt:Int) {
+        guard active,ready,broker == nil,!sourceHandoff,entries.contains(entry) else { return }
+        // UIAlertAction fires during dismissal. Never dismiss a presenter
+        // while its preview alert is still occupying the modal chain.
+        if presentedViewController != nil || navigationController?.transitionCoordinator != nil {
+            guard attempt < 25 else { status = "Не удалось завершить закрытие предпросмотра. Повторите."; render(); return }
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.1) { [weak self] in self?.openAfterPreview(entry,attempt:attempt+1) }
+            return
+        }
+        sourceHandoff = true; sourceOffset = scroll.contentOffset
+        watch.set(nil); ready = false
+        if !open(entry.id,self) {
+            sourceHandoff = false; sourceOffset = nil
+            status = "Не удалось открыть сообщение. Повторите попытку."; render(); observe()
+        }
     }
     private func editQuestion() {
         guard active,broker == nil else { return }
@@ -2423,7 +2470,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         if autoStartPending && intelligenceActive {
             autoStartPending = false; submitSearch(deep:false)
         }
-        if handingOff {
+        if handingOff || returnOffset != nil {
             handingOff = false
             if needsReload { needsReload = false; tableView.reloadData() }
             if accountOK, let offset = returnOffset {
@@ -3415,9 +3462,10 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         } : intelligenceIDs
         let coverage:String? = channelOptions != nil ? "Кандидатов \(remoteRows.count), AI проверил \(semanticChecked), прямых совпадений \(semanticMatches?.count ?? 0), выбрано \(ids.count). Остальные кандидаты не оценены. Выводы относятся только к выборке." : scoped ? "Выбрано \(ids.count) из \(remoteRows.count) доступных совпадений. Поиск ограничен индексом Telegram и лимитами; исключённые публикации не подсчитаны. Выводы относятся только к выбранной выборке." : nil
         if scoped && (remoteBusy || deepRunning || deepCanContinue) { stopSearch() }
-        let screen = GoldgramIntelligenceScreen(context:context,ids:ids,topic:scoped ? (channelOptions?.topic ?? term) : nil,coverage:coverage,detailed:channelOptions?.detailed ?? true) { [weak self] id in
-            guard let self,self.accountOK,self.remoteRows[id] != nil,self.navigationController?.topViewController === self else { return }
-            self.jump(id)
+        let screen = GoldgramIntelligenceScreen(context:context,ids:ids,topic:scoped ? (channelOptions?.topic ?? term) : nil,coverage:coverage,detailed:channelOptions?.detailed ?? true,didReturn:{ [weak self] in self?.handingOff = false }) { [weak self] id,report in
+            guard let self,self.accountOK,self.remoteRows[id] != nil,
+                  self.navigationController?.topViewController === report else { return false }
+            return self.jump(id,from:report)
         }
         navigationController?.pushViewController(screen,animated:true)
     }
@@ -3479,31 +3527,64 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         let alert = UIAlertController(title: "Goldgram", message: text, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default)); present(alert, animated: true)
     }
-    private func jump(_ id: EngineMessage.Id) {
-        guard accountOK, !handingOff, !jumping, let navigation = navigationController,
-              navigation.topViewController === self, let presenter = navigation.presentingViewController,
+    @discardableResult
+    private func jump(_ id: EngineMessage.Id,from origin:UIViewController? = nil) -> Bool {
+        let screen = origin ?? self
+        guard accountOK,!handingOff,!jumping,let navigation = navigationController,
+              navigation.topViewController === screen,screen.presentedViewController == nil,
+              let presenter = navigation.presentingViewController,
               let jump = GoldgramAuthorSearchBridge.nativeJump else {
-            showError("Не удалось открыть точное сообщение."); return
+            if origin == nil { showError("Не удалось открыть точное сообщение.") }
+            return false
         }
+        // Resolve the actual modal chain from the root presenter, not merely
+        // the immediate Goldgram presenter. Do not dismiss only the inner sheet.
+        var root = presenter
+        var visited = Set<ObjectIdentifier>()
+        while let parent = root.presentingViewController {
+            guard visited.insert(ObjectIdentifier(root)).inserted else { return false }
+            root = parent
+        }
+        var chain:[UIViewController] = []
+        var cursor = root.presentedViewController
+        while let modal = cursor {
+            guard chain.count < 8,!chain.contains(where:{ $0 === modal }) else { return false }
+            chain.append(modal)
+            if modal === navigation { break }
+            cursor = modal.presentedViewController
+        }
+        guard chain.last === navigation,navigation.presentedViewController == nil,
+              root.viewIfLoaded?.window != nil else {
+            if origin == nil { showError("Не удалось определить окно Goldgram.") }
+            return false
+        }
+        if chain.count > 1 && GoldgramAuthorSearchBridge.nativeNestedSearchJump == nil { return false }
         input.resignFirstResponder()
+        if remoteBusy || deepRunning || semanticBusy || intelligenceChecking { stopSearch() }
         returnOffset = tableView.contentOffset; handingOff = true
-        let snapshot = navigation.view.snapshotView(afterScreenUpdates: false)
+        let snapshot = navigation.view.snapshotView(afterScreenUpdates:false)
         let highlight = queryTerms.filter { !$0.isEmpty }
-        presenter.dismiss(animated: true) { [weak self = self] in
+        root.dismiss(animated:true) { [weak self] in
             guard let self else { return }
-            let opened: Bool
-            if let searchJump = GoldgramAuthorSearchBridge.nativeSearchJump {
-                opened = searchJump(self.context,id,navigation,presenter,snapshot,highlight)
-            } else { opened = jump(self.context,id,navigation,presenter,snapshot) }
-            if !opened {
-                guard presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil else {
-                    self.handingOff = false; return
-                }
-                presenter.present(navigation, animated: false) { [weak self = self] in
-                    self?.showError("Не удалось открыть сообщение. Проверьте доступность чата.")
+            var opened = false
+            if self.accountOK,root.presentedViewController == nil,navigation.presentingViewController == nil {
+                if chain.count > 1,let nestedJump = GoldgramAuthorSearchBridge.nativeNestedSearchJump {
+                    opened = nestedJump(self.context,id,navigation,root,snapshot,highlight,chain)
+                } else if let searchJump = GoldgramAuthorSearchBridge.nativeSearchJump {
+                    opened = searchJump(self.context,id,navigation,root,snapshot,highlight)
+                } else { opened = jump(self.context,id,navigation,root,snapshot) }
+            }
+            guard !opened else { return }
+            GoldgramAuthorSearchBridge.restoreSearchPresentation(root:root,chain:chain,valid:{ [weak self] in self?.accountOK == true }) { [weak self,weak screen] restored in
+                guard let self else { return }
+                self.handingOff = false
+                if restored,let screen,screen.viewIfLoaded?.window != nil,screen.presentedViewController == nil {
+                    let alert = UIAlertController(title:"Goldgram",message:"Не удалось открыть сообщение. Проверьте доступность чата.",preferredStyle:.alert)
+                    alert.addAction(UIAlertAction(title:"OK",style:.default)); screen.present(alert,animated:true)
                 }
             }
         }
+        return true
     }
 }
 

@@ -23,11 +23,13 @@ private final class GoldgramArchiveReturnController: ViewController {
     private weak var archivePresenter: UIViewController?
     private let accountId: Int64
     private let snapshot: UIView?
+    private let modalChain:[UIViewController]?
     private var returning = false
 
     init(archiveNavigation: UINavigationController, presenter: UIViewController,
-         accountId: Int64, snapshot: UIView?) {
+         accountId: Int64, snapshot: UIView?, modalChain:[UIViewController]? = nil) {
         self.archiveNavigation = archiveNavigation
+        self.modalChain = modalChain
         self.archivePresenter = presenter
         self.accountId = accountId
         self.snapshot = snapshot
@@ -67,9 +69,19 @@ private final class GoldgramArchiveReturnController: ViewController {
             navigation.filterController(self, animated: false)
             return
         }
-        presenter.present(self.archiveNavigation, animated: false) { [weak self, weak navigation] in
-            guard let self else { return }
-            navigation?.filterController(self, animated: false)
+        if let chain = self.modalChain {
+            GoldgramAuthorSearchBridge.restoreSearchPresentation(root:presenter,chain:chain,valid:{ [weak self] in
+                guard let self else { return false }
+                return goldgramNativeNavigationContext?.sgPrimaryAccountContextForMigration()?.account.peerId.id._internalGetInt64Value() == self.accountId
+            }) { [weak self,weak navigation] _ in
+                guard let self else { return }
+                navigation?.filterController(self,animated:false)
+            }
+        } else {
+            presenter.present(self.archiveNavigation, animated: false) { [weak self, weak navigation] in
+                guard let self else { return }
+                navigation?.filterController(self, animated: false)
+            }
         }
     }
 }
@@ -1305,6 +1317,23 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 if hadUpdates {
                     goldgramNativeNavigationContext = self
                     GoldgramAuthorSearchBridge.bindPrimary(context: primary)
+                    GoldgramAuthorSearchBridge.nativeNestedSearchJump = { [weak self = self] context, id, archiveNavigation, presenter, snapshot, terms, chain in
+                        guard let self, let current = self.sgPrimaryAccountContextForMigration(),
+                              current.account.id == context.account.id, chain.count > 1, chain.last === archiveNavigation,
+                              chain.allSatisfy({ $0.presentingViewController == nil && $0.presentedViewController == nil }),
+                              presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
+                              let navigation = self.mainWindow?.viewController as? NavigationController else { return false }
+                        let back = GoldgramArchiveReturnController(archiveNavigation:archiveNavigation,presenter:presenter,
+                            accountId:current.account.peerId.id._internalGetInt64Value(),snapshot:snapshot,modalChain:chain)
+                        let chat = self.makeChatController(context:current,chatLocation:.peer(id:id.peerId),
+                            subject:.message(id:.id(id),highlight:ChatControllerSubject.MessageHighlight(quote:nil),timecode:nil,setupReply:false),
+                            botStart:nil,mode:.standard(.default),params:nil)
+                        if let chat = chat as? ChatControllerImpl,!terms.isEmpty {
+                            chat.goldgramSearchHighlight = (id,Array(terms.prefix(24)))
+                        }
+                        navigation.replaceControllersAndPush(controllers:navigation.viewControllers+[back],controller:chat,animated:true)
+                        return true
+                    }
                     GoldgramAuthorSearchBridge.nativeSearchJump = { [weak self = self] context, id, archiveNavigation, presenter, snapshot, terms in
                         guard let self, let current = self.sgPrimaryAccountContextForMigration(),
                               current.account.id == context.account.id,
