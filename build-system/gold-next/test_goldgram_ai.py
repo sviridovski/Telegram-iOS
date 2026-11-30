@@ -450,7 +450,10 @@ assert "id.peerId.namespace == Namespaces.Peer.CloudChannel" in search
 assert "getMessagesLoadIfNecessary([id],strategy:.cloud(skipLocal:false))" in search
 assert "screen.intelligenceCheckToken == token && screen.generation == searchToken" in search
 assert "finish(GoldgramIntelligenceEntry.rejection" in search
-entry = search.split("private struct GoldgramIntelligenceEntry:",1)[1].split("private final class GoldgramIntelligenceScreen:",1)[0]
+entry = search.split("private struct GoldgramIntelligenceEntry:",1)[1].split("\n}\n",1)[0]
+# Scope the privacy contract to this top-level struct, not later unrelated screens.
+assert "static func from(context:AccountContext,message:EngineMessage,peer:EnginePeer)" in entry
+assert "private final class" not in entry
 assert "addressName" not in entry
 assert "GoldgramMediaEntry.eligible(message,verifiedPeer:peer)" in entry
 assert "raw.isCopyProtected()" in entry
