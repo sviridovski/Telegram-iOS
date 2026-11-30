@@ -228,6 +228,13 @@ public extension TelegramEngine {
                 state: state, centerId: nil, limit: limit, goldgramRemoteOnly: true, goldgramRecentHistory: recentHistory)
         }
 
+        // Explicit public discussion root only; never fall back to local/global search.
+        public func goldgramDiscussionReplies(peerId: PeerId, threadId: Int64, state: SearchMessagesState?) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
+            return _internal_searchMessages(account: self.account,
+                location: .peer(peerId: peerId, fromId: nil, tags: nil, reactions: nil, threadId: threadId, minDate: nil, maxDate: nil),
+                query: "", state: state, centerId: nil, limit: 50, goldgramRemoteOnly: true, goldgramDiscussion: true)
+        }
+
         // A bounded newest-first native history read for the selected cloud chat.
         // Independent of remote search success. No new storage or read receipts.
         public func goldgramCachedRecentMediaCandidates(peerId: EnginePeer.Id) -> Signal<[EngineMessage], NoError> {

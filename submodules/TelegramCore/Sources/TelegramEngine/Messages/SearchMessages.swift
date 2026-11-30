@@ -307,7 +307,7 @@ func _internal_getSearchMessageCount(account: Account, location: SearchMessagesL
     }
 }
 
-func _internal_searchMessages(account: Account, location: SearchMessagesLocation, query: String, state: SearchMessagesState?, centerId: MessageId?, limit: Int32 = 100, forceLocal: Bool = false, goldgramRemoteOnly: Bool = false, goldgramRecentHistory: Bool = false) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
+func _internal_searchMessages(account: Account, location: SearchMessagesLocation, query: String, state: SearchMessagesState?, centerId: MessageId?, limit: Int32 = 100, forceLocal: Bool = false, goldgramRemoteOnly: Bool = false, goldgramRecentHistory: Bool = false, goldgramDiscussion: Bool = false) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
     if case let .peer(peerId, fromId, tags, reactions, threadId, minDate, maxDate) = location, fromId == nil, tags == nil, peerId == account.peerId, let reactions, let reaction = reactions.first, (minDate == nil || minDate == 0), (maxDate == nil || maxDate == 0) {
         return account.postbox.transaction { transaction -> (SearchMessagesResult, SearchMessagesState) in
             let messages = transaction.getMessagesWithCustomTag(peerId: peerId, namespace: Namespaces.Message.Cloud, threadId: threadId, customTag: ReactionsMessageAttribute.messageTag(reaction: reaction), from: MessageIndex.upperBound(peerId: peerId, namespace: Namespaces.Message.Cloud), includeFrom: false, to: MessageIndex.lowerBound(peerId: peerId, namespace: Namespaces.Message.Cloud), limit: 500)
@@ -388,7 +388,7 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
                     return nil
                 }
                 var additionalPeer: Peer?
-                if let _ = peer as? TelegramChannel, let cachedData = transaction.getPeerCachedData(peerId: peerId) as? CachedChannelData, let migrationReference = cachedData.migrationReference {
+                if !goldgramDiscussion, let _ = peer as? TelegramChannel, let cachedData = transaction.getPeerCachedData(peerId: peerId) as? CachedChannelData, let migrationReference = cachedData.migrationReference {
                     additionalPeer = transaction.getPeer(migrationReference.maxMessageId.peerId)
                 }
                 var subPeer: Peer?
@@ -436,7 +436,13 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
                     let signal: Signal<Api.messages.Messages, MTRpcError>
                     let goldgramCloudHistory = goldgramRemoteOnly && goldgramRecentHistory &&
                         (peer.id.namespace == Namespaces.Peer.CloudUser || peer.id.namespace == Namespaces.Peer.CloudGroup || peer.id.namespace == Namespaces.Peer.CloudChannel)
-                    if (peer.id.namespace == Namespaces.Peer.CloudChannel || goldgramCloudHistory) && query.isEmpty && fromId == nil && tags == nil && minDate == nil && maxDate == nil && threadId == nil {
+                    if goldgramDiscussion {
+                        guard let threadId, threadId > 0, threadId <= Int64(Int32.max),
+                              let channel = peer as? TelegramChannel, case .group = channel.info,
+                              channel.participationStatus == .member, !channel.flags.contains(.copyProtectionEnabled),
+                              let username = channel.addressName, !username.isEmpty else { return .single((nil,nil)) }
+                        signal = account.network.request(Api.functions.messages.getReplies(peer: inputPeer, msgId: Int32(clamping: threadId), offsetId: lowerBound?.id.id ?? 0, offsetDate: 0, addOffset: 0, limit: limit, maxId: 0, minId: 0, hash: 0), automaticFloodWait: false)
+                    } else if (peer.id.namespace == Namespaces.Peer.CloudChannel || goldgramCloudHistory) && query.isEmpty && fromId == nil && tags == nil && minDate == nil && maxDate == nil && threadId == nil {
                         signal = account.network.request(Api.functions.messages.getHistory(peer: inputPeer, offsetId: lowerBound?.id.id ?? 0, offsetDate: 0, addOffset: 0, limit: limit, maxId: Int32.max - 1, minId: 0, hash: 0))
                     } else {
                         var savedReactions: [Api.Reaction]?

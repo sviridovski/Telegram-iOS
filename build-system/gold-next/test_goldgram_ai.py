@@ -661,3 +661,34 @@ assert "GoldgramIntelligenceRules.comparePrompt" in search
 assert "choose: @escaping (EnginePeer?) -> Void" in search
 assert "guard let self,self.valid,let peer,GoldgramIntelligenceEntry.channelRejection(peer) == nil else { return }" in search
 assert "guard let self,self.valid,let peer,GoldgramIntelligenceEntry.channelRejection(peer) == nil,\n                  self.channel?.id != peer.id," in search
+
+# AI Comments: pure batching, minimized payload and strict aggregate validation.
+comments = search.split("// BEGIN GOLDGRAM_COMMENTS_V1\n",1)[1].split("// END GOLDGRAM_COMMENTS_V1",1)[0]
+fixture = r'''
+func envelope(_ content:String) -> String {
+    String(data:try! JSONSerialization.data(withJSONObject:["choices":[["finish_reason":"stop","message":["content":content]]]]),encoding:.utf8)!
+}
+precondition(GoldgramCommentsRules.minimized("hello @user https://t.me/example") == "hello [скрыто] [скрыто]")
+precondition(GoldgramCommentsRules.minimized(String(repeating:"x",count:6001)) == nil)
+precondition(GoldgramCommentsRules.payload(post:"news",comments:[]) == nil)
+precondition(GoldgramCommentsRules.batchSize(post:"news",remaining:Array(repeating:"ok",count:100)) == 30)
+precondition(GoldgramCommentsRules.batchSize(post:"news",remaining:Array(repeating:String(repeating:"x",count:6000),count:30)) == 3)
+let batch = GoldgramCommentsRules.parse(envelope(#"{"counts":[1,2,0,1],"themes":["topic"],"disagreements":[],"repeated":[]}"#),count:4)!
+precondition(GoldgramCommentsRules.totals([batch,batch]) == [2,4,0,2])
+precondition(GoldgramCommentsRules.parse(envelope(#"{"counts":[true,2,0,1],"themes":[],"disagreements":[],"repeated":[]}"#),count:4) == nil)
+precondition(GoldgramCommentsRules.parse(envelope(#"{"counts":[1,2,0,1],"themes":[],"disagreements":[],"repeated":[]}"#),count:5) == nil)
+precondition(GoldgramCommentsRules.unique(["Topic","topic","other"]) == ["Topic","other"])
+print("Goldgram AI Comments V1: batch bounds, aggregate accounting, minimization and parser passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+comments+fixture)
+    subprocess.run(["swift",str(path)],check=True,timeout=90)
+assert "thread.channelMessageId == post.id,thread.peerId == group" in search
+assert "goldgramDiscussionReplies(peerId:thread.peerId,threadId:thread.threadId,state:previous)" in search
+assert "self.seen.insert(message.id).inserted" in search
+assert "self.processed += count" in search
+assert "self.processed == offset" in search
+assert "GoldgramCommentsRules.maxRequestsPerRun" in search
+assert "scopeOK && self.serial == token" in search
+assert "GoldgramCommentsScreen(context:self.context)" in search
