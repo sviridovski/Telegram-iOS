@@ -1,5 +1,11 @@
 # CURRENT_STATUS — verified checkpoint
 
+> **Latest 2026-11-30: #319 failed; #320 narrow test fix in CI. #318 last accepted, P0 open.**
+
+## 2026-11-30 — #319 fixture failure / #320 fix
+
+30.11.2026 — #319 failed (4m21s; native job 141625890546, run 46351509058, exact SHA 2bd4e7b83bcfce05d1484c0d25b97b650b6dd7e3). Mx restored from cache and succeeded; package and Native Bazel compile/restore skipped. SQLite migration, Live server, reader and preceding tests passed; step labelled SQLite migration actually failed in test_goldgram_ai.py:454 `assert "addressName" not in entry`. Legacy extraction ended at GoldgramIntelligenceScreen and included newly inserted Comments screen, whose addressName checks enforce public channel/group scope. Actual GoldgramIntelligenceEntry contains no addressName. #320 `99c539622f3246e8b485314156a42e677e00982c`, parent #319, changes only test_goldgram_ai.py: delimit top-level struct at its closing brace, assert expected from method remains and no later class is included; keep original privacy assertions and all tests. 122 simple source-string assertions checked against exact candidate (JS equivalent, not complete Python/Swift suite), all passed. [CI #320](https://github.com/sviridovski/Telegram-iOS/actions/runs/46413030601) in_progress, exact SHA/HEAD verified; full Swift tests, compile, IPA and device pending. No workflow/cache-key, runtime, SQLite/Ghost/Collector/Live Bridge changes. No #319 IPA. #318 last accepted; P0 remains open. Next verify #320 CI, IPA, timing/cache and device Comments acceptance.
+
   > **2026-11-29 — #315 CI green in 18m35s; installed on iPhone, original/edit/Live scenarios confirmed by user. Long-duration P0 acceptance pending.** Start with [START_HERE.md](./START_HERE.md).
 
 ## Current absolute priority — SQLite Stability P0 (2026-11-29)
@@ -55,11 +61,11 @@ Goldgram Stability Diagnostics 1.0 — изолированный кандида
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `2bd4e7b83bcfce05d1484c0d25b97b650b6dd7e3` (#319), CI in_progress |
+| HEAD | `99c539622f3246e8b485314156a42e677e00982c` (#320), CI in_progress |
 | Last green CI | #318 success 31m48s, IPA 15345591291, exact SHA e82c419effb2bf9e12a7efb6e07a17675fc00fc4 |
 | Last tested | #318, general user acceptance; long-duration P0 pending |
 | Failed candidate | [#314](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305627108) native fixture did not compile because the selected-account C entry point called an iOS-only helper on macOS. Mx jobs for [#313](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305342211) and [#312](https://github.com/sviridovski/Telegram-iOS/actions/runs/46304315017) failed on MainActor.assumeIsolated with the iPhoneOS 16.5 SDK. |
-| Next task | Keep #315 installed for 5–7 days; verify remaining deletion/replay, background writes, account switching, Ghost, search/AI and recovery. Continue durability, diagnostics and SQLite close/expiration audit concurrently; prepare subsequent approved work in an isolated branch, without installing intermediate builds unless necessary. P0 remains open; any new crash requires IPS review. |
+| Next task | Verify #320 CI/IPA, cache and Comments 4.0 device scenarios; #318 last accepted. Continue P0 observation/audit; any new crash requires IPS/sysdiagnose review. Keep warmed main branch. |
 | Recovery | #310 `f21f770bb312e005806b62f99b553266b6773414` user accepted; #305 previous baseline. |
 
 ## #252 corrections retained in #253
