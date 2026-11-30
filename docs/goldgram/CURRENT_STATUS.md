@@ -1,6 +1,10 @@
 # CURRENT_STATUS — verified checkpoint
 
-> **Latest 2026-11-30: #319 failed; #320 narrow test fix in CI. #318 last accepted, P0 open.**
+> **Latest 2026-11-30: #320 failed; #321 Swift fixture fix in CI. #318 last accepted, P0 open.**
+
+## 2026-11-30 — #320 Swift fixture failure / #321 fix
+
+30.11.2026 — #320 failure (4m52s, run 46413030601, exact SHA 99c539622f3246e8b485314156a42e677e00982c, native job 141828547193). Mx cache restore success; Native stopped before Bazel/cache restore and package skipped. Previous privacy extraction fix and channel semantic/deep search fixtures passed. New Swift fixture compile error main.swift:84: top-level `let batch` exposes private GoldgramCommentsRules.BatchResult. #321 `b3ca225b7d497222cccd5a562a1c6a6578069062` changes only fixture declaration to `private let batch`, parent #320; no app/runtime, workflow, cache-key, SQLite, Ghost, Collector or Live Bridge changes. Exact extracted Comments fixture (6220 characters, rolling hash 1690848501) executed locally using Swift 6.2.1 on Linux both via swift interpreter and swiftc -swift-version 6 executable; all 10 preconditions passed on both runs. 122 simple source-string assertions also passed. [CI #321](https://github.com/sviridovski/Telegram-iOS/actions/runs/46415026947) in_progress, exact SHA and HEAD confirmed. Full iOS compilation, remaining CI, IPA and device verification pending. #318 last accepted, P0 open. Next check #321 CI and IPA/cache, then device Comments acceptance. For future Swift fixture changes, actually execute affected extracted fixtures locally where feasible, not only source assertions.
 
 ## 2026-11-30 — #319 fixture failure / #320 fix
 
@@ -61,11 +65,11 @@ Goldgram Stability Diagnostics 1.0 — изолированный кандида
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `99c539622f3246e8b485314156a42e677e00982c` (#320), CI in_progress |
+| HEAD | `b3ca225b7d497222cccd5a562a1c6a6578069062` (#321), CI in_progress |
 | Last green CI | #318 success 31m48s, IPA 15345591291, exact SHA e82c419effb2bf9e12a7efb6e07a17675fc00fc4 |
 | Last tested | #318, general user acceptance; long-duration P0 pending |
 | Failed candidate | [#314](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305627108) native fixture did not compile because the selected-account C entry point called an iOS-only helper on macOS. Mx jobs for [#313](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305342211) and [#312](https://github.com/sviridovski/Telegram-iOS/actions/runs/46304315017) failed on MainActor.assumeIsolated with the iPhoneOS 16.5 SDK. |
-| Next task | Verify #320 CI/IPA, cache and Comments 4.0 device scenarios; #318 last accepted. Continue P0 observation/audit; any new crash requires IPS/sysdiagnose review. Keep warmed main branch. |
+| Next task | Verify #321 CI/IPA, cache and Comments 4.0 device scenarios; #318 last accepted. Continue P0 observation/audit; any new crash requires IPS/sysdiagnose review. Keep warmed main branch. |
 | Recovery | #310 `f21f770bb312e005806b62f99b553266b6773414` user accepted; #305 previous baseline. |
 
 ## #252 corrections retained in #253
