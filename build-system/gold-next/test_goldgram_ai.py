@@ -676,7 +676,7 @@ precondition(GoldgramCommentsRules.minimized(String(repeating:"x",count:6001)) =
 precondition(GoldgramCommentsRules.payload(post:"news",comments:[]) == nil)
 precondition(GoldgramCommentsRules.batchSize(post:"news",remaining:Array(repeating:"ok",count:100)) == 30)
 precondition(GoldgramCommentsRules.batchSize(post:"news",remaining:Array(repeating:String(repeating:"x",count:6000),count:30)) == 3)
-let batch = GoldgramCommentsRules.parse(envelope(#"{"counts":[1,2,0,1],"themes":["topic"],"disagreements":[],"repeated":[]}"#),count:4)!
+private let batch = GoldgramCommentsRules.parse(envelope(#"{"counts":[1,2,0,1],"themes":["topic"],"disagreements":[],"repeated":[]}"#),count:4)!
 precondition(GoldgramCommentsRules.totals([batch,batch]) == [2,4,0,2])
 precondition(GoldgramCommentsRules.parse(envelope(#"{"counts":[true,2,0,1],"themes":[],"disagreements":[],"repeated":[]}"#),count:4) == nil)
 precondition(GoldgramCommentsRules.parse(envelope(#"{"counts":[1,2,0,1],"themes":[],"disagreements":[],"repeated":[]}"#),count:5) == nil)
