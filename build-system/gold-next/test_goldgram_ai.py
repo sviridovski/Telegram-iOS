@@ -656,3 +656,8 @@ assert "GoldgramChannelSample.balanced(groups,limit:self.sampleLimit)" in search
 assert "Set(groups).count != comparisonChannels.count" in search
 assert "groups:groups" in search
 assert "GoldgramIntelligenceRules.comparePrompt" in search
+
+# Picker returns EnginePeer? even in intelligence-only mode. Unwrap before ID access.
+assert "choose: @escaping (EnginePeer?) -> Void" in search
+assert "guard let self,self.valid,let peer,GoldgramIntelligenceEntry.channelRejection(peer) == nil else { return }" in search
+assert "guard let self,self.valid,let peer,GoldgramIntelligenceEntry.channelRejection(peer) == nil,\n                  self.channel?.id != peer.id," in search

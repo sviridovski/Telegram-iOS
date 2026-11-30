@@ -1874,7 +1874,7 @@ private final class GoldgramIntelligenceHome: UIViewController {
     private func pickChannel() {
         guard active,broker == nil else { return }
         let picker = GoldgramUnifiedDialogPicker(context:context,intelligenceOnly:true) { [weak self] peer in
-            guard let self,self.valid else { return }
+            guard let self,self.valid,let peer,GoldgramIntelligenceEntry.channelRejection(peer) == nil else { return }
             self.channel = peer; self.additionalChannels.removeAll { $0.id == peer.id }
         }
         navigationController?.pushViewController(picker,animated:true)
@@ -1882,7 +1882,8 @@ private final class GoldgramIntelligenceHome: UIViewController {
     private func pickAdditionalChannel() {
         guard active,broker == nil,channel != nil,additionalChannels.count < 3 else { return }
         let picker = GoldgramUnifiedDialogPicker(context:context,intelligenceOnly:true) { [weak self] peer in
-            guard let self,self.valid,self.channel?.id != peer.id,
+            guard let self,self.valid,let peer,GoldgramIntelligenceEntry.channelRejection(peer) == nil,
+                  self.channel?.id != peer.id,
                   !self.additionalChannels.contains(where:{ $0.id == peer.id }),self.additionalChannels.count < 3 else { return }
             self.additionalChannels.append(peer)
         }
