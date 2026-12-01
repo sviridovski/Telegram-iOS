@@ -1,6 +1,8 @@
 # CURRENT_STATUS — verified checkpoint
 
-> **Latest 2026-12-01: #322 Profile Engine implemented, CI queued; #321 last accepted. AI Intelligence paused; P0 open.**
+> **Latest 2026-12-01: #322 CI green, installed/active on device; functional profile acceptance pending. #321 last generally accepted. AI Intelligence paused; P0 open.**
+
+01.12.2026 18:23 MSK — #322 CI success, exact HEAD 48e3657bb267006fbb835a3f1ed98dc7e8d65701, run 46657856688, 44m24s (13:35:00Z–14:19:24Z), all native/mx/build jobs green, IPA 15496975779 and dSYMs 15496950718 non-expired. Native Node Profile Engine and Swift registry/merge fixtures passed; restored #321 Bazel key, 8228 disk hits / 10103 processes; Bazel 1756.070s, critical path 1429.01s. User says «Поставил бро» with screenshot of AI Commander 4.0 / Goldgram Intelligence 4.0.0 active, deepseek-flash, adaptive thinking, streaming enabled, profile and library tiles visible. Installation/dashboard confirmed, not full profile migration, create/save, selected-profile reply, timer or restart acceptance. #321 last generally accepted fallback; #322 latest installed green. Next ask user to verify old profiles, create a profile, select and generate reply; then Stage B 4.1 standalone DeepSeek chat after acceptance. No code change or new build. P0 open; AI Intelligence 5/6 paused.
 
 01.12.2026 — user approved Stage A. #322 AI Commander 4.0 Profile Engine candidate published at 48e3657bb267006fbb835a3f1ed98dc7e8d65701 (parent #321 b3ca225b7d497222cccd5a562a1c6a6578069062); [CI #322](https://github.com/sviridovski/Telegram-iOS/actions/runs/46657856688) queued, exact code HEAD confirmed. Only GoldgramPlugins.swift and test_plugin_engine.py changed. #321 latest device-accepted fallback; no iOS result or IPA for #322 at verification. AI Intelligence 5/6 remains paused; P0 remains open. Next verify CI/cache/IPA, then update installed AICC to 4.0.0 (explicit plugin update, enable/regrant; preserve UUID/settings/Keychain), test on iPhone, then Stage B DeepSeek chat only after acceptance.
 
@@ -83,11 +85,11 @@ Goldgram Stability Diagnostics 1.0 — изолированный кандида
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `48e3657bb267006fbb835a3f1ed98dc7e8d65701` (#322), CI queued |
-| Last green CI | #321 success 71m42s, IPA 15382495513, exact SHA b3ca225b7d497222cccd5a562a1c6a6578069062 |
-| Last tested | #321, general user acceptance 01.12; long-duration P0 and individual tests pending |
+| HEAD | `48e3657bb267006fbb835a3f1ed98dc7e8d65701` (#322), CI success |
+| Last green CI | #322 success 44m24s, IPA 15496975779, exact SHA 48e3657bb267006fbb835a3f1ed98dc7e8d65701 |
+| Last tested | #322 installed/active dashboard confirmed 01.12; profile workflows pending; #321 general acceptance; P0 pending |
 | Failed candidate | [#314](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305627108) native fixture did not compile because the selected-account C entry point called an iOS-only helper on macOS. Mx jobs for [#313](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305342211) and [#312](https://github.com/sviridovski/Telegram-iOS/actions/runs/46304315017) failed on MainActor.assumeIsolated with the iPhoneOS 16.5 SDK. |
-| Next task | Verify #322 CI/IPA/cache and AICC 4.0.0 device acceptance; then Personal AI Chat (B). AI Intelligence 5/6 paused; P0 observation/audit absolute priority. |
+| Next task | #322 profile migration/create/select/reply device verification; then Personal AI Chat 4.1. AI Intelligence 5/6 paused; P0 absolute priority. |
 | Recovery | #310 `f21f770bb312e005806b62f99b553266b6773414` user accepted; #305 previous baseline. |
 
 ## #252 corrections retained in #253
