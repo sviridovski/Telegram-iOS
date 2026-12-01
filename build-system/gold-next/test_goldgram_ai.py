@@ -759,6 +759,50 @@ for ordinary in [false,true] {
         precondition(!GoldgramPersonalChatRules.canSkipConfirmation(conversation:true,completion:false,ordinaryConsent:ordinary,personalConsent:personal))
     }
 }
+// Personal AI 4.3 — optional legacy field, explicit per-dialog/per-note transfer and quotas.
+precondition(GoldgramPersonalChatRules.read(encoded)?.threads.first?.memory == nil)
+typealias ChatMemory = GoldgramPersonalChatRules.Memory
+var mem = ChatMemory()
+precondition(mem.valid && mem.includedCount == 0 && mem.promptSuffix() == "")
+mem.notes = [.init(text:"remember blue"), .init(text:"excluded red",included:false)]
+var memoryThread = GoldgramPersonalChatRules.Thread(profileID:"friend",model:"deepseek-flash",mode:"fast",memory:mem)
+let localOnly = GoldgramPersonalChatRules.request(thread:memoryThread,prompt:prompt,question:"q")!
+precondition(localOnly.memoryCount == 0 && !localOnly.body.contains("remember blue"))
+mem.enabled = true; memoryThread.memory = mem
+let withMemory = GoldgramPersonalChatRules.request(thread:memoryThread,prompt:prompt,question:"q")!
+let memoryJSON = try! JSONSerialization.jsonObject(with:Data(withMemory.body.utf8)) as! [String:Any]
+let memoryRows = memoryJSON["messages"] as! [[String:String]]
+precondition(withMemory.memoryCount == 1 && memoryRows[0]["content"]!.contains("remember blue") && !withMemory.body.contains("excluded red"))
+precondition(memoryRows.map{$0["role"]!} == ["system","user"])
+var zeroContext = GoldgramPersonalChatRules.Preferences(); zeroContext.contextPairs = 0
+memoryThread.preferences = zeroContext
+memoryThread.turns.append(.init(question:"old",answer:"old answer",truncated:false))
+precondition(GoldgramPersonalChatRules.request(thread:memoryThread,prompt:prompt,question:"q")?.memoryCount == 1)
+precondition(GoldgramPersonalChatRules.request(thread:memoryThread,prompt:prompt,question:"q")?.pairs == 0)
+precondition(GoldgramPersonalChatRules.request(thread:memoryThread,prompt:prompt,question:"old",replacingLast:true)?.memoryCount == 1)
+let otherThread = GoldgramPersonalChatRules.Thread(profileID:"friend",model:"deepseek-flash",mode:"fast")
+let memoryBook = GoldgramPersonalChatRules.Book(active:memoryThread.id,threads:[memoryThread,otherThread],directSend:true)
+let restoredMemoryBook = GoldgramPersonalChatRules.read(GoldgramPersonalChatRules.encode(memoryBook)!)!
+precondition(restoredMemoryBook.threads[0].memory == mem && restoredMemoryBook.threads[1].memory == nil)
+precondition(restoredMemoryBook.threads[0].turns.count == 1 && restoredMemoryBook.directSend == true)
+precondition(!GoldgramPersonalChatRules.request(thread:otherThread,prompt:prompt,question:"q")!.body.contains("remember blue"))
+mem.notes[0].included = false; memoryThread.memory = mem
+precondition(GoldgramPersonalChatRules.request(thread:memoryThread,prompt:prompt,question:"q")?.memoryCount == 0)
+mem.notes[0].included = true; mem.notes[0].text = "updated"; memoryThread.memory = mem
+precondition(GoldgramPersonalChatRules.request(thread:memoryThread,prompt:prompt,question:"q")!.body.contains("updated"))
+mem.enabled = false; memoryThread.memory = mem
+precondition(!GoldgramPersonalChatRules.request(thread:memoryThread,prompt:prompt,question:"q")!.body.contains("updated"))
+mem.enabled = true; mem.notes.removeAll(); memoryThread.memory = mem
+precondition(GoldgramPersonalChatRules.request(thread:memoryThread,prompt:prompt,question:"q")?.memoryCount == 0)
+mem.notes = [.init(text:" ")]; precondition(!mem.valid)
+mem.notes = [.init(text:String(repeating:"я",count:501))]; precondition(!mem.valid)
+mem.notes = Array(repeating:.init(text:"x"),count:21); precondition(!mem.valid)
+mem.notes = Array(repeating:.init(text:String(repeating:"x",count:1000)),count:6); precondition(!mem.valid)
+mem.notes = [.init(text:String(repeating:"\u{0001}",count:1000))]; precondition(!mem.valid)
+memoryThread.memory = mem
+precondition(GoldgramPersonalChatRules.request(thread:memoryThread,prompt:prompt,question:"q") == nil)
+precondition(GoldgramPersonalChatRules.encode(.init(active:memoryThread.id,threads:[memoryThread])) == nil)
+print("Personal chat memory: opt-in, isolation, revocation and quota checks passed")
 print("Personal chat: legacy plus settings/consent checks passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -780,4 +824,10 @@ assert 'return saved.directSend == true' in screen and 'Rules.read(current.perso
 assert 'next.directSend = directSend' in screen and 'preferences.style' in screen
 assert 'control.setOn(true,animated:true)' in screen and 'Отправлять без повторного подтверждения?' in screen
 assert 'options.enabled = preferences.streaming; options.partial = preferences.partial' in screen
+assert "record.personalChatData == storedData" in screen and "current.personalChatData == expected" in screen
+assert "next.threads[index].memory = memory" in screen and "next.notes.append(.init(text:text,included:false))" in screen
+assert "($0.memory?.notes.isEmpty ?? true)" in screen
+assert "memory.enabled = true" in screen and "Разрешить передачу памяти?" in screen
+assert "request.memoryCount" in screen and "var memory: Memory?" in s
+assert 'prompt + suffix' in s and 'notes.filter(\.included)' in s
 print("Personal AI native-only scope, consent and storage contracts passed")

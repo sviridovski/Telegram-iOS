@@ -3045,7 +3045,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         return network ? Array(0...12) : Array(0...7) + Array(10...12)
     }
     private func refreshTitle() {
-        title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 4.2" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
+        title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 4.3" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
         if isWorkspaceEditor, let page {
             let prefix = page.workspaceTools ? "wsT" : "wsP"
             let values = GoldgramPluginStore.decodeValues(store.record(id)?.settings ?? [:])
@@ -3104,7 +3104,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         let header = UILabel()
         header.numberOfLines = 0; header.font = .preferredFont(forTextStyle: .headline)
         header.adjustsFontForContentSizeCategory = true
-        header.text = "✦ Goldgram Intelligence · " + (p?.manifest.version ?? "3.0") + (isWorkspace ? " · Personal AI 4.2" : "")
+        header.text = "✦ Goldgram Intelligence · " + (p?.manifest.version ?? "3.0") + (isWorkspace ? " · Personal AI 4.3" : "")
         stack.addArrangedSubview(header)
         let summary = UILabel()
         summary.numberOfLines = 0; summary.font = .preferredFont(forTextStyle: .subheadline)
@@ -4036,7 +4036,9 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         copyButton.isEnabled = !transientAnswer.isEmpty || thread?.turns.last != nil
         retryButton.isEnabled = ready && !running && profile != nil && thread?.turns.last != nil
         let consent = book?.directSend == true ? "Без повторного подтверждения" : "С подтверждением"
-        status.text = statusText + (ready ? "\n\(consent). В DeepSeek отправляются вопрос, профиль и выбранный контекст (до 28 КБ)." : "")
+        let memory = thread?.memory ?? Rules.Memory()
+        let memoryStatus = memory.enabled ? "Память: \(memory.includedCount)/\(memory.notes.count) в запросе" : "Память: локально (\(memory.notes.count))"
+        status.text = statusText + (ready ? "\n\(consent). \(memoryStatus). В DeepSeek отправляются вопрос, профиль и выбранный контекст (до 28 КБ), а также разрешённые заметки." : "")
         rebuildRows(scroll:scroll)
     }
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
@@ -4116,11 +4118,35 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         }
         navigationController?.pushViewController(screen,animated:true)
     }
+    private func openMemory() {
+        guard pending == nil, let thread = activeThread, let record = currentRecord(),
+              record.personalChatData == storedData, navigationController?.topViewController === self else { return }
+        let expected = storedData
+        let valid: () -> Bool = { [weak self] in
+            guard let self, self.pending == nil, self.storedData == expected,
+                  self.book?.active == thread.id, let current = self.currentRecord() else { return false }
+            return current.personalChatData == expected
+        }
+        let screen = GoldgramPersonalMemoryScreen(memory:thread.memory ?? Rules.Memory(), valid:valid) { [weak self] memory in
+            guard let self, valid(), memory.valid, var next = self.book,
+                  let index = next.threads.firstIndex(where: { $0.id == thread.id }) else { return false }
+            next.threads[index].memory = memory
+            next.threads[index].updated = Date()
+            guard self.persist(next) else { self.render(); return false }
+            self.statusText = "Память этого диалога сохранена."
+            self.render()
+            return true
+        }
+        navigationController?.pushViewController(screen,animated:true)
+    }
     @objc private func dialogMenu() {
         guard pending == nil, book != nil, currentRecord() != nil else { return }
         let alert = UIAlertController(title:"Диалоги DeepSeek",message:"Хранятся локально. Удаление не удаляет уже переданные в DeepSeek данные.",preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Настройки DeepSeek",style:.default) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.openPreferences() }
+        })
+        alert.addAction(UIAlertAction(title:"Память диалога",style:.default) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.openMemory() }
         })
         alert.addAction(UIAlertAction(title:"Новый диалог",style:.default) { [weak self] _ in self?.newDialog() })
         alert.addAction(UIAlertAction(title:"История диалогов",style:.default) { [weak self] _ in
@@ -4137,7 +4163,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     private func newDialog() {
         guard pending == nil, var next = book, let record = currentRecord() else { return }
         let thread = freshThread(record)
-        if let index = next.threads.firstIndex(where: { $0.id == next.active && $0.turns.isEmpty }) { next.threads.remove(at:index) }
+        if let index = next.threads.firstIndex(where: { $0.id == next.active && $0.turns.isEmpty && ($0.memory?.notes.isEmpty ?? true) }) { next.threads.remove(at:index) }
         next.active = thread.id; next.threads.append(thread)
         if persist(next) { question.text = ""; clearTransient(); statusText = "Новый диалог." }
         render()
@@ -4198,7 +4224,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         clearTransient(); transientQuestion = text
         if !replace { question.text = "" }
         question.resignFirstResponder()
-        statusText = "Контекст: "+String(request.pairs)+" из "+String(request.available)+" предыдущих пар. "+(book?.directSend == true ? "Отправка…" : "Ожидание подтверждения.")
+        statusText = "Контекст: "+String(request.pairs)+" из "+String(request.available)+" предыдущих пар. Память: "+String(request.memoryCount)+" заметок. "+(book?.directSend == true ? "Отправка…" : "Ожидание подтверждения.")
         let network = GoldgramPluginNetwork(config:credential,presenter:self,valid:{ [weak self] in self?.requestValid() == true },streamingOptions:{ [weak self] in
             var options = self?.currentRecord()?.streamingOptions ?? GoldgramStreamOptions()
             options.preview = false; options.reasoning = false
@@ -4213,7 +4239,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         network.fetch(["url":"https://api.deepseek.com/chat/completions","method":"POST","body":request.body,"timeoutMs":240000],progress:{ [weak self] event in
             guard let self, self.pending?.token == token, let text = event["text"] as? String else { return }
             self.transientAnswer = text; self.transientLabel = "DeepSeek · генерация"
-            self.statusText = "Генерация… Контекст: "+String(request.pairs)+" / "+String(request.available)
+            self.statusText = "Генерация… Контекст: "+String(request.pairs)+" / "+String(request.available)+". Память: "+String(request.memoryCount)
             self.render(scroll:true)
         },completion:{ [weak self] result in self?.finish(token:token,result:result) })
     }
@@ -4259,6 +4285,149 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         if restore && !pending.replace { question.text = pending.question }
         clearTransient(); releaseRequest()
         statusText = "Запрос остановлен. История не изменена."; render()
+    }
+}
+
+// Native-only, explicitly curated memory. Draft edits are not persisted until Save.
+@MainActor
+private final class GoldgramPersonalMemoryScreen: UITableViewController {
+    private typealias Rules = GoldgramPersonalChatRules
+    private var memory: Rules.Memory
+    private let valid: () -> Bool
+    private let onSave: (Rules.Memory) -> Bool
+
+    init(memory: GoldgramPersonalChatRules.Memory, valid: @escaping () -> Bool, onSave: @escaping (GoldgramPersonalChatRules.Memory) -> Bool) {
+        self.memory = memory; self.valid = valid; self.onSave = onSave
+        super.init(style:.insetGrouped)
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func viewDidLoad() {
+        super.viewDidLoad(); title = "Память диалога"
+        tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 70
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Сохранить",style:.done,target:self,action:#selector(saveMemory))
+        NotificationCenter.default.addObserver(self,selector:#selector(checkScope),name:UIApplication.didBecomeActiveNotification,object:nil)
+    }
+    override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); checkScope() }
+    deinit { NotificationCenter.default.removeObserver(self) }
+    @objc private func checkScope() {
+        guard !valid() else { return }
+        memory = Rules.Memory()
+        tableView.reloadData()
+        navigationItem.rightBarButtonItem?.isEnabled = false
+        if let presentedViewController { presentedViewController.dismiss(animated:false) }
+        if navigationController?.topViewController === self { navigationController?.popViewController(animated:false) }
+    }
+    private func notice(_ title: String, _ message: String) {
+        let alert = UIAlertController(title:title,message:message,preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"OK",style:.default)); present(alert,animated:true)
+    }
+    @objc private func saveMemory() {
+        guard valid() else { checkScope(); return }
+        if memory.valid && onSave(memory) { navigationController?.popViewController(animated:true) }
+        else { notice("Память не сохранена","Лимит локального хранилища или конфликт изменений. Исходные данные не изменены.") }
+    }
+    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { section == 0 ? 3 : memory.notes.count }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        section == 0 ? "Управление" : "Заметки · \(memory.notes.count)/\(Rules.Memory.maxNotes)"
+    }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        if section == 0 {
+            return "Память принадлежит только этому диалогу. Без включения передачи заметки остаются локальными. При включении выбранные заметки добавляются в каждый ручной запрос, даже при 0 предыдущих пар. Если повторные подтверждения выключены, отдельного окна не будет. Сохраните изменения; назад — отмена."
+        }
+        return "До 20 заметок, 1000 байт на заметку и 6000 байт текста в JSON. Нажмите заметку для редактирования, выбора передачи или удаления. Не добавляйте пароли и секреты. Удаление не отзывает данные у DeepSeek."
+    }
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style:.subtitle,reuseIdentifier:nil)
+        cell.textLabel?.numberOfLines = 0; cell.detailTextLabel?.numberOfLines = 0
+        if indexPath.section == 0 {
+            switch indexPath.row {
+            case 0:
+                cell.textLabel?.text = "Использовать память в DeepSeek"
+                cell.detailTextLabel?.text = memory.enabled ? "Включено · \(memory.includedCount) заметок" : "Выключено · только локально"
+                cell.accessoryType = memory.enabled ? .checkmark : .none
+            case 1:
+                cell.textLabel?.text = "＋ Добавить заметку"; cell.textLabel?.textColor = .systemBlue
+            default:
+                cell.textLabel?.text = "Очистить память"; cell.textLabel?.textColor = .systemRed
+            }
+        } else if memory.notes.indices.contains(indexPath.row) {
+            let note = memory.notes[indexPath.row]
+            cell.textLabel?.text = note.text
+            cell.detailTextLabel?.text = note.included ? (memory.enabled ? "Включена в запрос" : "Выбрана · передача выключена") : "Только локально"
+            cell.accessoryType = note.included ? .checkmark : .none
+        }
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at:indexPath,animated:true)
+        guard valid() else { checkScope(); return }
+        if indexPath.section == 0 {
+            switch indexPath.row {
+            case 0:
+                if memory.enabled { memory.enabled = false; tableView.reloadData(); return }
+                let alert = UIAlertController(title:"Разрешить передачу памяти?",message:"Выбранные заметки этого диалога будут добавляться к ручным запросам и повторной генерации DeepSeek. Это относится и к режиму без повторных подтверждений. Отключение остановит дальнейшую передачу, но не удалит данные у провайдера.",preferredStyle:.alert)
+                alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in
+                    guard let self, self.valid() else { return }
+                    self.memory.enabled = true; self.tableView.reloadData()
+                })
+                alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+            case 1:
+                guard memory.notes.count < Rules.Memory.maxNotes else { notice("Лимит","Не более 20 заметок."); return }
+                editNote(nil)
+            default:
+                let alert = UIAlertController(title:"Очистить память диалога?",message:"Заметки будут удалены после сохранения. История сообщений останется.",preferredStyle:.alert)
+                alert.addAction(UIAlertAction(title:"Очистить",style:.destructive) { [weak self] _ in
+                    guard let self, self.valid() else { return }
+                    self.memory = Rules.Memory(); self.tableView.reloadData()
+                })
+                alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+            }
+        } else {
+            let index = indexPath.row
+            guard memory.notes.indices.contains(index) else { return }
+            let alert = UIAlertController(title:"Заметка",message:memory.notes[index].text,preferredStyle:.alert)
+            alert.addAction(UIAlertAction(title:"Редактировать",style:.default) { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.editNote(index) }
+            })
+            alert.addAction(UIAlertAction(title:memory.notes[index].included ? "Оставить только локально" : "Выбрать для запросов",style:.default) { [weak self] _ in
+                guard let self, self.valid(), self.memory.notes.indices.contains(index) else { return }
+                self.memory.notes[index].included.toggle(); self.tableView.reloadData()
+            })
+            alert.addAction(UIAlertAction(title:"Удалить",style:.destructive) { [weak self] _ in
+                guard let self, self.valid(), self.memory.notes.indices.contains(index) else { return }
+                self.memory.notes.remove(at:index); self.tableView.reloadData()
+            })
+            alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+        }
+    }
+    private func editNote(_ index: Int?) {
+        guard valid(), navigationController?.topViewController === self, presentedViewController == nil,
+              index.map({ memory.notes.indices.contains($0) }) ?? true else { return }
+        let alert = UIAlertController(title:index == nil ? "Новая заметка" : "Редактировать заметку",message:"Краткий факт или предпочтение. До 1000 байт.",preferredStyle:.alert)
+        alert.addTextField { field in
+            field.placeholder = "Что важно помнить?"
+            if let index { field.text = self.memory.notes[index].text }
+        }
+        alert.addAction(UIAlertAction(title:"Готово",style:.default) { [weak self, weak alert] _ in
+            guard let self, self.valid(), let text = alert?.textFields?.first?.text?.trimmingCharacters(in:.whitespacesAndNewlines) else { return }
+            var next = self.memory
+            if let index {
+                guard next.notes.indices.contains(index) else { return }
+                next.notes[index].text = text
+            } else {
+                // A new note is local-only until individually selected.
+                next.notes.append(.init(text:text,included:false))
+            }
+            guard next.valid else {
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in
+                    self?.notice("Заметка не добавлена","Пустой текст или превышен лимит памяти. Измените заметку.")
+                }
+                return
+            }
+            self.memory = next; self.tableView.reloadData()
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
     }
 }
 
