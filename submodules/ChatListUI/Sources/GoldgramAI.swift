@@ -1133,6 +1133,8 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
     private var exportDirectory: URL?
     private let skipRequestConfirmation: () -> Bool
     private let streamingOptions: () -> GoldgramStreamOptions
+    // Native standalone chat opt-in, not exposed to plugin JavaScript.
+    private let conversation: Bool
     private var streamID: UUID?
     private var streamState: GoldgramSSEParser?
     private var streamReply: (([String: Any]) -> Void)?
@@ -1152,7 +1154,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
         return duration
     }
     func usageReport() -> [String: Any] { config.usageReport() }
-    init(config: GoldgramAIConfig, presenter: UIViewController, valid: @escaping () -> Bool, skipRequestConfirmation: @escaping () -> Bool = { false }, streamingOptions: @escaping () -> GoldgramStreamOptions = { GoldgramStreamOptions() }) { self.config = config; self.presenter = presenter; self.valid = valid; self.skipRequestConfirmation = skipRequestConfirmation; self.streamingOptions = streamingOptions; super.init() }
+    init(config: GoldgramAIConfig, presenter: UIViewController, valid: @escaping () -> Bool, skipRequestConfirmation: @escaping () -> Bool = { false }, streamingOptions: @escaping () -> GoldgramStreamOptions = { GoldgramStreamOptions() }, conversation: Bool = false) { self.config = config; self.presenter = presenter; self.valid = valid; self.skipRequestConfirmation = skipRequestConfirmation; self.streamingOptions = streamingOptions; self.conversation = conversation; super.init() }
     func cancel() {
         _ = endUsage("cancelled")
         cancelled = true; streamID = nil; streamReply = nil; streamGuard = nil; streamState = nil; streamPanel?.removeFromSuperview(); streamPanel = nil
@@ -1307,19 +1309,24 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
             guard let raw = raw as? String, raw.utf8.count <= 48000,
                   let body = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
                   let model = body["model"] as? String, GoldgramNetworkPolicy.modelID(model),
-                  let messages = body["messages"] as? [[String: Any]], messages.count == 2,
-                  messages[0]["role"] as? String == "system", messages[1]["role"] as? String == "user",
-                  let prompt = messages[0]["content"] as? String, let text = messages[1]["content"] as? String,
-                  prompt.utf8.count <= 16000, text.utf8.count <= 28000 else { completion(["error":"Некорректный запрос к DeepSeek."]); return }
-            var clean: [String: Any] = ["model":model,"messages":[["role":"system","content":prompt],["role":"user","content":text]],"stream":streaming,"max_tokens":max(1,min(2048,body["max_tokens"] as? Int ?? 900))]
+                  let messages = GoldgramPersonalChatRules.cleanMessages(body["messages"], conversation: conversation),
+                  let prompt = messages.first?["content"], let text = messages.last?["content"] else { completion(["error":"Некорректный запрос к DeepSeek."]); return }
+            var clean: [String: Any] = ["model":model,"messages":messages,"stream":streaming,"max_tokens":max(1,min(2048,body["max_tokens"] as? Int ?? 900))]
             if streaming { clean["stream_options"] = ["include_usage":true] }
             if let t = body["temperature"] as? Double, t.isFinite { clean["temperature"] = max(0,min(2,t)) }
             if let t = body["thinking"] as? [String: Any], let type = t["type"] as? String, ["enabled","disabled"].contains(type) { clean["thinking"] = ["type":type] }
             if let effort = body["reasoning_effort"] as? String, ["low","high","max"].contains(effort) { clean["reasoning_effort"] = effort }
             guard let data = try? JSONSerialization.data(withJSONObject: clean) else { completion(["error":"Invalid request"]); return }
             url = URL(string:"https://api.deepseek.com/chat/completions")!
-            method = "POST"; payload = data; title = "Передать данные плагина в DeepSeek?"
-            message = "Модель: "+model+"\n\nПромпт:\n"+prompt+"\n\nТекст:\n"+text
+            method = "POST"; payload = data
+            if conversation {
+                title = "Отправить диалог в DeepSeek?"
+                let transcript = messages.dropFirst().map { row in (row["role"] == "user" ? "Вы:\n" : "DeepSeek:\n") + (row["content"] ?? "") }.joined(separator:"\n\n")
+                message = "Модель: "+model+"\nПредыдущих пар: "+String((messages.count-2)/2)+"\n\nПрофиль:\n"+prompt+"\n\n"+transcript
+            } else {
+                title = "Передать данные плагина в DeepSeek?"
+                message = "Модель: "+model+"\n\nПромпт:\n"+prompt+"\n\nТекст:\n"+text
+            }
         }
         let ms = max(1000,min(route != .completion ? 30000 : 240000,args["timeoutMs"] as? Int ?? (route != .completion ? 15000 : 75000)))
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Double(ms)/1000)
@@ -1378,7 +1385,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
                 task.resume()
             }
             if route != .balance {
-                if self.skipRequestConfirmation() { send(); return }
+                if !self.conversation && self.skipRequestConfirmation() { send(); return }
             }
             guard presenter.presentedViewController == nil else { self.busy = false; completion(["error":"Закройте открытое окно и повторите запрос."]); return }
             let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
@@ -1389,6 +1396,112 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
         }
     }
 }
+
+// BEGIN GOLDGRAM_PERSONAL_CHAT_V1
+// Standalone user-authored Q&A only. No Telegram snapshot or plugin JS receives this history.
+enum GoldgramPersonalChatRules {
+    static let historyBudget = 512 * 1024
+    static let maxThreads = 40
+    static let maxTurns = 80
+    static let maxContextPairs = 12
+    static let maxQuestionBytes = 8000
+    static let maxAnswerBytes = 64 * 1024
+    struct Turn: Codable {
+        let question: String
+        let answer: String
+        let truncated: Bool
+    }
+    struct Thread: Codable {
+        var id = UUID()
+        var profileID: String
+        var model: String
+        var mode: String
+        var turns: [Turn] = []
+        var updated = Date()
+        var title: String { turns.first.map { String($0.question.prefix(80)) } ?? "Новый диалог" }
+    }
+    struct Book: Codable {
+        var version = 1
+        var active: UUID?
+        var threads: [Thread] = []
+    }
+    static func nonempty(_ value: String, max: Int) -> Bool {
+        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value.utf8.count <= max
+    }
+    static func valid(_ book: Book) -> Bool {
+        guard book.version == 1, book.threads.count <= maxThreads,
+              Set(book.threads.map(\.id)).count == book.threads.count,
+              book.active.map({ id in book.threads.contains(where: { $0.id == id }) }) ?? book.threads.isEmpty else { return false }
+        return book.threads.allSatisfy { thread in
+            nonempty(thread.profileID, max: 100) && GoldgramNetworkPolicy.modelID(thread.model) &&
+            ["adaptive", "fast", "smart", "max"].contains(thread.mode) && thread.turns.count <= maxTurns &&
+            thread.updated.timeIntervalSince1970.isFinite && thread.turns.allSatisfy {
+                nonempty($0.question, max: maxQuestionBytes) && nonempty($0.answer, max: maxAnswerBytes)
+            }
+        }
+    }
+    static func read(_ data: Data?) -> Book? {
+        guard let data else { return Book() }
+        guard data.count <= historyBudget, let book = try? JSONDecoder().decode(Book.self, from: data), valid(book) else { return nil }
+        return book
+    }
+    static func encode(_ book: Book) -> Data? {
+        guard valid(book), let data = try? JSONEncoder().encode(book), data.count <= historyBudget else { return nil }
+        return data
+    }
+    // Native conversation route is explicitly enabled by its host, never by a worker argument.
+    static func cleanMessages(_ raw: Any?, conversation: Bool) -> [[String: String]]? {
+        guard let rows = raw as? [[String: Any]], rows.count >= 2, rows.count % 2 == 0,
+              conversation ? rows.count <= 2 + maxContextPairs * 2 : rows.count == 2 else { return nil }
+        var result: [[String: String]] = []
+        var total = 0
+        for (index, row) in rows.enumerated() {
+            let role = index == 0 ? "system" : (index % 2 == 1 ? "user" : "assistant")
+            guard let actual = row["role"] as? String, actual == role, let content = row["content"] as? String else { return nil }
+            if conversation {
+                guard Set(row.keys) == Set(["role", "content"]), nonempty(content, max: index == 0 ? 16000 : (role == "user" ? maxQuestionBytes : 28000)) else { return nil }
+            } else {
+                guard content.utf8.count <= (index == 0 ? 16000 : 28000) else { return nil }
+            }
+            if index > 0 { total += content.utf8.count; guard total <= 28000 else { return nil } }
+            result.append(["role": role, "content": content])
+        }
+        return result
+    }
+    static func request(thread: Thread, prompt: String, question: String, replacingLast: Bool = false) -> (body: String, pairs: Int, available: Int)? {
+        guard nonempty(question, max: maxQuestionBytes), nonempty(prompt, max: 16000), GoldgramNetworkPolicy.modelID(thread.model),
+              ["adaptive", "fast", "smart", "max"].contains(thread.mode), !replacingLast || !thread.turns.isEmpty else { return nil }
+        let history = replacingLast ? Array(thread.turns.dropLast()) : thread.turns
+        var pairs: [Turn] = []
+        var bytes = question.utf8.count
+        for turn in history.suffix(maxContextPairs).reversed() {
+            let amount = turn.question.utf8.count + turn.answer.utf8.count
+            guard bytes + amount <= 28000 else { break }
+            pairs.insert(turn, at: 0); bytes += amount
+        }
+        while true {
+            var messages = [["role":"system", "content":prompt]]
+            for turn in pairs { messages += [["role":"user", "content":turn.question], ["role":"assistant", "content":turn.answer]] }
+            messages.append(["role":"user", "content":question])
+            var body: [String: Any] = ["model":thread.model,"messages":messages,"max_tokens":2048,"thinking":["type":["smart","max"].contains(thread.mode) ? "enabled" : "disabled"]]
+            if thread.mode == "smart" || thread.mode == "max" { body["reasoning_effort"] = thread.mode == "max" ? "max" : "high" }
+            if cleanMessages(messages, conversation: true) != nil, let data = try? JSONSerialization.data(withJSONObject: body), data.count <= 48000,
+               let raw = String(data:data,encoding:.utf8) { return (raw, pairs.count, history.count) }
+            guard !pairs.isEmpty else { return nil }; pairs.removeFirst()
+        }
+    }
+    static func response(_ result: [String: Any]) -> (answer: String, truncated: Bool, partial: Bool)? {
+        guard result["status"] as? Int == 200, let raw = result["body"] as? String, raw.utf8.count <= 512 * 1024,
+              let root = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+              let choices = root["choices"] as? [[String: Any]], choices.count == 1, let choice = choices.first,
+              let message = choice["message"] as? [String: Any], message["role"] as? String == "assistant",
+              let answer = message["content"] as? String, nonempty(answer, max: maxAnswerBytes), let reason = choice["finish_reason"] as? String else { return nil }
+        let partial = root["goldgram_partial"] as? Bool == true
+        guard partial ? reason == "cancelled" : ["stop", "length"].contains(reason) else { return nil }
+        return (answer, reason == "length", partial)
+    }
+}
+// END GOLDGRAM_PERSONAL_CHAT_V1
 
 // Native financial center. No background requests or credentials in reports.
 final class GoldgramFinanceScreen: UITableViewController {

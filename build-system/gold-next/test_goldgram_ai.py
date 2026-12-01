@@ -65,7 +65,7 @@ assert "confirmReplacement(previous, expected: p.code, rollback: true)" in plugi
 assert "_ = self.applyReplacement(code, expected: expected)" in plugins
 assert "p.confirmationPolicy = nil" in plugins
 assert "current.code == record.code" in plugins and "current.grants == record.grants" in plugins
-assert "if self.skipRequestConfirmation() { send(); return }" in s
+assert "if !self.conversation && self.skipRequestConfirmation() { send(); return }" in s
 assert "if policy.skip { _ = insert(draft, answer); return }" in s
 assert "snapshot() == draft" in s and "completionHandler(nil)" in s
 print("Goldgram #270 confirmation consent source contracts passed")
@@ -695,3 +695,58 @@ assert "self.processed == offset" in search
 assert "GoldgramCommentsRules.maxRequestsPerRun" in search
 assert "scopeOK && self.serial == token" in search
 assert "GoldgramCommentsScreen(context:self.context)" in search
+
+
+# Personal AI 4.1: exact standalone native rules and ordinary worker isolation.
+personal_chat = s.split("// BEGIN GOLDGRAM_PERSONAL_CHAT_V1\n",1)[1].split("// END GOLDGRAM_PERSONAL_CHAT_V1",1)[0]
+personal_fixture = r'''
+let prompt = "Personal prompt"
+var thread = GoldgramPersonalChatRules.Thread(profileID:"wsp1", model:"deepseek-flash", mode:"smart")
+let one = GoldgramPersonalChatRules.request(thread:thread,prompt:prompt,question:"first")!
+precondition(one.pairs == 0 && one.available == 0)
+thread.turns.append(.init(question:"first",answer:"answer one",truncated:false))
+let two = GoldgramPersonalChatRules.request(thread:thread,prompt:prompt,question:"second")!
+let data = try! JSONSerialization.jsonObject(with:Data(two.body.utf8)) as! [String:Any]
+let rows = data["messages"] as! [[String:String]]
+precondition(rows.map{$0["role"]!} == ["system","user","assistant","user"])
+precondition(rows[2]["content"] == "answer one" && rows[3]["content"] == "second")
+precondition(GoldgramPersonalChatRules.cleanMessages(rows,conversation:false) == nil)
+precondition(GoldgramPersonalChatRules.cleanMessages(rows,conversation:true)?.count == 4)
+precondition(GoldgramPersonalChatRules.cleanMessages([rows[0],rows[2]],conversation:true) == nil)
+precondition(GoldgramPersonalChatRules.cleanMessages([rows[0],["role":"user","content":"question","name":"extra"]],conversation:true) == nil)
+precondition(GoldgramPersonalChatRules.request(thread:thread,prompt:prompt,question:String(repeating:"я",count:4001)) == nil)
+precondition(GoldgramPersonalChatRules.request(thread:thread,prompt:prompt,question:"first",replacingLast:true)?.pairs == 0)
+for i in 0..<20 { thread.turns.append(.init(question:"question \(i)",answer:"answer \(i)",truncated:false)) }
+let bounded = GoldgramPersonalChatRules.request(thread:thread,prompt:prompt,question:"next")!
+precondition(bounded.pairs == 12 && bounded.available == 21)
+thread.turns.append(.init(question:"large",answer:String(repeating:"x",count:30000),truncated:false))
+precondition(GoldgramPersonalChatRules.request(thread:thread,prompt:prompt,question:"next")?.pairs == 0)
+let book = GoldgramPersonalChatRules.Book(active:thread.id,threads:[thread])
+let encoded = GoldgramPersonalChatRules.encode(book)!
+precondition(GoldgramPersonalChatRules.read(encoded)?.threads.first?.turns.count == 22)
+precondition(GoldgramPersonalChatRules.read(Data("broken".utf8)) == nil)
+precondition(GoldgramPersonalChatRules.read(Data(repeating:0,count:512*1024+1)) == nil)
+precondition(GoldgramPersonalChatRules.encode(.init(active:UUID(),threads:[thread])) == nil)
+let success = #"{"choices":[{"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}]}"#
+precondition(GoldgramPersonalChatRules.response(["status":200,"body":success])?.answer == "answer")
+precondition(GoldgramPersonalChatRules.response(["status":400,"body":success]) == nil)
+precondition(GoldgramPersonalChatRules.response(["status":200,"body":success.replacingOccurrences(of:"stop",with:"length")])?.truncated == true)
+let partial = #"{"goldgram_partial":true,"choices":[{"message":{"role":"assistant","content":"part"},"finish_reason":"cancelled"}]}"#
+precondition(GoldgramPersonalChatRules.response(["status":200,"body":partial])?.partial == true)
+print("Personal chat: 19 checks passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nenum GoldgramNetworkPolicy {"+policy+personal_chat+personal_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"personal-chat-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"personal-chat-test")],check=True,timeout=30)
+plugins = (root / "submodules/ChatListUI/Sources/GoldgramPlugins.swift").read_text()
+assert "conversation: Bool = false" in s and "if !self.conversation && self.skipRequestConfirmation()" in s
+assert '("personalChat", "Чат с DeepSeek"' in plugins and "var personalChatData: Data?" in plugins
+screen = plugins.split("private final class GoldgramPersonalChatScreen:",1)[1].split("// Native AI is opt-in",1)[0]
+assert "conversation:true" in screen and "GoldgramPluginRun.reserve" in screen and "readProfiles(record)" in screen
+assert "currentRecord()" in screen and "record.personalChatData == storedData" in screen and "GoldgramPersonalChatRules" in screen
+assert 'chat.currentChatInfo' not in screen and 'setDraftText' not in screen and 'selectedMessage' not in screen
+assert 'input["personalChatData"]' not in plugins
+assert "GoldgramPluginStore.profileEngine(current)" in screen and "credential.readKey()" in screen
+print("Personal AI native-only scope, consent and storage contracts passed")

@@ -109,6 +109,8 @@ private struct GoldgramPluginRecord: Codable {
     var lifecycleSubscriptions: [String]?
     // Bounded logical files in the existing account/plugin record; no filesystem bridge.
     var fileData: [String: String]?
+    // Native-only Personal AI history. Never included in worker input or exports.
+    var personalChatData: Data?
     var manifest: GoldgramPluginManifest { GoldgramPluginManifest(code) }
 }
 
@@ -3043,7 +3045,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         return network ? Array(0...12) : Array(0...7) + Array(10...12)
     }
     private func refreshTitle() {
-        title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 4.0" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
+        title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 4.1" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
         if isWorkspaceEditor, let page {
             let prefix = page.workspaceTools ? "wsT" : "wsP"
             let values = GoldgramPluginStore.decodeValues(store.record(id)?.settings ?? [:])
@@ -3102,7 +3104,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         let header = UILabel()
         header.numberOfLines = 0; header.font = .preferredFont(forTextStyle: .headline)
         header.adjustsFontForContentSizeCategory = true
-        header.text = "✦ Goldgram Intelligence · " + (p?.manifest.version ?? "3.0")
+        header.text = "✦ Goldgram Intelligence · " + (p?.manifest.version ?? "3.0") + (isWorkspace ? " · Personal AI 4.1" : "")
         stack.addArrangedSubview(header)
         let summary = UILabel()
         summary.numberOfLines = 0; summary.font = .preferredFont(forTextStyle: .subheadline)
@@ -3116,7 +3118,10 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
             ("button", "Кнопка AI", "slider.horizontal.3"), ("confirmations", "Подтверждения", "shield"),
             ("usage", "Статистика", "chart.bar")
         ]
-        if isWorkspace { tiles.append(contentsOf: [("customTools", "Свои инструменты", "wand.and.stars"), ("profileLibrary", "Библиотека профилей", "person.2"), ("contextMenu", "Контекстное меню", "list.bullet")]) }
+        if isWorkspace {
+            tiles.insert(("personalChat", "Чат с DeepSeek", "bubble.left.and.bubble.right.fill"), at: 0)
+            tiles.append(contentsOf: [("customTools", "Свои инструменты", "wand.and.stars"), ("profileLibrary", "Библиотека профилей", "person.2"), ("contextMenu", "Контекстное меню", "list.bullet")])
+        }
         tiles.append(("management", "Управление", "gearshape"))
         let accent = UIColor { traits in
             traits.userInterfaceStyle == .dark ? UIColor(red: 0.96, green: 0.79, blue: 0.40, alpha: 1) : UIColor(red: 0.48, green: 0.33, blue: 0.06, alpha: 1)
@@ -3371,6 +3376,11 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
             return
         }
         guard record.enabled, !store.state.safe else { return }
+        if key == "personalChat", isWorkspace {
+            guard record.manifest.required.isSubset(of: Set(record.grants)), record.grants.contains("gold.ai"), record.grants.contains("network.fetch"), record.grants.contains("storage") else { showPluginError("Включите разрешения AI Commander."); return }
+            navigationController?.pushViewController(GoldgramPersonalChatScreen(store: store, record: record, account: account), animated: true)
+            return
+        }
         if key == "contextMenu", isWorkspace {
             navigationController?.pushViewController(GoldgramPluginUISettings(store: store, id: id), animated: true)
             return
@@ -3797,6 +3807,423 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
             })
         }
         alert.addAction(UIAlertAction(title: "Отмена", style: .cancel)); present(alert, animated: true)
+    }
+}
+
+// Standalone native Personal AI screen; shares the exact bundled profile registry and Keychain.
+// This screen has no Telegram chat context, draft, history bridge or automatic send capability.
+@MainActor
+private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private typealias Rules = GoldgramPersonalChatRules
+    private struct Profile { let id: String; let title: String; let prompt: String }
+    private struct Pending {
+        let token: UUID
+        let question: String
+        let threadID: UUID
+        let replace: Bool
+    }
+    private let store: GoldgramPluginStore
+    private let account: String
+    private let id: UUID
+    private let expectedCode: String
+    private let expectedGrants: [String]
+    private let credential: GoldgramAIConfig
+    private var book: Rules.Book?
+    private var storedData: Data?
+    private var loaded = false
+    private var profiles: [Profile] = []
+    private var broker: GoldgramPluginNetwork?
+    private var lease: String?
+    private var pending: Pending?
+    private var transientQuestion = ""
+    private var transientAnswer = ""
+    private var transientLabel = "DeepSeek"
+    private var statusText = ""
+    private let table = UITableView(frame: .zero, style: .plain)
+    private let profileButton = UIButton(type: .system)
+    private let modelButton = UIButton(type: .system)
+    private let modeButton = UIButton(type: .system)
+    private let copyButton = UIButton(type: .system)
+    private let retryButton = UIButton(type: .system)
+    private let sendButton = UIButton(type: .system)
+    private let question = UITextView()
+    private let status = UILabel()
+    private var rows: [(String, String, Bool)] = []
+    private var activeThread: Rules.Thread? {
+        guard let book, let id = book.active else { return nil }
+        return book.threads.first(where: { $0.id == id })
+    }
+
+    init(store: GoldgramPluginStore, record: GoldgramPluginRecord, account: String) {
+        self.store = store; self.account = account; id = record.id
+        expectedCode = record.code; expectedGrants = record.grants
+        credential = GoldgramAIConfig(account: account + "." + record.id.uuidString)
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { return nil }
+
+    private func currentRecord() -> GoldgramPluginRecord? {
+        guard store.isCurrent() else { return nil }
+        store.refresh()
+        guard store.failure == nil, !store.state.safe, let current = store.record(id),
+              current.enabled, current.code == expectedCode, current.grants == expectedGrants,
+              GoldgramPluginStore.profileEngine(current),
+              current.manifest.required.isSubset(of: Set(current.grants)),
+              current.grants.contains("gold.ai"), current.grants.contains("network.fetch"), current.grants.contains("storage") else { return nil }
+        return current
+    }
+    private func requestValid() -> Bool {
+        guard UIApplication.shared.applicationState == .active, viewIfLoaded?.window != nil,
+              navigationController?.topViewController === self, let record = currentRecord() else { return false }
+        return record.personalChatData == storedData && pending != nil
+    }
+    private func readProfiles(_ record: GoldgramPluginRecord) -> [Profile]? {
+        // Built-ins mirror the unchanged 4.0 JS profiles; the saved v2 library is authoritative.
+        let builtins: [(String, String, String)] = [
+            ("friend","Друг 😎","Тепло, расслабленно, с лёгким юмором, на ты."),
+            ("love","Вторая половинка ❤️","Нежно, тепло и с заботой."),
+            ("work","Рабочий 💼","Деловой тон, чётко и вежливо, на вы."),
+            ("boss","С начальником 🤝","Уважительно, профессионально и уверенно, на вы."),
+            ("polite","Вежливый 🙏","Вежливо и доброжелательно."),
+            ("cold","Холодный 🧊","Сдержанно, коротко и по делу."),
+            ("flirt","Флирт 😏","Игриво, уверенно и не пошло."),
+            ("rude","Грубый 😤","Резко и напористо, без угроз, травли и унижений.")
+        ]
+        guard let data = record.fileData?[GoldgramPluginStore.profileFile],
+              let library = GoldgramWorkspaceLibrary.combined(legacy: record.fileData?["aicc-workspace-v1.json"], modern: data),
+              library.version == 2 else { return nil }
+        return builtins.map { Profile(id:$0.0,title:$0.1,prompt:$0.2) } + library.profiles.map { Profile(id:$0.id,title:$0.title,prompt:$0.prompt) }
+    }
+    private func freshThread(_ record: GoldgramPluginRecord) -> Rules.Thread {
+        let values = GoldgramPluginStore.decodeValues(record.settings)
+        let requested = values["asstProfile"] as? String ?? "friend"
+        let profile = profiles.contains(where: { $0.id == requested }) ? requested : "friend"
+        let model = values["deepseekModel"] as? String ?? "deepseek-v4-pro"
+        let mode = values["routeMode"] as? String ?? "adaptive"
+        return Rules.Thread(profileID: profile, model: GoldgramNetworkPolicy.modelID(model) ? model : "deepseek-v4-pro",
+                            mode: ["adaptive","fast","smart","max"].contains(mode) ? mode : "adaptive")
+    }
+    private func refreshBook() {
+        guard pending == nil else { return }
+        guard let record = currentRecord() else {
+            book = nil; profiles = []; question.text = ""; clearTransient()
+            statusText = "Плагин или аккаунт недоступен."; render(); return
+        }
+        guard let available = readProfiles(record) else {
+            book = nil; profiles = []; question.text = ""; clearTransient()
+            statusText = "Библиотека профилей недоступна. Запустите / обновите настройки AI Commander."; render(); return
+        }
+        profiles = available
+        if !loaded || record.personalChatData != storedData || book == nil {
+            storedData = record.personalChatData; loaded = true
+            guard var next = Rules.read(storedData) else {
+                book = nil; clearTransient()
+                statusText = "История не читается. Исходные данные не изменены."; render(); return
+            }
+            if next.threads.isEmpty {
+                let thread = freshThread(record)
+                next.active = thread.id; next.threads = [thread]
+            }
+            book = next; clearTransient()
+            statusText = "Локальный диалог. Telegram-переписка не используется."
+        }
+        render()
+    }
+    // Atomic plugin-state write, with lease and optimistic conflict check.
+    @discardableResult private func persist(_ next: Rules.Book) -> Bool {
+        guard let data = Rules.encode(next) else { statusText = "Лимит истории (512 КиБ / 40 диалогов / 80 пар). Удалите ненужный диалог."; return false }
+        var ownLease: String?
+        if lease == nil {
+            guard let acquired = GoldgramPluginRun.reserve(account: account, id: id) else { statusText = "AI Commander занят."; return false }
+            ownLease = acquired
+        }
+        defer { if let ownLease { GoldgramPluginRun.releaseUpdateLease(ownLease) } }
+        guard var record = currentRecord(), record.personalChatData == storedData else {
+            statusText = "История или плагин изменились. Откройте чат заново."; return false
+        }
+        record.personalChatData = data
+        guard store.put(record) else { statusText = "Не удалось записать локальную историю."; return false }
+        storedData = data; book = next
+        return true
+    }
+    private func updateThread(_ change: (inout Rules.Thread) -> Void) {
+        guard pending == nil, var next = book, let active = next.active, let index = next.threads.firstIndex(where: { $0.id == active }) else { return }
+        change(&next.threads[index]); next.threads[index].updated = Date()
+        if persist(next) { statusText = "Настройки этого диалога сохранены."; clearTransient() }
+        render()
+    }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Чат с DeepSeek"; view.backgroundColor = .systemGroupedBackground
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Диалоги",style:.plain,target:self,action:#selector(dialogMenu))
+        let top = UIStackView(arrangedSubviews:[profileButton,modelButton,modeButton])
+        top.axis = .vertical; top.spacing = 2
+        profileButton.contentHorizontalAlignment = .leading; modelButton.contentHorizontalAlignment = .leading; modeButton.contentHorizontalAlignment = .leading
+        for button in [profileButton, modelButton, modeButton] { button.titleLabel?.numberOfLines = 2; button.titleLabel?.font = .preferredFont(forTextStyle:.subheadline) }
+        profileButton.addTarget(self,action:#selector(selectProfile),for:.touchUpInside)
+        modelButton.addTarget(self,action:#selector(selectModel),for:.touchUpInside)
+        modeButton.addTarget(self,action:#selector(selectMode),for:.touchUpInside)
+        status.font = .preferredFont(forTextStyle:.footnote); status.textColor = .secondaryLabel; status.numberOfLines = 0
+        status.adjustsFontForContentSizeCategory = true
+        table.dataSource = self; table.delegate = self; table.rowHeight = UITableView.automaticDimension; table.estimatedRowHeight = 100
+        table.separatorStyle = .none; table.backgroundColor = .systemGroupedBackground; table.keyboardDismissMode = .interactive
+        question.font = .preferredFont(forTextStyle:.body); question.adjustsFontForContentSizeCategory = true
+        question.backgroundColor = .secondarySystemGroupedBackground; question.layer.cornerRadius = 12
+        question.accessibilityLabel = "Вопрос DeepSeek"; question.isScrollEnabled = true
+        question.heightAnchor.constraint(equalToConstant: 84).isActive = true
+        sendButton.setTitle("Отправить",for:.normal); sendButton.addTarget(self,action:#selector(sendOrStop),for:.touchUpInside)
+        sendButton.accessibilityLabel = "Отправить или остановить"
+        copyButton.setTitle("Копировать ответ",for:.normal); copyButton.addTarget(self,action:#selector(copyAnswer),for:.touchUpInside)
+        retryButton.setTitle("Повторить ответ",for:.normal); retryButton.addTarget(self,action:#selector(regenerate),for:.touchUpInside)
+        let actions = UIStackView(arrangedSubviews:[copyButton,retryButton]); actions.distribution = .fillEqually; actions.spacing = 8
+        let composer = UIStackView(arrangedSubviews:[question,sendButton]); composer.axis = .horizontal; composer.spacing = 8; composer.alignment = .center
+        sendButton.setContentHuggingPriority(.required,for:.horizontal)
+        let stack = UIStackView(arrangedSubviews:[top,status,table,actions,composer])
+        stack.axis = .vertical; stack.spacing = 6; stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor,constant:6),
+                                     stack.leadingAnchor.constraint(equalTo:view.safeAreaLayoutGuide.leadingAnchor,constant:12),
+                                     stack.trailingAnchor.constraint(equalTo:view.safeAreaLayoutGuide.trailingAnchor,constant:-12)])
+        if #available(iOS 15.0, *) { stack.bottomAnchor.constraint(equalTo:view.keyboardLayoutGuide.topAnchor,constant:-6).isActive = true }
+        else { stack.bottomAnchor.constraint(equalTo:view.safeAreaLayoutGuide.bottomAnchor,constant:-6).isActive = true }
+        NotificationCenter.default.addObserver(self,selector:#selector(backgrounded),name:UIApplication.didEnterBackgroundNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(foregrounded),name:UIApplication.didBecomeActiveNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(registryChanged(_:)),name:.goldgramPluginsChanged,object:nil)
+    }
+    override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); refreshBook() }
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if navigationController?.topViewController !== self || isBeingDismissed || navigationController?.isBeingDismissed == true { cancelPending(restore:true) }
+    }
+    deinit { NotificationCenter.default.removeObserver(self) }
+    @objc private func backgrounded() { cancelPending(restore:true) }
+    @objc private func foregrounded() { if viewIfLoaded?.window != nil && navigationController?.topViewController === self { refreshBook() } }
+    @objc private func registryChanged(_ note: Notification) {
+        guard note.object as? String == account else { return }
+        if currentRecord() == nil { cancelPending(restore:false); refreshBook() }
+    }
+    private func clearTransient() { transientQuestion = ""; transientAnswer = ""; transientLabel = "DeepSeek" }
+    private func rebuildRows(scroll: Bool = false) {
+        rows = (activeThread?.turns ?? []).flatMap { turn in
+            [("Вы",turn.question,true),(turn.truncated ? "DeepSeek · лимит ответа" : "DeepSeek",turn.answer,false)]
+        }
+        if !transientQuestion.isEmpty { rows.append(("Вы",transientQuestion,true)) }
+        if !transientAnswer.isEmpty { rows.append((transientLabel,transientAnswer,false)) }
+        table.reloadData()
+        if scroll && !rows.isEmpty { table.layoutIfNeeded(); table.scrollToRow(at:IndexPath(row:rows.count-1,section:0),at:.bottom,animated:false) }
+    }
+    private func render(scroll: Bool = false) {
+        guard isViewLoaded else { return }
+        let thread = activeThread, running = pending != nil
+        let profile = profiles.first(where: { $0.id == thread?.profileID })
+        profileButton.setTitle("Профиль: " + (profile?.title ?? "выберите профиль"),for:.normal)
+        modelButton.setTitle("Модель: " + (thread?.model ?? "—"),for:.normal)
+        let modes = ["adaptive":"Адаптивное","fast":"Быстрое","smart":"Глубокое","max":"Максимальное"]
+        modeButton.setTitle("Мышление: " + (modes[thread?.mode ?? ""] ?? "—"),for:.normal)
+        let ready = thread != nil && book != nil
+        for button in [profileButton,modelButton,modeButton] { button.isEnabled = ready && !running }
+        navigationItem.rightBarButtonItem?.isEnabled = ready && !running
+        question.isEditable = ready && !running
+        sendButton.isEnabled = running || (ready && profile != nil)
+        sendButton.setTitle(running ? "Стоп" : "Отправить",for:.normal)
+        copyButton.isEnabled = !transientAnswer.isEmpty || thread?.turns.last != nil
+        retryButton.isEnabled = ready && !running && profile != nil && thread?.turns.last != nil
+        status.text = statusText + (ready ? "\nХранение локальное. В DeepSeek передаётся до 12 последних пар / 28 КБ после подтверждения." : "")
+        rebuildRows(scroll:scroll)
+    }
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier:"PersonalAI") ?? UITableViewCell(style:.subtitle,reuseIdentifier:"PersonalAI")
+        guard rows.indices.contains(indexPath.row) else { return cell }
+        let row = rows[indexPath.row]
+        cell.textLabel?.text = row.0; cell.textLabel?.font = .preferredFont(forTextStyle:.caption1)
+        cell.textLabel?.textColor = row.2 ? .systemBlue : .systemOrange
+        cell.detailTextLabel?.text = row.1; cell.detailTextLabel?.numberOfLines = 0
+        cell.detailTextLabel?.font = .preferredFont(forTextStyle:.body); cell.detailTextLabel?.textColor = .label
+        cell.backgroundColor = row.2 ? .secondarySystemGroupedBackground : .systemBackground
+        cell.accessoryType = .none; cell.selectionStyle = .default
+        return cell
+    }
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at:indexPath,animated:true)
+        guard rows.indices.contains(indexPath.row) else { return }
+        let text = rows[indexPath.row].1
+        let alert = UIAlertController(title:"Сообщение",message:nil,preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Копировать",style:.default) { [weak self] _ in
+            guard self?.currentRecord() != nil else { return }; UIPasteboard.general.string = text
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
+    @objc private func copyAnswer() {
+        guard currentRecord() != nil else { return }
+        let answer: String? = transientAnswer.isEmpty ? activeThread?.turns.last?.answer : transientAnswer
+        guard let answer else { return }
+        UIPasteboard.general.string = answer
+        statusText = "Ответ скопирован."; render()
+    }
+    @objc private func selectProfile() {
+        guard pending == nil, let thread = activeThread, let record = currentRecord(), let available = readProfiles(record) else { return }
+        profiles = available
+        let options: [[String:Any]] = available.map { ["value":$0.id,"title":$0.title] }
+        let picker = GoldgramPluginChoiceScreen(title:"Профиль диалога",options:options,selected:thread.profileID) { [weak self] value in
+            guard let self, let chosen = value as? String, let current = self.currentRecord(), let available = self.readProfiles(current),
+                  available.contains(where: { $0.id == chosen }) else { return }
+            self.profiles = available
+            self.updateThread { $0.profileID = chosen }
+        }
+        navigationController?.pushViewController(picker,animated:true)
+    }
+    @objc private func selectModel() {
+        guard pending == nil, let thread = activeThread, currentRecord() != nil else { return }
+        let fallback = Array(Set([thread.model,"deepseek-flash","deepseek-v4-pro"])).sorted().map { ["value":$0,"title":$0] }
+        let screen = GoldgramModelCatalogScreen(config:credential,valid:{ [weak self] in self?.currentRecord() != nil },fallback:fallback,selected:thread.model,choose:{ [weak self] chosen in
+            guard GoldgramNetworkPolicy.modelID(chosen) else { return }
+            self?.updateThread { $0.model = chosen }
+        })
+        navigationController?.pushViewController(screen,animated:true)
+    }
+    @objc private func selectMode() {
+        guard pending == nil, activeThread != nil, currentRecord() != nil else { return }
+        let choices = [("adaptive","Адаптивное (быстрое для чата)"),("fast","Быстрое"),("smart","Глубокое"),("max","Максимальное")]
+        let alert = UIAlertController(title:"Режим мышления",message:nil,preferredStyle:.alert)
+        for choice in choices {
+            alert.addAction(UIAlertAction(title:choice.1,style:.default) { [weak self] _ in self?.updateThread { $0.mode = choice.0 } })
+        }
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
+    @objc private func dialogMenu() {
+        guard pending == nil, book != nil, currentRecord() != nil else { return }
+        let alert = UIAlertController(title:"Диалоги DeepSeek",message:"Хранятся локально. Удаление не удаляет уже переданные в DeepSeek данные.",preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Новый диалог",style:.default) { [weak self] _ in self?.newDialog() })
+        alert.addAction(UIAlertAction(title:"История диалогов",style:.default) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.showHistory() }
+        })
+        alert.addAction(UIAlertAction(title:"Удалить текущий диалог",style:.destructive) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.confirmDelete(all:false) }
+        })
+        alert.addAction(UIAlertAction(title:"Очистить всю историю",style:.destructive) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.confirmDelete(all:true) }
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
+    private func newDialog() {
+        guard pending == nil, var next = book, let record = currentRecord() else { return }
+        let thread = freshThread(record)
+        if let index = next.threads.firstIndex(where: { $0.id == next.active && $0.turns.isEmpty }) { next.threads.remove(at:index) }
+        next.active = thread.id; next.threads.append(thread)
+        if persist(next) { question.text = ""; clearTransient(); statusText = "Новый диалог." }
+        render()
+    }
+    private func showHistory() {
+        guard pending == nil, let book, currentRecord() != nil, navigationController?.topViewController === self else { return }
+        let options: [[String:Any]] = book.threads.sorted(by:{$0.updated > $1.updated}).map {
+            ["value":$0.id.uuidString,"title":$0.title+" · "+String($0.turns.count)+" пар"]
+        }
+        let picker = GoldgramPluginChoiceScreen(title:"История диалогов",options:options,selected:book.active?.uuidString) { [weak self] value in
+            guard let self, let raw = value as? String, let chosen = UUID(uuidString:raw), var next = self.book,
+                  next.threads.contains(where: { $0.id == chosen }) else { return }
+            next.active = chosen
+            if self.persist(next) { self.question.text = ""; self.clearTransient(); self.statusText = "Диалог открыт." }
+            self.render(scroll:true)
+        }
+        navigationController?.pushViewController(picker,animated:true)
+    }
+    private func confirmDelete(all: Bool) {
+        guard pending == nil, let original = book, currentRecord() != nil, navigationController?.topViewController === self else { return }
+        let expected = storedData
+        let alert = UIAlertController(title:all ? "Удалить всю локальную историю?" : "Удалить этот диалог?",message:"Действие необратимо. Копии у DeepSeek не удаляются.",preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Удалить",style:.destructive) { [weak self] _ in
+            guard let self, let record = self.currentRecord(), self.pending == nil, self.storedData == expected, self.book?.active == original.active else { return }
+            var next = original
+            next.threads.removeAll { all || $0.id == original.active }
+            if next.threads.isEmpty { next.threads = [self.freshThread(record)] }
+            next.active = next.threads.max(by:{$0.updated < $1.updated})?.id
+            if self.persist(next) { self.question.text = ""; self.clearTransient(); self.statusText = "Локальная история удалена." }
+            self.render(scroll:true)
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
+    @objc private func sendOrStop() {
+        if let broker {
+            if !broker.stopStream() { cancelPending(restore:true) }
+            return
+        }
+        start(replace:false)
+    }
+    @objc private func regenerate() { start(replace:true) }
+    private func start(replace: Bool) {
+        guard pending == nil, let thread = activeThread, let record = currentRecord(),
+              record.personalChatData == storedData, let available = readProfiles(record) else { return }
+        profiles = available
+        guard let profile = available.first(where: { $0.id == thread.profileID }) else { statusText = "Профиль удалён. Выберите другой."; render(); return }
+        guard credential.readKey() != nil else { statusText = "Сначала задайте API-ключ в настройках AI Commander."; render(); return }
+        if !replace && thread.turns.count >= Rules.maxTurns { statusText = "Лимит диалога: 80 пар. Создайте новый."; render(); return }
+        let text = replace ? (thread.turns.last?.question ?? "") : question.text.trimmingCharacters(in:.whitespacesAndNewlines)
+        let prompt = "Ты персональный AI-помощник. Отвечай на вопросы пользователя, учитывай переданный диалог. Стиль и задачи профиля:\n"+profile.prompt
+        guard let request = Rules.request(thread:thread,prompt:prompt,question:text,replacingLast:replace) else { statusText = "Введите вопрос до 8000 байт или сократите его."; render(); return }
+        guard let acquired = GoldgramPluginRun.reserve(account:account,id:id) else { statusText = "AI Commander занят."; render(); return }
+        lease = acquired
+        let token = UUID()
+        pending = Pending(token:token,question:text,threadID:thread.id,replace:replace)
+        clearTransient(); transientQuestion = text
+        if !replace { question.text = "" }
+        question.resignFirstResponder()
+        statusText = "Контекст: "+String(request.pairs)+" из "+String(request.available)+" предыдущих пар. Ожидание подтверждения."
+        let network = GoldgramPluginNetwork(config:credential,presenter:self,valid:{ [weak self] in self?.requestValid() == true },streamingOptions:{ [weak self] in
+            var options = self?.currentRecord()?.streamingOptions ?? GoldgramStreamOptions()
+            options.preview = false; options.reasoning = false
+            return options
+        },conversation:true)
+        broker = network; render(scroll:true)
+        network.fetch(["url":"https://api.deepseek.com/chat/completions","method":"POST","body":request.body,"timeoutMs":240000],progress:{ [weak self] event in
+            guard let self, self.pending?.token == token, let text = event["text"] as? String else { return }
+            self.transientAnswer = text; self.transientLabel = "DeepSeek · генерация"
+            self.statusText = "Генерация… Контекст: "+String(request.pairs)+" / "+String(request.available)
+            self.render(scroll:true)
+        },completion:{ [weak self] result in self?.finish(token:token,result:result) })
+    }
+    private func releaseRequest() {
+        broker = nil; pending = nil
+        if let lease { GoldgramPluginRun.releaseUpdateLease(lease) }; lease = nil
+    }
+    private func finish(token: UUID, result: [String:Any]) {
+        guard let pending, pending.token == token else { return }
+        defer { releaseRequest(); render(scroll:true) }
+        guard requestValid(), var next = book, let index = next.threads.firstIndex(where: { $0.id == pending.threadID }), next.active == pending.threadID else {
+            clearTransient(); statusText = "Контекст изменился. Ответ не сохранён."; return
+        }
+        guard let answer = Rules.response(result) else {
+            if !pending.replace { question.text = pending.question }
+            clearTransient()
+            if let error = result["error"] as? String, error.hasPrefix("Локальный лимит расчётных расходов") {
+                statusText = error
+            } else {
+                statusText = (result["status"] as? Int).map { "Ошибка DeepSeek HTTP "+String($0)+" или неполный ответ." } ?? "Запрос отменён или не выполнен. История не изменена."
+            }
+            return
+        }
+        transientAnswer = answer.answer
+        if answer.partial {
+            if !pending.replace { question.text = pending.question }
+            transientLabel = "DeepSeek · частичный ответ"
+            statusText = "Остановлено. Частичный ответ не добавлен в историю."; return
+        }
+        let turn = Rules.Turn(question:pending.question,answer:answer.answer,truncated:answer.truncated)
+        if pending.replace && !next.threads[index].turns.isEmpty { next.threads[index].turns.removeLast() }
+        next.threads[index].turns.append(turn); next.threads[index].updated = Date()
+        if persist(next) {
+            clearTransient(); statusText = answer.truncated ? "Ответ сохранён, но достигнут лимит генерации." : "Ответ сохранён локально."
+        } else {
+            transientLabel = "DeepSeek · не сохранён"
+            statusText += " Ответ можно скопировать; он не войдёт в следующий контекст."
+        }
+    }
+    private func cancelPending(restore: Bool) {
+        guard let pending else { return }
+        broker?.cancel()
+        if restore && !pending.replace { question.text = pending.question }
+        clearTransient(); releaseRequest()
+        statusText = "Запрос остановлен. История не изменена."; render()
     }
 }
 
