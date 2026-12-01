@@ -1,6 +1,8 @@
 # CURRENT_STATUS — verified checkpoint
 
-> **Latest 2026-12-01: #324 CI green 13m33s, Personal AI 4.1 device test pending. #322 accepted fallback. AI Intelligence paused; P0 open.**
+> **Latest 2026-12-01: #324 green; first Personal AI reply on device confirmed, repetitive confirmation UX feedback. Full acceptance pending. #322 fallback; AI Intelligence paused; P0 open.**
+
+01.12.2026 — user screenshot of #324 Personal AI Chat shows first real DeepSeek answer under Friend profile and second-turn confirmation preview containing system prompt, one previous user/assistant pair and new question. Device install and first response confirmed; second response, history/restart and full acceptance not yet confirmed. User asks how to disable repetitive confirmation. Verified current native broker explicitly excludes conversation mode from skipRequestConfirmation (if !self.conversation && self.skipRequestConfirmation()); no existing setting can disable it. Proposed UX improvement (not implemented or approved for code yet): a separate explicit opt-in for standalone personal chat, default ask, clear one-time disclosure of profile/context transmission, easy revoke, only manual user-authored sends, no changes to Telegram/plugin/selected-message/timed-content confirmation policy. No code change or build. #324 CI green; #322 last fully accepted baseline; P0 open.
 
 01.12.2026 — #324 CI SUCCESS, exact SHA 7fe14e4e7446819c9ae3d4e19421d5e45ee00af0, run 46724316285, one build job 142917936650, 13m33s total (19:15:55Z–19:29:28Z). Final IPA artifact 15529327945 and matching dSYMs 15528868153 non-expired; Personal chat 19 tests passed, final UUID validation passed. Exact #323 parent Bazel cache restored; 211.265s elapsed, critical path 28.01s, 8294 disk hits / 10103 processes; #324 cache saved, Mx cache restored. User asks whether chat included: yes, #324 changes only workflow and inherits all #323 Personal AI 4.1 code, no plugin update needed. 20–30m goal exceeded on this workflow-only warm run; performance for changed Swift source still unconfirmed. #322 remains device-accepted fallback; #324 latest green, installation/device acceptance pending. Next test standalone DeepSeek chat, profile, context, streaming/history and existing replies. No new code/build. AI Intelligence 5/6 paused; P0 open.
 
@@ -111,7 +113,7 @@ Goldgram Stability Diagnostics 1.0 — изолированный кандида
 | Last green CI | #324 success 13m33s, IPA 15529327945, exact SHA 7fe14e4e7446819c9ae3d4e19421d5e45ee00af0 |
 | Last tested | #322 accepted by user 01.12 after requested profile checks; P0 pending |
 | Failed candidate | [#314](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305627108) native fixture did not compile because the selected-account C entry point called an iOS-only helper on macOS. Mx jobs for [#313](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305342211) and [#312](https://github.com/sviridovski/Telegram-iOS/actions/runs/46304315017) failed on MainActor.assumeIsolated with the iPhoneOS 16.5 SDK. |
-| Next task | #324 Personal AI Chat 4.1 device validation; measure next Swift-changing CI; #322 fallback. AI Intelligence 5/6 paused; P0 absolute priority. |
+| Next task | #324 remaining device validation; proposed personal-chat-only confirmation opt-in pending user approval; measure next Swift-changing CI. #322 fallback; AI Intelligence 5/6 paused; P0 absolute priority. |
 | Recovery | #310 `f21f770bb312e005806b62f99b553266b6773414` user accepted; #305 previous baseline. |
 
 ## #252 corrections retained in #253
