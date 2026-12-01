@@ -9,149 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  mx:
+  build:
     runs-on: xcode-27
-    outputs:
-      cache-hit: ${{ steps.mx_cache.outputs.cache-hit }}
-      cache-key: ${{ steps.mx_cache.outputs.cache-primary-key }}
-      cache-saved: ${{ steps.mx_stage_save.outcome }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-          submodules: false
-
-      - name: Select project Xcode
-        shell: bash
-        run: |
-          set -euo pipefail
-          XCODE_VERSION="$(python3 - <<'PY'
-          import json
-          with open("versions.json", "r", encoding="utf-8") as f:
-              print(json.load(f)["xcode"])
-          PY
-          )"
-          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-
-      - name: Identify Mx toolchain
-        id: mx_toolchain
-        shell: bash
-        run: |
-          fingerprint="$( { xcodebuild -version; xcrun --sdk iphoneos --show-sdk-build-version; uname -m; } | shasum -a 256 | cut -d ' ' -f 1)"
-          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
-          echo "Runner: $(sysctl -n hw.logicalcpu) logical CPUs, $(sysctl -n hw.memsize) bytes RAM"
-          df -h "$RUNNER_TEMP"
-
-      # v2 key covers the five files copied by prepare_mx.py, the patch script,
-      # schema, Xcode/SDK fingerprint and versions. Bump v2 on a pinned tool
-      # or Mx recipe change. Unrelated tests/native code no longer invalidate Mx.
-      - name: Restore compiled Mx
-        id: mx_cache
-        uses: actions/cache/restore@v4
-        with:
-          path: mx-output
-          key: mx-arm64-v2-${{ steps.mx_toolchain.outputs.fingerprint }}-${{ hashFiles('versions.json', 'build-system/gold-next/prepare_mx.py', 'build-system/gold-next/GoldgramHistoryStore.swift', 'build-system/gold-next/GoldgramLegacyImporter.swift', 'build-system/gold-next/GoldgramArchiveScreen.swift', 'build-system/gold-next/GoldgramMetadataBridge.m', 'build-system/gold-next/GoldgramArchiveGrouping.swift', 'submodules/TelegramApi/swift_scheme.tl') }}
-
-      - name: Validate cached Mx
-        id: mx
-        shell: bash
-        run: |
-          if [[ -s mx-output/Mx.dylib && -s mx-output/Mx.bundle/langs.json && -s mx-output/Mx.bundle/ru.lproj/Localizable.strings ]] &&
-             (cd mx-output && shasum -a 256 -c SHA256SUMS >/dev/null && lipo -verify_arch arm64 Mx.dylib); then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Fetch pinned Mx 1.0.0 source
-        if: steps.mx.outputs.ready != 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: m1ronx1412/mxgram
-          ref: 23c980300c3e9c98f39ee2bd073fe83d317e15ba
-          path: mxgram
-
-      # Pin the exact Theos/SDK revisions previously used by the action.
-      # Its cached update-theos path resets origin/master, but this fork uses main.
-
-      - name: Install Theos dependencies for Mx
-        if: steps.mx.outputs.ready != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          brew install make ldid
-          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
-          echo "THEOS=$GITHUB_WORKSPACE/theos" >> "$GITHUB_ENV"
-
-      - name: Fetch pinned Theos for Mx
-        if: steps.mx.outputs.ready != 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: waruhachi/theos
-          ref: 9e7d18adf3b1bc0b8ab432e08900ff71c560d7a8
-          submodules: recursive
-          path: theos
-
-      - name: Fetch pinned Theos SDKs for Mx
-        if: steps.mx.outputs.ready != 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: waruhachi/sdks
-          ref: a7b81140aa8ce18b6e6a48846d4e63476b1e5709
-          path: theos/sdks
-
-      - name: Build Mx 1.0.0 for Swiftgram 13.2
-        if: steps.mx.outputs.ready != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          SECONDS=0
-          python3 build-system/gold-next/prepare_mx.py mxgram
-          cd mxgram
-          make clean
-          make -j"$(sysctl -n hw.logicalcpu)" package FINALPACKAGE=1 STRIP=0 ARCHS=arm64 \
-            'Sources/tgapi/VideoToVoice.xm_CFLAGS=-std=c++17'
-          test -f packages/Mx.dylib
-          test -f Mx.bundle/langs.json
-          rm -rf ../mx-output
-          mkdir ../mx-output
-          cp packages/Mx.dylib ../mx-output/
-          cp -R Mx.bundle ../mx-output/
-          cd ../mx-output
-          find Mx.dylib Mx.bundle -type f -exec shasum -a 256 {} + > SHA256SUMS
-          echo "Mx build (s): $SECONDS" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Stage and upload Mx for packaging
-        shell: bash
-        run: |
-          set -euo pipefail
-          (cd mx-output && shasum -a 256 -c SHA256SUMS && lipo -verify_arch arm64 Mx.dylib)
-          tar -cf "$RUNNER_TEMP/goldgram-mx.tar" mx-output
-      - name: Upload staged Mx
-        uses: actions/upload-artifact@v4
-        with:
-          name: goldgram-ci-mx-${{ github.run_id }}
-          path: ${{ runner.temp }}/goldgram-mx.tar
-          compression-level: 0
-          retention-days: 7
-          overwrite: true
-          if-no-files-found: error
-
-      # Retain a successfully compiled/checksummed Mx even if Native fails.
-      # Final assembly still performs the existing IPA/ABI verification.
-      - name: Save staged Mx after checksum and architecture validation
-        id: mx_stage_save
-        continue-on-error: true
-        if: steps.mx_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: mx-output
-          key: ${{ steps.mx_cache.outputs.cache-primary-key }}
-
-  native:
-    runs-on: xcode-27
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -208,69 +68,97 @@ jobs:
         shell: bash
         run: python3 build-system/gold-next/test_refresh_task_lifecycle.py --require-swift
 
+      # #107: reuse immutable compiler actions across ephemeral macOS runners.
+      # Do not archive the full output_user_root, app IPA, or signing data.
+
+      - name: Validate Goldgram SQLite v1 to v2 migration and plugin/AI contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Two independent preflight lanes on the existing three-core runner.
+          # Explicit waits collect both exit statuses; no failure may reach Bazel.
+          (
+            set -euo pipefail
+            swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramPlugins.swift
+            python3 build-system/gold-next/test_plugin_engine.py
+            swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramAI.swift
+            python3 build-system/gold-next/test_goldgram_ai.py
+          ) >"$RUNNER_TEMP/goldgram-preflight-ai.log" 2>&1 &
+          ai_pid=$!
+          (
+            set -euo pipefail
+            python3 build-system/gold-next/test_sqlite_schema.py
+            python3 -m py_compile build-system/gold-next/goldgram_iphone8_live_server.py
+            python3 build-system/gold-next/test_goldgram_iphone8_live_server.py
+            python3 build-system/gold-next/test_sqlite_edits.py
+            python3 build-system/gold-next/test_sqlite_reader.py
+            swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramAuthorSearch.swift
+            swiftc -frontend -parse submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift
+            swiftc -frontend -parse submodules/TelegramUI/Sources/ChatController.swift
+            swiftc -frontend -parse submodules/TelegramUI/Sources/Chat/UpdateChatPresentationInterfaceState.swift
+            python3 -m py_compile build-system/gold-next/prepare_mx.py
+            swiftc -frontend -parse build-system/gold-next/GoldgramHistoryStore.swift
+            python3 build-system/gold-next/test_personal_metadata.py
+            python3 build-system/gold-next/test_sqlite_browser.py
+            python3 build-system/gold-next/test_sqlite_public_capture.py
+            python3 build-system/gold-next/test_sqlite_public_edits.py
+            python3 build-system/gold-next/test_sqlite_native_jump.py
+            python3 build-system/gold-next/test_sqlite_clear_history.py
+            python3 build-system/gold-next/test_sqlite_channel_folders.py
+            swiftc build-system/gold-next/GoldgramArchiveGrouping.swift build-system/gold-next/test_archive_grouping.swift -o "$RUNNER_TEMP/goldgram-grouping-test"
+            "$RUNNER_TEMP/goldgram-grouping-test"
+            python3 build-system/gold-next/test_native_history_queries.py
+            python3 build-system/gold-next/test_native_writer_sql.py
+            python3 build-system/gold-next/test_native_write_boundary.py
+            python3 build-system/gold-next/test_discussion_priority_policy.py
+            python3 build-system/gold-next/test_difference_original_capture.py
+            python3 build-system/gold-next/test_deletion_reconciliation.py
+            python3 build-system/gold-next/run_deletion_scan_lifecycle.py --require-swift
+            python3 build-system/gold-next/test_background_refresh_ci.py
+            python3 build-system/gold-next/test_background_run_diagnostics.py
+            python3 build-system/gold-next/test_background_session_stages.py
+            python3 build-system/gold-next/run_background_residency.py
+            python3 build-system/gold-next/run_fast_resume.py
+            python3 build-system/gold-next/run_background_completion.py
+            python3 build-system/gold-next/run_window_drain.py
+            python3 build-system/gold-next/test_collect_dsyms.py
+            python3 build-system/gold-next/run_retention_guard.py
+            python3 build-system/gold-next/run_notification_handoff.py
+            swiftc build-system/gold-next/GoldgramHistoryStore.swift build-system/gold-next/test_native_capture.swift -o "$RUNNER_TEMP/goldgram-native-capture-test"
+            "$RUNNER_TEMP/goldgram-native-capture-test"
+            python3 build-system/gold-next/run_postbox_snapshot_codec.py
+            swiftc submodules/TelegramCore/Sources/State/GoldgramEventPolicy.swift build-system/gold-next/test_native_event_policy.swift -o "$RUNNER_TEMP/goldgram-event-policy-test"
+            "$RUNNER_TEMP/goldgram-event-policy-test"
+            xcrun swiftc -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios15.0 build-system/gold-next/GoldgramHistoryStore.swift
+          ) >"$RUNNER_TEMP/goldgram-preflight-native.log" 2>&1 &
+          native_pid=$!
+          ai_status=0
+          native_status=0
+          wait "$ai_pid" || ai_status=$?
+          wait "$native_pid" || native_status=$?
+          echo '::group::AI and plugin preflight'
+          cat "$RUNNER_TEMP/goldgram-preflight-ai.log"
+          echo '::endgroup::'
+          echo '::group::Native and SQLite preflight'
+          cat "$RUNNER_TEMP/goldgram-preflight-native.log"
+          echo '::endgroup::'
+          if (( ai_status != 0 || native_status != 0 )); then
+            echo "::error::Preflight failed (AI=$ai_status native=$native_status)"
+            exit 1
+          fi
+
       - name: Create canonical source directory
         shell: bash
         run: |
           set -euo pipefail
           sudo mkdir -p /Users/Shared
           sudo rm -rf /Users/Shared/telegram-ios
-          cp -R "$GITHUB_WORKSPACE" /Users/Shared/telegram-ios
-
-      # #107: reuse immutable compiler actions across ephemeral macOS runners.
-      # Do not archive the full output_user_root, app IPA, or signing data.
-
-      - name: Validate Goldgram SQLite v1 to v2 migration
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 build-system/gold-next/test_sqlite_schema.py
-          python3 -m py_compile build-system/gold-next/goldgram_iphone8_live_server.py
-          python3 build-system/gold-next/test_goldgram_iphone8_live_server.py
-          python3 build-system/gold-next/test_sqlite_edits.py
-          python3 build-system/gold-next/test_sqlite_reader.py
-          swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramAuthorSearch.swift
-          swiftc -frontend -parse submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift
-          swiftc -frontend -parse submodules/TelegramUI/Sources/ChatController.swift
-          swiftc -frontend -parse submodules/TelegramUI/Sources/Chat/UpdateChatPresentationInterfaceState.swift
-          python3 -m py_compile build-system/gold-next/prepare_mx.py
-          # #261: media model and dashboard migration run before Bazel cache restore.
-          swiftc -frontend -parse build-system/gold-next/GoldgramHistoryStore.swift
-          python3 build-system/gold-next/test_personal_metadata.py
-          swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramPlugins.swift
-          python3 build-system/gold-next/test_plugin_engine.py
-          swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramAI.swift
-          python3 build-system/gold-next/test_goldgram_ai.py
-          python3 build-system/gold-next/test_sqlite_browser.py
-          python3 build-system/gold-next/test_sqlite_public_capture.py
-          python3 build-system/gold-next/test_sqlite_public_edits.py
-          python3 build-system/gold-next/test_sqlite_native_jump.py
-          python3 build-system/gold-next/test_sqlite_clear_history.py
-          python3 build-system/gold-next/test_sqlite_channel_folders.py
-          swiftc build-system/gold-next/GoldgramArchiveGrouping.swift build-system/gold-next/test_archive_grouping.swift -o "$RUNNER_TEMP/goldgram-grouping-test"
-          "$RUNNER_TEMP/goldgram-grouping-test"
-          python3 build-system/gold-next/test_native_history_queries.py
-          python3 build-system/gold-next/test_native_writer_sql.py
-          python3 build-system/gold-next/test_native_write_boundary.py
-          python3 build-system/gold-next/test_discussion_priority_policy.py
-          python3 build-system/gold-next/test_difference_original_capture.py
-          python3 build-system/gold-next/test_deletion_reconciliation.py
-          python3 build-system/gold-next/run_deletion_scan_lifecycle.py --require-swift
-          python3 build-system/gold-next/test_background_refresh_ci.py
-          python3 build-system/gold-next/test_background_run_diagnostics.py
-          python3 build-system/gold-next/test_background_session_stages.py
-          python3 build-system/gold-next/run_background_residency.py
-          python3 build-system/gold-next/run_fast_resume.py
-          python3 build-system/gold-next/run_background_completion.py
-          python3 build-system/gold-next/run_window_drain.py
-          python3 build-system/gold-next/test_collect_dsyms.py
-          python3 build-system/gold-next/run_retention_guard.py
-          python3 build-system/gold-next/run_notification_handoff.py
-          swiftc build-system/gold-next/GoldgramHistoryStore.swift build-system/gold-next/test_native_capture.swift -o "$RUNNER_TEMP/goldgram-native-capture-test"
-          "$RUNNER_TEMP/goldgram-native-capture-test"
-          python3 build-system/gold-next/run_postbox_snapshot_codec.py
-          swiftc submodules/TelegramCore/Sources/State/GoldgramEventPolicy.swift build-system/gold-next/test_native_event_policy.swift -o "$RUNNER_TEMP/goldgram-event-policy-test"
-          "$RUNNER_TEMP/goldgram-event-policy-test"
-          xcrun swiftc -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios15.0 build-system/gold-next/GoldgramHistoryStore.swift
+          # APFS clone avoids rewriting the full tree. Keep the same canonical path
+          # (compiler cache keys) and a normal copy fallback.
+          if ! cp -cR "$GITHUB_WORKSPACE" /Users/Shared/telegram-ios; then
+            sudo rm -rf /Users/Shared/telegram-ios
+            cp -R "$GITHUB_WORKSPACE" /Users/Shared/telegram-ios
+          fi
 
       - name: Resolve parent cache key
         id: bazel_parent
@@ -447,45 +335,130 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  build:
-    needs: [mx, native]
-    runs-on: xcode-27
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-          submodules: false
+      # Keep compilation, cached Mx and packaging on ONE runner to avoid
+      # a third runner queue and inter-job artifact transfers. Stage artifacts
+      # remain available for diagnosis/recovery, including on packaging failure.
+      - name: Identify Mx toolchain
+        id: mx_toolchain
+        shell: bash
+        run: |
+          fingerprint="$( { xcodebuild -version; xcrun --sdk iphoneos --show-sdk-build-version; uname -m; } | shasum -a 256 | cut -d ' ' -f 1)"
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          echo "Runner: $(sysctl -n hw.logicalcpu) logical CPUs, $(sysctl -n hw.memsize) bytes RAM"
+          df -h "$RUNNER_TEMP"
 
-      - name: Select project Xcode
+      # v2 key covers the five files copied by prepare_mx.py, the patch script,
+      # schema, Xcode/SDK fingerprint and versions. Bump v2 on a pinned tool
+      # or Mx recipe change. Unrelated tests/native code no longer invalidate Mx.
+      - name: Restore compiled Mx
+        id: mx_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: mx-output
+          key: mx-arm64-v2-${{ steps.mx_toolchain.outputs.fingerprint }}-${{ hashFiles('versions.json', 'build-system/gold-next/prepare_mx.py', 'build-system/gold-next/GoldgramHistoryStore.swift', 'build-system/gold-next/GoldgramLegacyImporter.swift', 'build-system/gold-next/GoldgramArchiveScreen.swift', 'build-system/gold-next/GoldgramMetadataBridge.m', 'build-system/gold-next/GoldgramArchiveGrouping.swift', 'submodules/TelegramApi/swift_scheme.tl') }}
+
+      - name: Validate cached Mx
+        id: mx
+        shell: bash
+        run: |
+          if [[ -s mx-output/Mx.dylib && -s mx-output/Mx.bundle/langs.json && -s mx-output/Mx.bundle/ru.lproj/Localizable.strings ]] &&
+             (cd mx-output && shasum -a 256 -c SHA256SUMS >/dev/null && lipo -verify_arch arm64 Mx.dylib); then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch pinned Mx 1.0.0 source
+        if: steps.mx.outputs.ready != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: m1ronx1412/mxgram
+          ref: 23c980300c3e9c98f39ee2bd073fe83d317e15ba
+          path: mxgram
+
+      # Pin the exact Theos/SDK revisions previously used by the action.
+      # Its cached update-theos path resets origin/master, but this fork uses main.
+
+      - name: Install Theos dependencies for Mx
+        if: steps.mx.outputs.ready != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          XCODE_VERSION="$(python3 - <<'PY'
-          import json
-          with open("versions.json", "r", encoding="utf-8") as f:
-              print(json.load(f)["xcode"])
-          PY
-          )"
-          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          brew install make ldid
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "THEOS=$GITHUB_WORKSPACE/theos" >> "$GITHUB_ENV"
 
-      - name: Download pristine native build
-        uses: actions/download-artifact@v4
+      - name: Fetch pinned Theos for Mx
+        if: steps.mx.outputs.ready != 'true'
+        uses: actions/checkout@v4
         with:
-          name: goldgram-ci-native-${{ github.run_id }}
-          path: ${{ runner.temp }}/goldgram-native
-      - name: Download Mx
-        uses: actions/download-artifact@v4
+          repository: waruhachi/theos
+          ref: 9e7d18adf3b1bc0b8ab432e08900ff71c560d7a8
+          submodules: recursive
+          path: theos
+
+      - name: Fetch pinned Theos SDKs for Mx
+        if: steps.mx.outputs.ready != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: waruhachi/sdks
+          ref: a7b81140aa8ce18b6e6a48846d4e63476b1e5709
+          path: theos/sdks
+
+      - name: Build Mx 1.0.0 for Swiftgram 13.2
+        if: steps.mx.outputs.ready != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SECONDS=0
+          python3 build-system/gold-next/prepare_mx.py mxgram
+          cd mxgram
+          make clean
+          make -j"$(sysctl -n hw.logicalcpu)" package FINALPACKAGE=1 STRIP=0 ARCHS=arm64 \
+            'Sources/tgapi/VideoToVoice.xm_CFLAGS=-std=c++17'
+          test -f packages/Mx.dylib
+          test -f Mx.bundle/langs.json
+          rm -rf ../mx-output
+          mkdir ../mx-output
+          cp packages/Mx.dylib ../mx-output/
+          cp -R Mx.bundle ../mx-output/
+          cd ../mx-output
+          find Mx.dylib Mx.bundle -type f -exec shasum -a 256 {} + > SHA256SUMS
+          echo "Mx build (s): $SECONDS" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage and upload Mx for packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd mx-output && shasum -a 256 -c SHA256SUMS && lipo -verify_arch arm64 Mx.dylib)
+          tar -cf "$RUNNER_TEMP/goldgram-mx.tar" mx-output
+      - name: Upload staged Mx
+        uses: actions/upload-artifact@v4
         with:
           name: goldgram-ci-mx-${{ github.run_id }}
-          path: ${{ runner.temp }}/goldgram-ci-mx
+          path: ${{ runner.temp }}/goldgram-mx.tar
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+
+      # Retain a successfully compiled/checksummed Mx even if Native fails.
+      # Final assembly still performs the existing IPA/ABI verification.
+      - name: Save staged Mx after checksum and architecture validation
+        id: mx_stage_save
+        continue-on-error: true
+        if: steps.mx_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: mx-output
+          key: ${{ steps.mx_cache.outputs.cache-primary-key }}
+
       - name: Verify and unpack staging artifacts
         shell: bash
         run: |
           set -euo pipefail
           (cd "$RUNNER_TEMP/goldgram-native" && shasum -a 256 -c SHA256SUMS)
-          tar -xf "$RUNNER_TEMP/goldgram-ci-mx/goldgram-mx.tar"
+          # Mx is already on this runner; staged archive is retained for recovery.
           (cd mx-output && shasum -a 256 -c SHA256SUMS && lipo -verify_arch arm64 Mx.dylib)
 
       - name: Install pinned Cyan injector
@@ -657,12 +630,14 @@ jobs:
           PY
           cp "$RUNNER_TEMP/goldgram-native/Swiftgram-dSYMs.zip" "$RUNNER_TEMP/Swiftgram-dSYMs.zip"
 
+      # Retry an unsuccessful early cache save only after final Mx/ABI verification.
       - name: Save verified Mx
-        if: needs.mx.outputs.cache-hit != 'true' && needs.mx.outputs.cache-saved != 'success'
+        continue-on-error: true
+        if: steps.mx_cache.outputs.cache-hit != 'true' && steps.mx_stage_save.outcome != 'success'
         uses: actions/cache/save@v4
         with:
           path: mx-output
-          key: ${{ needs.mx.outputs.cache-key }}
+          key: ${{ steps.mx_cache.outputs.cache-primary-key }}
 
       - name: Upload UUID-verified debugging symbols
         uses: actions/upload-artifact@v4
@@ -677,6 +652,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Swiftgram-13.2-gold-next-Mx-1.0.0
+          compression-level: 0
           path: |
             ${{ runner.temp }}/goldgram-native/Swiftgram.ipa
             ${{ runner.temp }}/goldgram-native/SHA256.txt
