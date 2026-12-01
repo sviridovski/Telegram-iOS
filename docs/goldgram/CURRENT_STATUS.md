@@ -1,6 +1,8 @@
 # CURRENT_STATUS — verified checkpoint
 
-> **Latest 2026-12-01: #323 native/Mx green, packaging cancelled; #324 CI topology optimization in progress. #322 accepted fallback. AI Intelligence paused; P0 open.**
+> **Latest 2026-12-01: #324 CI green 13m33s, Personal AI 4.1 device test pending. #322 accepted fallback. AI Intelligence paused; P0 open.**
+
+01.12.2026 — #324 CI SUCCESS, exact SHA 7fe14e4e7446819c9ae3d4e19421d5e45ee00af0, run 46724316285, one build job 142917936650, 13m33s total (19:15:55Z–19:29:28Z). Final IPA artifact 15529327945 and matching dSYMs 15528868153 non-expired; Personal chat 19 tests passed, final UUID validation passed. Exact #323 parent Bazel cache restored; 211.265s elapsed, critical path 28.01s, 8294 disk hits / 10103 processes; #324 cache saved, Mx cache restored. User asks whether chat included: yes, #324 changes only workflow and inherits all #323 Personal AI 4.1 code, no plugin update needed. 20–30m goal exceeded on this workflow-only warm run; performance for changed Swift source still unconfirmed. #322 remains device-accepted fallback; #324 latest green, installation/device acceptance pending. Next test standalone DeepSeek chat, profile, context, streaming/history and existing replies. No new code/build. AI Intelligence 5/6 paused; P0 open.
 
 01.12.2026 — #323 overall failure, run 46683164725, exact SHA 6fcd5292d41da726afeab84a46f0f0d3e38a9a30, 58m08s (15:46:41Z–16:44:49Z). Native job 142769811224 SUCCESS, Mx job 142769811576 SUCCESS; packaging job 142801124002 CANCELLED with no steps; packaging log HTTP 404 BlobNotFound, exact cancellation cause unknown. Native log confirms Personal chat 19 tests and native-only scope checks passed, iOS build success, #322 cache restored (compressed 3200955022 B), 1592.267s Bazel elapsed / 1288.80s critical path, 8227 disk cache hits / 10103 processes. Runner 3 logical CPUs, 7516192768 B RAM (7 GiB). Cache saved for exact #323 SHA. Native staged artifact 15511641480 and Mx staged artifact 15505739369 non-expired at check; no final IPA/dSYM delivery. User demands return to 20–30m CI. #324 CI optimization commit 7fe14e4e7446819c9ae3d4e19421d5e45ee00af0 (parent #323), [run #324](https://github.com/sviridovski/Telegram-iOS/actions/runs/46724316285) in_progress with exact SHA and code HEAD verified. Only .github/workflows/build.yml changed; Personal AI code unchanged, #322 device-accepted fallback. No guarantee of 20–30m until measured.
 
@@ -105,11 +107,11 @@ Goldgram Stability Diagnostics 1.0 — изолированный кандида
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `7fe14e4e7446819c9ae3d4e19421d5e45ee00af0` (#324), CI in_progress |
-| Last green CI | #322 success 44m24s, IPA 15496975779, exact SHA 48e3657bb267006fbb835a3f1ed98dc7e8d65701 |
+| HEAD | `7fe14e4e7446819c9ae3d4e19421d5e45ee00af0` (#324), CI success |
+| Last green CI | #324 success 13m33s, IPA 15529327945, exact SHA 7fe14e4e7446819c9ae3d4e19421d5e45ee00af0 |
 | Last tested | #322 accepted by user 01.12 after requested profile checks; P0 pending |
 | Failed candidate | [#314](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305627108) native fixture did not compile because the selected-account C entry point called an iOS-only helper on macOS. Mx jobs for [#313](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305342211) and [#312](https://github.com/sviridovski/Telegram-iOS/actions/runs/46304315017) failed on MainActor.assumeIsolated with the iPhoneOS 16.5 SDK. |
-| Next task | #324 single-job CI/cache/IPA/timing then Personal AI Chat 4.1 device validation; warm goal 20–30m unconfirmed; #322 fallback. AI Intelligence 5/6 paused; P0 absolute priority. |
+| Next task | #324 Personal AI Chat 4.1 device validation; measure next Swift-changing CI; #322 fallback. AI Intelligence 5/6 paused; P0 absolute priority. |
 | Recovery | #310 `f21f770bb312e005806b62f99b553266b6773414` user accepted; #305 previous baseline. |
 
 ## #252 corrections retained in #253
