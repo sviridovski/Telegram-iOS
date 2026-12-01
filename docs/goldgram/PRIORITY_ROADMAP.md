@@ -1,6 +1,10 @@
 # PRIORITY ROADMAP — Goldgram
 
-**Current P0 — SQLite Stability Fix 1.0 (29.11.2026).** #312 candidate after #311 CI failure. New feature development is frozen until P0 accepted; see [START_HERE](./START_HERE.md).
+**Current P0 — SQLite Stability Fix 1.0 remains open (01.12.2026).** #321 green and generally accepted; parallel approved development while P0 monitored per user. See [START_HERE](./START_HERE.md).
+
+**User-directed priority change 01.12.2026:** pause AI Intelligence after 4.0 (#321 accepted); no 5.0/6.0 work until user resumes. Next AI Commander Personal AI (working name 4.0, not implemented): dedicated DeepSeek conversation tile, real multi-turn Q&A under a user-selected profile; one shared extensible profile library (add via +, title + system prompt), used for ordinary chats, groups, channel posts/news and linked discussion comments, including existing eligible timed-text flows. Keep P0 monitoring/audit absolute priority. No new code/build in this requirements checkpoint.
+
+Proposed order: A unified extensible profile library with migration and pagination; B standalone DeepSeek chat under selected profile. See [AI_COMMANDER_3_PLAN.md](./AI_COMMANDER_3_PLAN.md).
 
 **Historical engine priority (2026-11-25; superseded by SQLite P0).** Finish and stabilize a powerful, reusable plugin platform BEFORE resuming optional standalone plugin features or unrelated native Goldgram enhancements. AI Command Center 2.1.8 is the first reference/acceptance plugin, not the architecture's special case. Critical bug, security, privacy, compatibility and CI fixes remain permitted during this phase. Do not treat this roadmap as implemented functionality.
 

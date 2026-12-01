@@ -1,6 +1,14 @@
 # CURRENT_STATUS — verified checkpoint
 
-> **Latest 2026-11-30: #320 failed; #321 Swift fixture fix in CI. #318 last accepted, P0 open.**
+> **Latest 2026-12-01: #321 green and installed, user accepts generally. AI Intelligence paused; next AI Commander Personal AI. P0 open.**
+
+## 2026-12-01 — #321 acceptance and new AI Commander priority
+
+01.12.2026 — user reports #321 installed and «нормально» (general device acceptance, not individual Comments or long-duration P0 proof). GitHub [#321](https://github.com/sviridovski/Telegram-iOS/actions/runs/46415026947) success, exact SHA b3ca225b7d497222cccd5a562a1c6a6578069062, run 46415026947, duration 71m42s (30.11 12:04:02Z–13:15:44Z), all three jobs success, IPA 15382495513 and dSYMs 15382700246 matching SHA and non-expired at check. Native log confirms Comments fixture pass and restored #318 Bazel key, 7673 disk hits / 10103 processes; Bazel 3508.721s, critical path 2874.89s; warm cache present but slow rebuild. Mx success. Keep current branch/cache family, don't disable checks; target 15–20 min not achieved. #321 is latest accepted baseline. P0 remains open.
+
+**User-directed priority change 01.12.2026:** pause AI Intelligence after 4.0 (#321 accepted); no 5.0/6.0 work until user resumes. Next AI Commander Personal AI (working name 4.0, not implemented): dedicated DeepSeek conversation tile, real multi-turn Q&A under a user-selected profile; one shared extensible profile library (add via +, title + system prompt), used for ordinary chats, groups, channel posts/news and linked discussion comments, including existing eligible timed-text flows. Keep P0 monitoring/audit absolute priority. No new code/build in this requirements checkpoint.
+
+See latest AI_COMMANDER_3_PLAN.md for source audit, proposed migration, chat and acceptance.
 
 ## 2026-11-30 — #320 Swift fixture failure / #321 fix
 
@@ -65,11 +73,11 @@ Goldgram Stability Diagnostics 1.0 — изолированный кандида
 | Item | Latest confirmed status |
 | --- | --- |
 | Feature branch | `gold-next-243-author-search` |
-| HEAD | `b3ca225b7d497222cccd5a562a1c6a6578069062` (#321), CI in_progress |
-| Last green CI | #318 success 31m48s, IPA 15345591291, exact SHA e82c419effb2bf9e12a7efb6e07a17675fc00fc4 |
-| Last tested | #318, general user acceptance; long-duration P0 pending |
+| HEAD | `b3ca225b7d497222cccd5a562a1c6a6578069062` (#321), CI success |
+| Last green CI | #321 success 71m42s, IPA 15382495513, exact SHA b3ca225b7d497222cccd5a562a1c6a6578069062 |
+| Last tested | #321, general user acceptance 01.12; long-duration P0 and individual tests pending |
 | Failed candidate | [#314](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305627108) native fixture did not compile because the selected-account C entry point called an iOS-only helper on macOS. Mx jobs for [#313](https://github.com/sviridovski/Telegram-iOS/actions/runs/46305342211) and [#312](https://github.com/sviridovski/Telegram-iOS/actions/runs/46304315017) failed on MainActor.assumeIsolated with the iPhoneOS 16.5 SDK. |
-| Next task | Verify #321 CI/IPA, cache and Comments 4.0 device scenarios; #318 last accepted. Continue P0 observation/audit; any new crash requires IPS/sysdiagnose review. Keep warmed main branch. |
+| Next task | AI Commander Personal AI: shared profile library (A), multi-turn DeepSeek chat (B). AI Intelligence 5/6 paused. P0 observation/audit remains absolute priority; keep warmed branch. |
 | Recovery | #310 `f21f770bb312e005806b62f99b553266b6773414` user accepted; #305 previous baseline. |
 
 ## #252 corrections retained in #253
