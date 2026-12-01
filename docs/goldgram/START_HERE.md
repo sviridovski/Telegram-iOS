@@ -3,9 +3,9 @@
 **Актуализировано: 01.12.2026.** Это короткий, постоянно обновляемый оперативный паспорт, а не история проекта. Язык общения — русский, прямо и по делу.
 
 ## Новый приоритет пользователя — AI Commander Personal AI (01.12.2026)
-**User-directed priority change 01.12.2026:** AI Intelligence 5.0/6.0 paused. Stage A Profile Engine #322 CI green, installed and active; functional profile acceptance pending. Stage B standalone multi-turn DeepSeek chat remains planned, not implemented. Keep P0 absolute priority.
+**User-directed priority change 01.12.2026:** AI Intelligence 5.0/6.0 paused. Stage A Profile Engine #322 CI green and accepted by user; proceed to Stage B. Stage B standalone multi-turn DeepSeek chat remains planned, not implemented. Keep P0 absolute priority.
 
-- **Current #322:** 01.12.2026 18:23 MSK — #322 CI success, exact HEAD 48e3657bb267006fbb835a3f1ed98dc7e8d65701, run 46657856688, 44m24s (13:35:00Z–14:19:24Z), all native/mx/build jobs green, IPA 15496975779 and dSYMs 15496950718 non-expired. Native Node Profile Engine and Swift registry/merge fixtures passed; restored #321 Bazel key, 8228 disk hits / 10103 processes; Bazel 1756.070s, critical path 1429.01s. User says «Поставил бро» with screenshot of AI Commander 4.0 / Goldgram Intelligence 4.0.0 active, deepseek-flash, adaptive thinking, streaming enabled, profile and library tiles visible. Installation/dashboard confirmed, not full profile migration, create/save, selected-profile reply, timer or restart acceptance. #321 last generally accepted fallback; #322 latest installed green. Next ask user to verify old profiles, create a profile, select and generate reply; then Stage B 4.1 standalone DeepSeek chat after acceptance. No code change or new build. P0 open; AI Intelligence 5/6 paused.
+- **Current #322:** 01.12.2026 — user reports «Все проверил бро, работает отлично» in response to verification of old profiles, new profile creation and selected-profile reply. #322 is now the latest user-accepted baseline in those requested scenarios (general user report, not individual instrumented results). CI #322 success 44m24s, IPA 15496975779, SHA 48e3657bb267006fbb835a3f1ed98dc7e8d65701. Proceed to previously agreed Stage B AI Commander 4.1 standalone DeepSeek chat. AI Intelligence 5/6 remains paused; long-duration SQLite P0 remains open. No code change or build for this acceptance checkpoint.
 - #322 implementation: v2 512KiB profile-only file scoped to exact bundled 4.0.0, preserved legacy IDs and rollback snapshot, searchable library, +/edit/copy/delete, 20-item profile picker pages, no fixed count. 521 V8 mock assertions + 33 Swift 6.2.1 Linux preconditions passed. iOS acceptance pending. See [AI_COMMANDER_3_PLAN.md](./AI_COMMANDER_3_PLAN.md) latest section for update procedure, scope and limitations.
 
 ## P0 — Goldgram SQLite Stability Fix 1.0 (29.11.2026, абсолютный приоритет)
@@ -52,14 +52,14 @@
 ## 2. Текущая контрольная точка (заменять, не дописывать историю)
 | Что | Состояние |
 | --- | --- |
-| Последняя рабочая/принятая в проверенных сценариях | #321 — пользователь 01.12 сообщил «321 установил, нормально», общая приёмка. P0 и отдельные сценарии открыты. |
+| Последняя рабочая/принятая в проверенных сценариях | #322 — пользователь 01.12 сообщил «Все проверил бро, работает отлично». P0 остаётся открытым. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
 | HEAD кода | `48e3657bb267006fbb835a3f1ed98dc7e8d65701` (#322 AI Commander 4.0 Profile Engine) |
 | Последний CI | [#322](https://github.com/sviridovski/Telegram-iOS/actions/runs/46657856688) success 44m24s, IPA 15496975779; #321 71m42s. |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
 | Блокер | P0 открыт. Первичная функциональная проверка #315 успешна по трём названным сценариям, 0xDEAD10CC требует длительной проверки на iPhone. Один из подтверждённых эпизодов произошёл до 72ч с загрузки. |
 | GoldAPI | 1.4.0 unchanged; GGAPI 5 unchanged externally; #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | #322 installed; verify old profile migration, create and select a new profile and generate reply on iPhone; then Stage B 4.1 chat. AI Intelligence 5/6 paused; #321 fallback; P0 open. |
+| Следующее действие | Stage B AI Commander 4.1 Personal AI Chat, preserve #322 Profile Engine and privacy. AI Intelligence 5/6 paused; #322 fallback; P0 open. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | CI | Цель 15–20 мин с действующими проверками. #315 — 18м35с. #312 — failure 12м13с. #311 — failure 8м38с. #310 — 32м05с. |
 
