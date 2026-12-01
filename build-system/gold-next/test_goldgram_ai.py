@@ -65,7 +65,7 @@ assert "confirmReplacement(previous, expected: p.code, rollback: true)" in plugi
 assert "_ = self.applyReplacement(code, expected: expected)" in plugins
 assert "p.confirmationPolicy = nil" in plugins
 assert "current.code == record.code" in plugins and "current.grants == record.grants" in plugins
-assert "if !self.conversation && self.skipRequestConfirmation() { send(); return }" in s
+assert "personalConsent: self.conversation ? self.personalConsent() : false) { send(); return }" in s
 assert "if policy.skip { _ = insert(draft, answer); return }" in s
 assert "snapshot() == draft" in s and "completionHandler(nil)" in s
 print("Goldgram #270 confirmation consent source contracts passed")
@@ -733,7 +733,33 @@ precondition(GoldgramPersonalChatRules.response(["status":400,"body":success]) =
 precondition(GoldgramPersonalChatRules.response(["status":200,"body":success.replacingOccurrences(of:"stop",with:"length")])?.truncated == true)
 let partial = #"{"goldgram_partial":true,"choices":[{"message":{"role":"assistant","content":"part"},"finish_reason":"cancelled"}]}"#
 precondition(GoldgramPersonalChatRules.response(["status":200,"body":partial])?.partial == true)
-print("Personal chat: 19 checks passed")
+// Legacy Codable book has neither preference nor direct-send keys.
+precondition(GoldgramPersonalChatRules.read(encoded)?.directSend == nil)
+precondition(GoldgramPersonalChatRules.read(encoded)?.threads.first?.preferences == nil)
+var settings = GoldgramPersonalChatRules.Preferences.inherited(["temperature":9,"asstTone":8,"asstLength":"long","asstEmoji":false],streaming:false,partial:true)
+precondition(settings.valid && settings.creativity == 9 && settings.liveliness == 8 && settings.length == "long" && !settings.emoji && !settings.streaming && settings.partial)
+settings.emotion = 9; settings.contextPairs = 0; settings.maxTokens = 512
+precondition(settings.style.contains("Живой") && settings.style.contains("Выраженная эмоциональность") && settings.style.contains("Развёрнуто") && settings.style.contains("Без эмодзи"))
+var styledThread = GoldgramPersonalChatRules.Thread(profileID:"friend",model:"deepseek-flash",mode:"fast",preferences:settings)
+styledThread.turns = [.init(question:"old",answer:"old answer",truncated:false)]
+let styledRequest = GoldgramPersonalChatRules.request(thread:styledThread,prompt:settings.style,question:"new")!
+let styledJSON = try! JSONSerialization.jsonObject(with:Data(styledRequest.body.utf8)) as! [String:Any]
+precondition(styledRequest.pairs == 0 && styledRequest.available == 1)
+precondition(styledJSON["temperature"] as? Double == 0.9 && styledJSON["max_tokens"] as? Int == 512)
+let styledBook = GoldgramPersonalChatRules.Book(active:styledThread.id,threads:[styledThread],directSend:true)
+let restored = GoldgramPersonalChatRules.read(GoldgramPersonalChatRules.encode(styledBook)!)!
+precondition(restored.directSend == true && restored.threads.first?.preferences == settings)
+settings.contextPairs = 13; styledThread.preferences = settings
+precondition(!settings.valid && GoldgramPersonalChatRules.request(thread:styledThread,prompt:"p",question:"q") == nil)
+precondition(GoldgramPersonalChatRules.encode(.init(active:styledThread.id,threads:[styledThread])) == nil)
+for ordinary in [false,true] {
+    for personal in [false,true] {
+        precondition(GoldgramPersonalChatRules.canSkipConfirmation(conversation:false,completion:true,ordinaryConsent:ordinary,personalConsent:personal) == ordinary)
+        precondition(GoldgramPersonalChatRules.canSkipConfirmation(conversation:true,completion:true,ordinaryConsent:ordinary,personalConsent:personal) == personal)
+        precondition(!GoldgramPersonalChatRules.canSkipConfirmation(conversation:true,completion:false,ordinaryConsent:ordinary,personalConsent:personal))
+    }
+}
+print("Personal chat: legacy plus settings/consent checks passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp)/"main.swift"
@@ -741,7 +767,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"personal-chat-test")],check=True,timeout=90)
     subprocess.run([str(path.parent/"personal-chat-test")],check=True,timeout=30)
 plugins = (root / "submodules/ChatListUI/Sources/GoldgramPlugins.swift").read_text()
-assert "conversation: Bool = false" in s and "if !self.conversation && self.skipRequestConfirmation()" in s
+assert "conversation: Bool = false" in s and "GoldgramPersonalChatRules.canSkipConfirmation(conversation: self.conversation" in s
 assert '("personalChat", "Чат с DeepSeek"' in plugins and "var personalChatData: Data?" in plugins
 screen = plugins.split("private final class GoldgramPersonalChatScreen:",1)[1].split("// Native AI is opt-in",1)[0]
 assert "conversation:true" in screen and "GoldgramPluginRun.reserve" in screen and "readProfiles(record)" in screen
@@ -749,4 +775,9 @@ assert "currentRecord()" in screen and "record.personalChatData == storedData" i
 assert 'chat.currentChatInfo' not in screen and 'setDraftText' not in screen and 'selectedMessage' not in screen
 assert 'input["personalChatData"]' not in plugins
 assert "GoldgramPluginStore.profileEngine(current)" in screen and "credential.readKey()" in screen
+assert "personalConsent: @escaping () -> Bool = { false }" in s
+assert 'return saved.directSend == true' in screen and 'Rules.read(current.personalChatData)' in screen
+assert 'next.directSend = directSend' in screen and 'preferences.style' in screen
+assert 'control.setOn(true,animated:true)' in screen and 'Отправлять без повторного подтверждения?' in screen
+assert 'options.enabled = preferences.streaming; options.partial = preferences.partial' in screen
 print("Personal AI native-only scope, consent and storage contracts passed")

@@ -1135,6 +1135,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
     private let streamingOptions: () -> GoldgramStreamOptions
     // Native standalone chat opt-in, not exposed to plugin JavaScript.
     private let conversation: Bool
+    private let personalConsent: () -> Bool
     private var streamID: UUID?
     private var streamState: GoldgramSSEParser?
     private var streamReply: (([String: Any]) -> Void)?
@@ -1154,7 +1155,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
         return duration
     }
     func usageReport() -> [String: Any] { config.usageReport() }
-    init(config: GoldgramAIConfig, presenter: UIViewController, valid: @escaping () -> Bool, skipRequestConfirmation: @escaping () -> Bool = { false }, streamingOptions: @escaping () -> GoldgramStreamOptions = { GoldgramStreamOptions() }, conversation: Bool = false) { self.config = config; self.presenter = presenter; self.valid = valid; self.skipRequestConfirmation = skipRequestConfirmation; self.streamingOptions = streamingOptions; self.conversation = conversation; super.init() }
+    init(config: GoldgramAIConfig, presenter: UIViewController, valid: @escaping () -> Bool, skipRequestConfirmation: @escaping () -> Bool = { false }, streamingOptions: @escaping () -> GoldgramStreamOptions = { GoldgramStreamOptions() }, conversation: Bool = false, personalConsent: @escaping () -> Bool = { false }) { self.config = config; self.presenter = presenter; self.valid = valid; self.skipRequestConfirmation = skipRequestConfirmation; self.streamingOptions = streamingOptions; self.conversation = conversation; self.personalConsent = personalConsent; super.init() }
     func cancel() {
         _ = endUsage("cancelled")
         cancelled = true; streamID = nil; streamReply = nil; streamGuard = nil; streamState = nil; streamPanel?.removeFromSuperview(); streamPanel = nil
@@ -1385,7 +1386,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
                 task.resume()
             }
             if route != .balance {
-                if !self.conversation && self.skipRequestConfirmation() { send(); return }
+                if GoldgramPersonalChatRules.canSkipConfirmation(conversation: self.conversation, completion: route == .completion, ordinaryConsent: self.conversation ? false : self.skipRequestConfirmation(), personalConsent: self.conversation ? self.personalConsent() : false) { send(); return }
             }
             guard presenter.presentedViewController == nil else { self.busy = false; completion(["error":"Закройте открытое окно и повторите запрос."]); return }
             let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
@@ -1411,11 +1412,45 @@ enum GoldgramPersonalChatRules {
         let answer: String
         let truncated: Bool
     }
+    struct Preferences: Codable, Equatable {
+        var creativity = 6
+        var liveliness = 5
+        var emotion = 5
+        var length = "medium"
+        var emoji = true
+        var contextPairs = 12
+        var streaming = true
+        var partial = false
+        var maxTokens = 2048
+
+        var valid: Bool {
+            (0...10).contains(creativity) && (1...10).contains(liveliness) && (1...10).contains(emotion) &&
+            ["short","medium","long"].contains(length) && (0...GoldgramPersonalChatRules.maxContextPairs).contains(contextPairs) &&
+            [512,1024,1536,2048].contains(maxTokens)
+        }
+        static func inherited(_ values: [String: Any], streaming: Bool, partial: Bool) -> Self {
+            var result = Self()
+            result.creativity = min(10,max(0,values["temperature"] as? Int ?? 6))
+            result.liveliness = min(10,max(1,values["asstTone"] as? Int ?? 5))
+            let length = values["asstLength"] as? String ?? "medium"
+            result.length = ["short","medium","long"].contains(length) ? length : "medium"
+            result.emoji = values["asstEmoji"] as? Bool ?? true
+            result.streaming = streaming; result.partial = partial
+            return result
+        }
+        var style: String {
+            let tone = liveliness <= 3 ? "Сдержанный тон." : liveliness >= 8 ? "Живой, тёплый тон." : "Естественный тон."
+            let feeling = emotion <= 3 ? "Минимум эмоциональных выражений." : emotion >= 8 ? "Выраженная эмоциональность, когда уместно." : "Умеренная эмоциональность."
+            let size = length == "short" ? "Кратко, обычно 1–2 предложения." : length == "long" ? "Развёрнуто, с полезными подробностями." : "Средняя длина, достаточно для полного ответа."
+            return [tone, feeling, size, emoji ? "Уместные эмодзи разрешены." : "Без эмодзи."].joined(separator:" ")
+        }
+    }
     struct Thread: Codable {
         var id = UUID()
         var profileID: String
         var model: String
         var mode: String
+        var preferences: Preferences?
         var turns: [Turn] = []
         var updated = Date()
         var title: String { turns.first.map { String($0.question.prefix(80)) } ?? "Новый диалог" }
@@ -1424,6 +1459,8 @@ enum GoldgramPersonalChatRules {
         var version = 1
         var active: UUID?
         var threads: [Thread] = []
+        // Missing on old histories means ask every time. Native-only explicit consent.
+        var directSend: Bool?
     }
     static func nonempty(_ value: String, max: Int) -> Bool {
         !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value.utf8.count <= max
@@ -1434,7 +1471,7 @@ enum GoldgramPersonalChatRules {
               book.active.map({ id in book.threads.contains(where: { $0.id == id }) }) ?? book.threads.isEmpty else { return false }
         return book.threads.allSatisfy { thread in
             nonempty(thread.profileID, max: 100) && GoldgramNetworkPolicy.modelID(thread.model) &&
-            ["adaptive", "fast", "smart", "max"].contains(thread.mode) && thread.turns.count <= maxTurns &&
+            ["adaptive", "fast", "smart", "max"].contains(thread.mode) && (thread.preferences?.valid ?? true) && thread.turns.count <= maxTurns &&
             thread.updated.timeIntervalSince1970.isFinite && thread.turns.allSatisfy {
                 nonempty($0.question, max: maxQuestionBytes) && nonempty($0.answer, max: maxAnswerBytes)
             }
@@ -1448,6 +1485,9 @@ enum GoldgramPersonalChatRules {
     static func encode(_ book: Book) -> Data? {
         guard valid(book), let data = try? JSONEncoder().encode(book), data.count <= historyBudget else { return nil }
         return data
+    }
+    static func canSkipConfirmation(conversation: Bool, completion: Bool, ordinaryConsent: Bool, personalConsent: Bool) -> Bool {
+        conversation ? (completion && personalConsent) : ordinaryConsent
     }
     // Native conversation route is explicitly enabled by its host, never by a worker argument.
     static func cleanMessages(_ raw: Any?, conversation: Bool) -> [[String: String]]? {
@@ -1471,10 +1511,12 @@ enum GoldgramPersonalChatRules {
     static func request(thread: Thread, prompt: String, question: String, replacingLast: Bool = false) -> (body: String, pairs: Int, available: Int)? {
         guard nonempty(question, max: maxQuestionBytes), nonempty(prompt, max: 16000), GoldgramNetworkPolicy.modelID(thread.model),
               ["adaptive", "fast", "smart", "max"].contains(thread.mode), !replacingLast || !thread.turns.isEmpty else { return nil }
+        let preferences = thread.preferences ?? Preferences()
+        guard preferences.valid else { return nil }
         let history = replacingLast ? Array(thread.turns.dropLast()) : thread.turns
         var pairs: [Turn] = []
         var bytes = question.utf8.count
-        for turn in history.suffix(maxContextPairs).reversed() {
+        for turn in history.suffix(preferences.contextPairs).reversed() {
             let amount = turn.question.utf8.count + turn.answer.utf8.count
             guard bytes + amount <= 28000 else { break }
             pairs.insert(turn, at: 0); bytes += amount
@@ -1483,7 +1525,7 @@ enum GoldgramPersonalChatRules {
             var messages = [["role":"system", "content":prompt]]
             for turn in pairs { messages += [["role":"user", "content":turn.question], ["role":"assistant", "content":turn.answer]] }
             messages.append(["role":"user", "content":question])
-            var body: [String: Any] = ["model":thread.model,"messages":messages,"max_tokens":2048,"thinking":["type":["smart","max"].contains(thread.mode) ? "enabled" : "disabled"]]
+            var body: [String: Any] = ["model":thread.model,"messages":messages,"max_tokens":preferences.maxTokens,"temperature":Double(preferences.creativity)/10.0,"thinking":["type":["smart","max"].contains(thread.mode) ? "enabled" : "disabled"]]
             if thread.mode == "smart" || thread.mode == "max" { body["reasoning_effort"] = thread.mode == "max" ? "max" : "high" }
             if cleanMessages(messages, conversation: true) != nil, let data = try? JSONSerialization.data(withJSONObject: body), data.count <= 48000,
                let raw = String(data:data,encoding:.utf8) { return (raw, pairs.count, history.count) }

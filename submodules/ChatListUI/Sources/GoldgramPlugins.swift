@@ -3045,7 +3045,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         return network ? Array(0...12) : Array(0...7) + Array(10...12)
     }
     private func refreshTitle() {
-        title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 4.1" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
+        title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 4.2" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
         if isWorkspaceEditor, let page {
             let prefix = page.workspaceTools ? "wsT" : "wsP"
             let values = GoldgramPluginStore.decodeValues(store.record(id)?.settings ?? [:])
@@ -3104,7 +3104,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         let header = UILabel()
         header.numberOfLines = 0; header.font = .preferredFont(forTextStyle: .headline)
         header.adjustsFontForContentSizeCategory = true
-        header.text = "✦ Goldgram Intelligence · " + (p?.manifest.version ?? "3.0") + (isWorkspace ? " · Personal AI 4.1" : "")
+        header.text = "✦ Goldgram Intelligence · " + (p?.manifest.version ?? "3.0") + (isWorkspace ? " · Personal AI 4.2" : "")
         stack.addArrangedSubview(header)
         let summary = UILabel()
         summary.numberOfLines = 0; summary.font = .preferredFont(forTextStyle: .subheadline)
@@ -3894,6 +3894,10 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
               library.version == 2 else { return nil }
         return builtins.map { Profile(id:$0.0,title:$0.1,prompt:$0.2) } + library.profiles.map { Profile(id:$0.id,title:$0.title,prompt:$0.prompt) }
     }
+    private func inheritedPreferences(_ record: GoldgramPluginRecord) -> Rules.Preferences {
+        let options = record.streamingOptions ?? GoldgramStreamOptions()
+        return Rules.Preferences.inherited(GoldgramPluginStore.decodeValues(record.settings), streaming: options.enabled, partial: options.partial)
+    }
     private func freshThread(_ record: GoldgramPluginRecord) -> Rules.Thread {
         let values = GoldgramPluginStore.decodeValues(record.settings)
         let requested = values["asstProfile"] as? String ?? "friend"
@@ -3901,7 +3905,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         let model = values["deepseekModel"] as? String ?? "deepseek-v4-pro"
         let mode = values["routeMode"] as? String ?? "adaptive"
         return Rules.Thread(profileID: profile, model: GoldgramNetworkPolicy.modelID(model) ? model : "deepseek-v4-pro",
-                            mode: ["adaptive","fast","smart","max"].contains(mode) ? mode : "adaptive")
+                            mode: ["adaptive","fast","smart","max"].contains(mode) ? mode : "adaptive", preferences: inheritedPreferences(record))
     }
     private func refreshBook() {
         guard pending == nil else { return }
@@ -3955,7 +3959,10 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Чат с DeepSeek"; view.backgroundColor = .systemGroupedBackground
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Диалоги",style:.plain,target:self,action:#selector(dialogMenu))
+        let dialogs = UIBarButtonItem(title:"Диалоги",style:.plain,target:self,action:#selector(dialogMenu))
+        let settings = UIBarButtonItem(image:UIImage(systemName:"slider.horizontal.3"),style:.plain,target:self,action:#selector(openPreferences))
+        settings.accessibilityLabel = "Настройки DeepSeek"
+        navigationItem.rightBarButtonItems = [dialogs, settings]
         let top = UIStackView(arrangedSubviews:[profileButton,modelButton,modeButton])
         top.axis = .vertical; top.spacing = 2
         profileButton.contentHorizontalAlignment = .leading; modelButton.contentHorizontalAlignment = .leading; modeButton.contentHorizontalAlignment = .leading
@@ -4022,13 +4029,14 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         modeButton.setTitle("Мышление: " + (modes[thread?.mode ?? ""] ?? "—"),for:.normal)
         let ready = thread != nil && book != nil
         for button in [profileButton,modelButton,modeButton] { button.isEnabled = ready && !running }
-        navigationItem.rightBarButtonItem?.isEnabled = ready && !running
+        navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = ready && !running }
         question.isEditable = ready && !running
         sendButton.isEnabled = running || (ready && profile != nil)
         sendButton.setTitle(running ? "Стоп" : "Отправить",for:.normal)
         copyButton.isEnabled = !transientAnswer.isEmpty || thread?.turns.last != nil
         retryButton.isEnabled = ready && !running && profile != nil && thread?.turns.last != nil
-        status.text = statusText + (ready ? "\nХранение локальное. В DeepSeek передаётся до 12 последних пар / 28 КБ после подтверждения." : "")
+        let consent = book?.directSend == true ? "Без повторного подтверждения" : "С подтверждением"
+        status.text = statusText + (ready ? "\n\(consent). В DeepSeek отправляются вопрос, профиль и выбранный контекст (до 28 КБ)." : "")
         rebuildRows(scroll:scroll)
     }
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
@@ -4091,9 +4099,29 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         }
         alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
     }
+    @objc private func openPreferences() {
+        guard pending == nil, let thread = activeThread, let record = currentRecord(), navigationController?.topViewController === self else { return }
+        let expected = storedData
+        let screen = GoldgramPersonalPreferencesScreen(preferences:thread.preferences ?? inheritedPreferences(record), directSend:book?.directSend == true) { [weak self] preferences, directSend in
+            guard let self, self.pending == nil, self.storedData == expected, var next = self.book,
+                  next.active == thread.id, let index = next.threads.firstIndex(where: { $0.id == thread.id }),
+                  preferences.valid, self.currentRecord() != nil else { return false }
+            next.threads[index].preferences = preferences
+            next.threads[index].updated = Date()
+            next.directSend = directSend
+            guard self.persist(next) else { self.render(); return false }
+            self.statusText = "Настройки DeepSeek сохранены."
+            self.render()
+            return true
+        }
+        navigationController?.pushViewController(screen,animated:true)
+    }
     @objc private func dialogMenu() {
         guard pending == nil, book != nil, currentRecord() != nil else { return }
         let alert = UIAlertController(title:"Диалоги DeepSeek",message:"Хранятся локально. Удаление не удаляет уже переданные в DeepSeek данные.",preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Настройки DeepSeek",style:.default) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.openPreferences() }
+        })
         alert.addAction(UIAlertAction(title:"Новый диалог",style:.default) { [weak self] _ in self?.newDialog() })
         alert.addAction(UIAlertAction(title:"История диалогов",style:.default) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.showHistory() }
@@ -4152,14 +4180,16 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     }
     @objc private func regenerate() { start(replace:true) }
     private func start(replace: Bool) {
-        guard pending == nil, let thread = activeThread, let record = currentRecord(),
+        guard pending == nil, var thread = activeThread, let record = currentRecord(),
               record.personalChatData == storedData, let available = readProfiles(record) else { return }
+        let preferences = thread.preferences ?? inheritedPreferences(record)
+        thread.preferences = preferences
         profiles = available
         guard let profile = available.first(where: { $0.id == thread.profileID }) else { statusText = "Профиль удалён. Выберите другой."; render(); return }
         guard credential.readKey() != nil else { statusText = "Сначала задайте API-ключ в настройках AI Commander."; render(); return }
         if !replace && thread.turns.count >= Rules.maxTurns { statusText = "Лимит диалога: 80 пар. Создайте новый."; render(); return }
         let text = replace ? (thread.turns.last?.question ?? "") : question.text.trimmingCharacters(in:.whitespacesAndNewlines)
-        let prompt = "Ты персональный AI-помощник. Отвечай на вопросы пользователя, учитывай переданный диалог. Стиль и задачи профиля:\n"+profile.prompt
+        let prompt = "Ты персональный AI-помощник. Отвечай на вопросы пользователя, учитывай переданный диалог. Стиль и задачи профиля:\n"+profile.prompt+"\nНастройки стиля: "+preferences.style
         guard let request = Rules.request(thread:thread,prompt:prompt,question:text,replacingLast:replace) else { statusText = "Введите вопрос до 8000 байт или сократите его."; render(); return }
         guard let acquired = GoldgramPluginRun.reserve(account:account,id:id) else { statusText = "AI Commander занят."; render(); return }
         lease = acquired
@@ -4168,12 +4198,17 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         clearTransient(); transientQuestion = text
         if !replace { question.text = "" }
         question.resignFirstResponder()
-        statusText = "Контекст: "+String(request.pairs)+" из "+String(request.available)+" предыдущих пар. Ожидание подтверждения."
+        statusText = "Контекст: "+String(request.pairs)+" из "+String(request.available)+" предыдущих пар. "+(book?.directSend == true ? "Отправка…" : "Ожидание подтверждения.")
         let network = GoldgramPluginNetwork(config:credential,presenter:self,valid:{ [weak self] in self?.requestValid() == true },streamingOptions:{ [weak self] in
             var options = self?.currentRecord()?.streamingOptions ?? GoldgramStreamOptions()
             options.preview = false; options.reasoning = false
+            options.enabled = preferences.streaming; options.partial = preferences.partial
             return options
-        },conversation:true)
+        },conversation:true,personalConsent:{ [weak self] in
+            guard let self, self.requestValid(), let current = self.currentRecord(),
+                  let saved = Rules.read(current.personalChatData) else { return false }
+            return saved.directSend == true
+        })
         broker = network; render(scroll:true)
         network.fetch(["url":"https://api.deepseek.com/chat/completions","method":"POST","body":request.body,"timeoutMs":240000],progress:{ [weak self] event in
             guard let self, self.pending?.token == token, let text = event["text"] as? String else { return }
@@ -4224,6 +4259,111 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         if restore && !pending.replace { question.text = pending.question }
         clearTransient(); releaseRequest()
         statusText = "Запрос остановлен. История не изменена."; render()
+    }
+}
+
+// Native settings editor for standalone conversations. No JavaScript or Telegram context.
+@MainActor
+private final class GoldgramPersonalPreferencesScreen: UITableViewController {
+    private typealias Preferences = GoldgramPersonalChatRules.Preferences
+    private var preferences: Preferences
+    private var directSend: Bool
+    private let onSave: (Preferences, Bool) -> Bool
+    init(preferences: GoldgramPersonalChatRules.Preferences, directSend: Bool, onSave: @escaping (GoldgramPersonalChatRules.Preferences, Bool) -> Bool) {
+        self.preferences = preferences; self.directSend = directSend; self.onSave = onSave
+        super.init(style:.insetGrouped)
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func viewDidLoad() {
+        super.viewDidLoad(); title = "Настройки DeepSeek"
+        tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 80
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Сохранить",style:.done,target:self,action:#selector(savePreferences))
+    }
+    @objc private func savePreferences() {
+        if onSave(preferences,directSend) { navigationController?.popViewController(animated:true) }
+        else {
+            let alert = UIAlertController(title:"Настройки не сохранены",message:"История или плагин изменились, либо хранилище недоступно. Откройте настройки заново.",preferredStyle:.alert)
+            alert.addAction(UIAlertAction(title:"OK",style:.default)); present(alert,animated:true)
+        }
+    }
+    override func numberOfSections(in tableView: UITableView) -> Int { 4 }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { [5,2,2,1][section] }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        ["Стиль ответа","Контекст и лимит","Генерация","Подтверждения"][section]
+    }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        switch section {
+        case 0: return "Промпт профиля сохраняется. Эти параметры дополняют его. Креативность зависит от поддержки temperature выбранной моделью и режимом."
+        case 1: return "0 пар — без предыдущих сообщений. Лимит текста запроса остаётся 28 КБ; модель может завершить ответ раньше заданного лимита."
+        case 2: return "Частичный ответ после остановки можно скопировать; он не сохраняется в истории."
+        default: return "Для всех личных диалогов этого AI Commander. Настройки обычных чатов Telegram не меняются."
+        }
+    }
+    private func slider(_ cell: UITableViewCell, title: String, value: Int, range: ClosedRange<Int>, change: @escaping (Int) -> Void) {
+        let slider = UISlider()
+        slider.minimumValue = Float(range.lowerBound); slider.maximumValue = Float(range.upperBound); slider.value = Float(value)
+        slider.accessibilityLabel = title
+        let label = UILabel(); label.font = .preferredFont(forTextStyle:.body); label.numberOfLines = 0; label.text = title+": "+String(value)
+        slider.addAction(UIAction { [weak slider, weak label] _ in
+            guard let slider else { return }
+            let n = Int(slider.value.rounded()); slider.value = Float(n); label?.text = title+": "+String(n); change(n)
+        },for:.valueChanged)
+        let stack = UIStackView(arrangedSubviews:[label,slider]); stack.axis = .vertical; stack.spacing = 8; stack.translatesAutoresizingMaskIntoConstraints = false
+        cell.contentView.addSubview(stack)
+        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:cell.contentView.layoutMarginsGuide.leadingAnchor),
+                                     stack.trailingAnchor.constraint(equalTo:cell.contentView.layoutMarginsGuide.trailingAnchor),
+                                     stack.topAnchor.constraint(equalTo:cell.contentView.topAnchor,constant:12),
+                                     stack.bottomAnchor.constraint(equalTo:cell.contentView.bottomAnchor,constant:-12)])
+    }
+    private func toggle(_ cell: UITableViewCell, title: String, value: Bool, change: @escaping (UISwitch) -> Void) {
+        cell.textLabel?.text = title; cell.textLabel?.numberOfLines = 0
+        let control = UISwitch(); control.isOn = value; control.accessibilityLabel = title
+        control.addAction(UIAction { [weak control] _ in if let control { change(control) } },for:.valueChanged)
+        cell.accessoryView = control
+    }
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style:.value1,reuseIdentifier:nil); cell.selectionStyle = .none
+        switch (indexPath.section,indexPath.row) {
+        case (0,0): slider(cell,title:"Креативность",value:preferences.creativity,range:0...10) { [weak self] in self?.preferences.creativity = $0 }
+        case (0,1): slider(cell,title:"Живость тона",value:preferences.liveliness,range:1...10) { [weak self] in self?.preferences.liveliness = $0 }
+        case (0,2): slider(cell,title:"Эмоциональность",value:preferences.emotion,range:1...10) { [weak self] in self?.preferences.emotion = $0 }
+        case (0,3):
+            cell.textLabel?.text = "Длина ответа"; cell.detailTextLabel?.text = ["short":"Коротко","medium":"Средне","long":"Развёрнуто"][preferences.length]
+            cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
+        case (0,4): toggle(cell,title:"Эмодзи",value:preferences.emoji) { [weak self] in self?.preferences.emoji = $0.isOn }
+        case (1,0): slider(cell,title:"Предыдущих пар в контексте",value:preferences.contextPairs,range:0...12) { [weak self] in self?.preferences.contextPairs = $0 }
+        case (1,1):
+            cell.textLabel?.text = "Макс. токенов ответа"; cell.detailTextLabel?.text = String(preferences.maxTokens)
+            cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
+        case (2,0): toggle(cell,title:"Потоковая генерация",value:preferences.streaming) { [weak self] in self?.preferences.streaming = $0.isOn }
+        case (2,1): toggle(cell,title:"Показывать частичный ответ",value:preferences.partial) { [weak self] in self?.preferences.partial = $0.isOn }
+        default:
+            toggle(cell,title:"Подтверждать отправку",value:!directSend) { [weak self] control in
+                guard let self else { return }
+                if control.isOn { self.directSend = false; return }
+                control.setOn(true,animated:true)
+                let alert = UIAlertController(title:"Отправлять без повторного подтверждения?",message:"При каждом ручном нажатии «Отправить» или «Повторить ответ» вопрос, промпт профиля и выбранные предыдущие сообщения будут переданы DeepSeek. Возможны расходы API. Переключатель можно включить обратно. Telegram-переписка не используется.",preferredStyle:.alert)
+                alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in self?.directSend = true; self?.tableView.reloadData() })
+                alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); self.present(alert,animated:true)
+            }
+        }
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at:indexPath,animated:true)
+        if indexPath.section == 0 && indexPath.row == 3 {
+            let alert = UIAlertController(title:"Длина ответа",message:nil,preferredStyle:.alert)
+            for (value,title) in [("short","Коротко"),("medium","Средне"),("long","Развёрнуто")] {
+                alert.addAction(UIAlertAction(title:title,style:.default) { [weak self] _ in self?.preferences.length = value; self?.tableView.reloadData() })
+            }
+            alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+        } else if indexPath.section == 1 && indexPath.row == 1 {
+            let alert = UIAlertController(title:"Максимум токенов ответа",message:nil,preferredStyle:.alert)
+            for value in [512,1024,1536,2048] {
+                alert.addAction(UIAlertAction(title:String(value),style:.default) { [weak self] _ in self?.preferences.maxTokens = value; self?.tableView.reloadData() })
+            }
+            alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+        }
     }
 }
 
