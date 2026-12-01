@@ -2,11 +2,13 @@
 
 **Current P0 — SQLite Stability Fix 1.0 remains open (01.12.2026).** #321 green and generally accepted; parallel approved development while P0 monitored per user. See [START_HERE](./START_HERE.md).
 
-**User-directed priority change 01.12.2026:** AI Intelligence 5.0/6.0 paused. Stage A Profile Engine implemented as #322 candidate, CI/device acceptance pending. Stage B standalone multi-turn DeepSeek chat remains planned, not implemented. Keep P0 absolute priority.
+**User-directed priority change 01.12.2026:** AI Intelligence 5.0/6.0 paused. Stage A Profile Engine #322 accepted; Stage B Personal AI 4.1 implemented as #323 candidate, CI/device acceptance pending. Keep P0 absolute priority.
+
+01.12.2026 — following #322 device acceptance, Stage B AI Commander 4.1 Personal AI Chat candidate #323 published at 6fcd5292d41da726afeab84a46f0f0d3e38a9a30 (parent #322 48e3657bb267006fbb835a3f1ed98dc7e8d65701); [CI #323](https://github.com/sviridovski/Telegram-iOS/actions/runs/46683164725) queued, exact code HEAD confirmed. Changes only GoldgramAI.swift, GoldgramPlugins.swift, test_goldgram_ai.py. #322 is the latest accepted fallback. No #323 iOS build or IPA acceptance yet. AI Intelligence 5/6 paused; long-duration SQLite P0 remains open. Next verify CI/cache/IPA, then test standalone DeepSeek chat on iPhone. Existing AI Commander 4.0.0 JS remains byte-identical; no plugin reinstall/update or new grants needed for exact bundled active instance.
 
 01.12.2026 — user approved Stage A. #322 AI Commander 4.0 Profile Engine candidate published at 48e3657bb267006fbb835a3f1ed98dc7e8d65701 (parent #321 b3ca225b7d497222cccd5a562a1c6a6578069062); [CI #322](https://github.com/sviridovski/Telegram-iOS/actions/runs/46657856688) queued, exact code HEAD confirmed. Only GoldgramPlugins.swift and test_plugin_engine.py changed. #321 latest device-accepted fallback; no iOS result or IPA for #322 at verification. AI Intelligence 5/6 remains paused; P0 remains open. Next verify CI/cache/IPA, then update installed AICC to 4.0.0 (explicit plugin update, enable/regrant; preserve UUID/settings/Keychain), test on iPhone, then Stage B DeepSeek chat only after acceptance.
 
-Stage A implemented, candidate #322 CI/device pending. Stage B standalone DeepSeek chat follows device acceptance. See [AI_COMMANDER_3_PLAN.md](./AI_COMMANDER_3_PLAN.md).
+Stage A #322 accepted; Stage B #323 native chat implemented, CI/device pending. See [AI_COMMANDER_3_PLAN.md](./AI_COMMANDER_3_PLAN.md).
 
 **Historical engine priority (2026-11-25; superseded by SQLite P0).** Finish and stabilize a powerful, reusable plugin platform BEFORE resuming optional standalone plugin features or unrelated native Goldgram enhancements. AI Command Center 2.1.8 is the first reference/acceptance plugin, not the architecture's special case. Critical bug, security, privacy, compatibility and CI fixes remain permitted during this phase. Do not treat this roadmap as implemented functionality.
 
