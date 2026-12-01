@@ -247,10 +247,40 @@ private final class GoldgramPluginStore {
         }
         return files
     }
-    static func mergedFiles(base: [String: String]?, latest: [String: String]?, raw: Any?) -> [String: String]? {
-        guard let proposed = validatedFiles(raw),
-              let merged = GoldgramPluginRouting.merge(base: base ?? [:], latest: latest ?? [:], proposed: proposed) else { return nil }
-        return validatedFiles(merged)
+    static let profileFile = "aicc-profiles-v2.json"
+    static func profileEngine(_ record: GoldgramPluginRecord) -> Bool { record.code == GoldgramPluginManager.aiccWorkspace }
+    static func profileIdentity(_ record: GoldgramPluginRecord) -> Bool {
+        let target = GoldgramPluginManifest(GoldgramPluginManager.aiccWorkspace), current = record.manifest
+        return current.explicitIdentity && current.name == target.name && current.author == target.author
+    }
+    static func visibleFiles(_ record: GoldgramPluginRecord) -> [String: String] {
+        var files = record.fileData ?? [:]
+        if profileIdentity(record) && !profileEngine(record) { files.removeValue(forKey: profileFile) }
+        return files
+    }
+    static func mergedFiles(base: [String: String]?, latest: [String: String]?, raw: Any?, profileEngine: Bool = false, profileIdentity: Bool = false) -> [String: String]? {
+        guard var proposed = raw as? [String: String] else { return nil }
+        var original = base ?? [:], current = latest ?? [:]
+        let scoped = profileEngine || profileIdentity
+        let oldProfiles = scoped ? original.removeValue(forKey: profileFile) : nil
+        let currentProfiles = scoped ? current.removeValue(forKey: profileFile) : nil
+        let newProfiles = scoped ? proposed.removeValue(forKey: profileFile) : nil
+        guard validatedFiles(proposed) != nil,
+              let merged = GoldgramPluginRouting.merge(base: original, latest: current, proposed: proposed),
+              var result = validatedFiles(merged) else { return nil }
+        if profileEngine {
+            // Profile mutations use the same three-way conflict protection and atomic plugin-store write.
+            if newProfiles != oldProfiles {
+                guard currentProfiles == oldProfiles || currentProfiles == newProfiles,
+                      let newProfiles, let library = GoldgramWorkspaceLibrary.read(newProfiles), library.version == 2 else { return nil }
+                result[profileFile] = newProfiles
+            } else { result[profileFile] = currentProfiles }
+        } else if profileIdentity {
+            // Rollback runs see v1 only; never let older code erase or overwrite v2.
+            guard newProfiles == nil else { return nil }
+            result[profileFile] = currentProfiles
+        }
+        return result
     }
     static func decodeValues(_ values: [String: String]) -> [String: Any] {
         values.compactMapValues { try? JSONSerialization.jsonObject(with: Data($0.utf8), options: [.fragmentsAllowed]) }
@@ -503,6 +533,7 @@ private final class GoldgramPluginRun: NSObject, WKNavigationDelegate, WKScriptM
     private var documents: GoldgramPluginDocumentSession?
     private let grants: Set<String>
     private let interactive: Bool
+    private let expandedProfileResults: Bool
     private let lease: String
     private let valid: () -> Bool
     private var diagnostics: GoldgramPluginDiagnosticRun
@@ -524,6 +555,7 @@ private final class GoldgramPluginRun: NSObject, WKNavigationDelegate, WKScriptM
         self.diagnostics = GoldgramPluginDiagnosticRun(event: event)
         grants = Set(record.grants)
         interactive = event == "settings.action" || event == "floating.tap" || event == "context.tap"
+        expandedProfileResults = record.grants.contains("storage") && event != "chat.opened" && event != "chat.closed" && GoldgramPluginStore.profileEngine(record)
         let credential = GoldgramAIConfig(account: account + "." + record.id.uuidString)
         var input: [String: Any] = ["source": record.code, "grants": record.grants, "event": event,
             "settings": GoldgramPluginStore.decodeValues(record.settings), "storage": GoldgramPluginStore.decodeValues(record.storage)]
@@ -536,7 +568,10 @@ private final class GoldgramPluginRun: NSObject, WKNavigationDelegate, WKScriptM
             safeContext["selectedMessage"] = selected
         }
         input["context"] = safeContext
-        if grants.contains("storage"), event != "chat.opened", event != "chat.closed" { input["files"] = record.fileData ?? [:] }
+        if grants.contains("storage"), event != "chat.opened", event != "chat.closed" {
+            input["files"] = GoldgramPluginStore.visibleFiles(record)
+            input["profileEngine"] = expandedProfileResults
+        }
         input["pluginId"] = record.id.uuidString
         input["managedKey"] = !account.isEmpty && credential.readKey() != nil
         input["streamingEnabled"] = record.streamingOptions?.enabled == true && grants.contains("network.fetch") && interactive
@@ -637,11 +672,13 @@ private final class GoldgramPluginRun: NSObject, WKNavigationDelegate, WKScriptM
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard valid() else { finish(nil, "Контекст плагина изменился.", outcome: .contextChanged); return }
         guard message.name == "goldgramResult", message.frameInfo.isMainFrame,
-              let raw = message.body as? String, raw.utf8.count <= 256 * 1024,
+              let raw = message.body as? String, raw.utf8.count <= (expandedProfileResults ? 2 * 1024 * 1024 : 256 * 1024),
               let object = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
             finish(nil, "Некорректный ответ плагина.", outcome: .invalidResponse); return
         }
         if let rpc = object["rpc"] as? Int {
+            // The larger envelope applies only to local profile persistence, never RPC/network data.
+            guard raw.utf8.count <= 256 * 1024 else { replyRPC(rpc, result: ["error":"RPC too large"]); return }
             diagnostics.rpcReceived()
             guard interactive, let broker, let method = object["method"] as? String, let args = object["args"] as? [String: Any] else { replyRPC(rpc, result: ["error": "Permission denied"]); return }
             let callback: ([String: Any]) -> Void = { [weak self] response in self?.replyRPC(rpc, result: response) }
@@ -892,9 +929,11 @@ function goldWorkerMain() {
       const size=value=>{let n=0;for(const ch of value){const cp=ch.codePointAt(0);n+=cp<=127?1:cp<=2047?2:cp<=65535?3:4;}return n;};
       const check=name=>{if(!validName(name))throw Error("Invalid filename");};
       const writeText=(name,text)=>{
-        check(name);if(typeof text!=="string"||size(text)>65536)throw Error("File too large");
-        const names=Object.keys(files).filter(k=>k!==name);
-        if(names.length>=16||names.reduce((n,k)=>n+size(k)+size(files[k]),size(name)+size(text))>65536)throw Error("File quota exceeded");
+        check(name);
+        const dedicated=p.profileEngine===true&&name==="aicc-profiles-v2.json";
+        if(typeof text!=="string"||size(text)>(dedicated?512*1024:65536))throw Error("File too large");
+        const names=Object.keys(files).filter(k=>k!==name&&!(p.profileEngine===true&&k==="aicc-profiles-v2.json"));
+        if(!dedicated&&(names.length>=16||names.reduce((n,k)=>n+size(k)+size(files[k]),size(name)+size(text))>65536))throw Error("File quota exceeded");
         files[name]=text;return {name};
       };
       const readText=name=>{check(name);return own(files,name)?files[name]:null;};
@@ -1078,7 +1117,7 @@ function goldWorkerMain() {
       if(changed && !output)output={kind:"draft",title:"Результат плагина",text:draft};
       if(passive)output=null;
       const raw = JSON.stringify({sections,schemaCleared,settings,storage,files,logs,floating,output,lifecycleSubscriptions,contextActions:Object.keys(actions).map(id=>({id,title:actionTitles[id]}))});
-      if (raw.length>220000) throw Error("Result too large");
+      if (raw.length>(p.profileEngine===true?2*1024*1024:220000)) throw Error("Result too large");
       send(raw);
     } catch (_) { send(JSON.stringify({error:"Ошибка JavaScript или отсутствующее разрешение/API. Проверьте код и совместимость."})); }
   };
@@ -1141,7 +1180,7 @@ final class GoldgramPluginManager: UITableViewController, UIDocumentPickerDelega
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
         if indexPath.section == 0 {
             let p = store.state.plugins[indexPath.row]
-            cell.textLabel?.text = p.code == Self.aiccWorkspace ? "AI Commander 3.1 · Workspace" : (p.code == Self.aiccAlpha ? "AI Commander 3.0 · Alpha" : p.manifest.name)
+            cell.textLabel?.text = p.code == Self.aiccWorkspace ? "AI Commander 4.0 · Profile Engine" : (p.code == Self.aiccAlpha ? "AI Commander 3.0 · Alpha" : p.manifest.name)
             cell.detailTextLabel?.text = p.manifest.version + " · " + (p.enabled ? "Разрешён" : "Выключен")
             cell.imageView?.image = UIImage(systemName: "puzzlepiece.extension")
         } else if indexPath.section == 2 {
@@ -1149,7 +1188,7 @@ final class GoldgramPluginManager: UITableViewController, UIDocumentPickerDelega
             cell.detailTextLabel?.text = "DeepSeek · промпт и плавающая кнопка"
             cell.imageView?.image = UIImage(systemName: "sparkles")
         } else {
-            cell.textLabel?.text = ["Вставить JavaScript", "Импортировать .js из файлов", "Установить тестовый плагин", "Безопасный режим", "Подтверждения плагинов", "Установить тесты многоплагинности", "Установить тест интерфейса", "Установить тест событий", "Установить тест GGAPI", "Установить тест GoldAPI", "Установить тест озвучивания", "Установить / обновить тест избранного и контактов", "Установить тест поиска и документов", "Установить тест обновления плагина", "Установить тест диагностики", "Установить тест AI Engine", "AI Commander 3.0 · установить / обновить"][indexPath.row]
+            cell.textLabel?.text = ["Вставить JavaScript", "Импортировать .js из файлов", "Установить тестовый плагин", "Безопасный режим", "Подтверждения плагинов", "Установить тесты многоплагинности", "Установить тест интерфейса", "Установить тест событий", "Установить тест GGAPI", "Установить тест GoldAPI", "Установить тест озвучивания", "Установить / обновить тест избранного и контактов", "Установить тест поиска и документов", "Установить тест обновления плагина", "Установить тест диагностики", "Установить тест AI Engine", "AI Commander 4.0 · установить / обновить"][indexPath.row]
             if indexPath.row == 3 { cell.detailTextLabel?.text = store.state.safe ? "Включён — выполнение заблокировано" : "Выключен" }
             if indexPath.row == 4 { cell.detailTextLabel?.text = "Запросы к сервисам и вставка ответа" }
         }
@@ -1264,8 +1303,8 @@ final class GoldgramPluginManager: UITableViewController, UIDocumentPickerDelega
     static let aiccWorkspace = #"""
 // @name AI Командный центр 2.1.8
 // @author @StanisSD
-// @description AI Commander 3.1 Workspace for Goldgram
-// @version 3.1.0
+// @description AI Commander 4.0 Profile Engine for Goldgram
+// @version 4.0.0
 // @requiresGoldAPI 1.4.0
 // @apiVersion 5
 // @permission.settings.read required
@@ -1317,7 +1356,7 @@ const builtins=[
   {value:"usage",title:"Статистика",icon:"chart.bar"}
 ];
 // Local prompt library, not executable code.
-const registryName="aicc-workspace-v1.json";
+const registryName="aicc-workspace-v1.json",profileRegistry="aicc-profiles-v2.json",profileBudget=512*1024;
 const bytes=v=>Array.from(v).reduce((n,c)=>{const cp=c.codePointAt(0);return n+(cp<=127?1:cp<=2047?2:cp<=65535?3:4);},0);
 const clean=(v,chars,limit)=>typeof v==="string"&&v.trim().length>0&&v.trim().length<=chars&&bytes(v.trim())<=limit?v.trim():null;
 const normalize=v=>typeof v==="string"?v.trim().replace(/^\//,"").toLowerCase():"";
@@ -1325,10 +1364,12 @@ const commandOK=v=>typeof v==="string"&&/^[a-zа-яё0-9_]{1,32}$/iu.test(v)&&v=
 const modeValues=["default","fast","smart","max"],outputValues=["default","draft","insert","clipboard","sheet"],sourceValues=["input","context"];
 const blankLibrary=()=>({version:1,next:1,tools:[],profiles:[]});
 function validLibrary(v){
-  if(!v||v.version!==1||!Number.isInteger(v.next)||v.next<1||v.next>100000000||!Array.isArray(v.tools)||!Array.isArray(v.profiles)||v.tools.length>8||v.profiles.length>8||bytes(JSON.stringify(v))>32768)return false;
+  if(!v||![1,2].includes(v.version)||!Number.isInteger(v.next)||v.next<1||v.next>100000000||!Array.isArray(v.tools)||!Array.isArray(v.profiles)||v.tools.length>8)return false;
+  const modern=v.version===2;
+  if(modern?(v.tools.length!==0||bytes(JSON.stringify(v))>profileBudget):(v.profiles.length>8||bytes(JSON.stringify(v))>32768))return false;
   const ids=new Set(),commands=new Set(),toolNames=new Set(),profileNames=new Set();
   for(const item of [...v.tools,...v.profiles]){
-    if(!item||typeof item.id!=="string"||!/^ws[tp][1-9][0-9]{0,7}$/.test(item.id)||Number(item.id.slice(3))>=v.next||ids.has(item.id)||!clean(item.title,60,240)||!clean(item.prompt,1200,3200))return false;
+    if(!item||typeof item.id!=="string"||!(modern&&/^custom[1-3]$/.test(item.id)||/^ws[tp][1-9][0-9]{0,7}$/.test(item.id)&&Number(item.id.slice(3))<v.next)||ids.has(item.id)||!clean(item.title,modern?80:60,modern?320:240)||!clean(item.prompt,1200,3200))return false;
     ids.add(item.id);
   }
   for(const item of v.tools){
@@ -1338,20 +1379,40 @@ function validLibrary(v){
   }
   for(const item of v.profiles){
     const name=item.title.toLowerCase();
-    if(!item.id.startsWith("wsp")||profileNames.has(name))return false;
+    if(!(item.id.startsWith("wsp")||modern&&/^custom[1-3]$/.test(item.id))||(!modern&&profileNames.has(name)))return false;
     profileNames.add(name);
   }
   return true;
 }
-let workspace,libraryInvalid=false;
-try{const v=GGAPI.files.readJSON(registryName);if(v===null)workspace=blankLibrary();else if(validLibrary(v))workspace=v;else throw Error("Invalid workspace");}
-catch(_){workspace=blankLibrary();libraryInvalid=true;}
+// v1 remains the rollback snapshot for profiles and the authoritative custom-tool registry.
+let workspace,legacy,modern,libraryInvalid=false;
+try{
+  legacy=GGAPI.files.readJSON(registryName)??blankLibrary();
+  if(legacy.version!==1||!validLibrary(legacy))throw Error("Invalid workspace");
+  modern=GGAPI.files.readJSON(profileRegistry);
+  if(modern===null){
+    const imported=legacy.profiles.map(x=>({...x}));let next=legacy.next;
+    for(let i=1;i<=3;i++){
+      const title=str(get("cp"+i+"Name",""),80),prompt=str(get("cp"+i+"Prompt",""),800);
+      if(!title||!prompt)continue;
+      // Preserve enabled legacy IDs. Previously disabled but populated slots get fresh IDs.
+      const id=get("cp"+i+"On",false)?"custom"+i:"wsp"+next++;
+      imported.push({id,title,prompt});
+    }
+    const candidate={version:2,next,tools:[],profiles:imported};
+    if(!validLibrary(candidate))throw Error("Invalid profile migration");
+    GGAPI.files.writeJSON(profileRegistry,candidate);modern=candidate;
+  }
+  if(modern.version!==2||!validLibrary(modern))throw Error("Invalid profiles");
+  workspace={version:2,next:Math.max(legacy.next,modern.next),tools:legacy.tools,profiles:modern.profiles};
+}catch(_){workspace=blankLibrary();libraryInvalid=true;}
 const toolRecord=id=>workspace.tools.find(x=>x.id===id);
 const reservedCommands=()=>["помощь","help","?","стоп","отмена","cancel","очистить","стереть","clear",...builtins.filter(x=>x.cmd).map(x=>normalize(get(x.cmd,x.def))).filter(Boolean)];
 const overlaps=(a,b)=>a===b||a.startsWith(b+" ")||a.startsWith(b+":")||b.startsWith(a+" ")||b.startsWith(a+":");
 const usableCommand=item=>!reservedCommands().some(x=>overlaps(x,item.command));
 function rebuildProfiles(){
-  for(const key of Object.keys(profiles))if(key.startsWith("wsp"))delete profiles[key];
+  if(libraryInvalid)return;
+  for(const key of Object.keys(profiles))if(key.startsWith("wsp")||/^custom[1-3]$/.test(key))delete profiles[key];
   for(const item of workspace.profiles)profiles[item.id]=[item.title,item.prompt];
 }
 rebuildProfiles();
@@ -1368,9 +1429,14 @@ function editor(kind,item){
     GGAPI.settings.setPlugin("wsTMenu",item?.menu===true);
   }
 }
-function saveLibrary(next){
-  if(libraryInvalid||!validLibrary(next))throw Error("Workspace quota or invalid data");
-  GGAPI.files.writeJSON(registryName,next);workspace=next;rebuildProfiles();
+function saveLibrary(next,kind){
+  if(libraryInvalid)return false;
+  const candidate=kind==="tools"?{...legacy,next:next.next,tools:next.tools}:{version:2,next:next.next,tools:[],profiles:next.profiles};
+  if(!validLibrary(candidate)){sheet("Workspace","Лимит объёма хранилища или недопустимые данные. Существующие записи не изменены.");return false;}
+  try{GGAPI.files.writeJSON(kind==="tools"?registryName:profileRegistry,candidate);}
+  catch(_){sheet("Workspace","Не удалось сохранить: квота хранилища. Существующие записи не изменены.");return false;}
+  if(kind==="tools")legacy=candidate;else modern=candidate;
+  workspace=next;rebuildProfiles();return true;
 }
 async function manageLibrary(kind,operation){
   if(libraryInvalid){sheet("Workspace","Библиотека повреждена или недоступна. Данные не перезаписаны.");return;}
@@ -1378,23 +1444,30 @@ async function manageLibrary(kind,operation){
   if(operation==="new"){editor(kind,null);renderUI();sheet("Workspace","Заполните название и промпт"+(kind==="tools"?", команду и параметры":"")+", затем нажмите «Сохранить».");return;}
   if(operation==="edit"){
     if(!list.length){sheet("Workspace","Библиотека пока пуста.");return;}
-    const chosen=await tile("Выбрать запись",list.map(x=>({value:x.id,title:x.title,icon:kind==="tools"?"sparkles":"person.crop.circle"})));
+    const chosen=await pagedChoices("Выбрать запись",list.map(x=>({value:x.id,title:x.title,icon:kind==="tools"?"sparkles":"person.crop.circle"})));
     const item=list.find(x=>x.id===chosen);if(!item)return;
     editor(kind,item);renderUI();return;
   }
   const id=get(prefix+"Id",""),existing=list.find(x=>x.id===id);
+  if(operation==="duplicate"&&kind==="profiles"){
+    if(!existing)return;
+    const base=existing.title.slice(0,65);let title=base+" (копия)",n=2;
+    while(list.some(x=>x.title.toLowerCase()===title.toLowerCase()))title=base+" (копия "+n++ +")";
+    editor(kind,{...existing,id:"",title});renderUI();sheet("Workspace","Копия подготовлена. Нажмите «Сохранить».");return;
+  }
   if(operation==="delete"){
     if(!existing){sheet("Workspace","Сначала выберите сохранённую запись.");return;}
     if(await tile("Удалить выбранную запись?",[{value:"yes",title:"Удалить",icon:"trash"}])!=="yes")return;
-    saveLibrary({...workspace,[kind]:list.filter(x=>x.id!==id)});
+    if(!saveLibrary({...workspace,[kind]:list.filter(x=>x.id!==id)},kind))return;
     if(kind==="profiles"&&get("asstProfile","friend")===id)GGAPI.settings.setPlugin("asstProfile","friend");
     editor(kind,null);renderUI();return;
   }
   if(operation!=="save")return;
   if(id&&!existing){sheet("Workspace","Запись больше не существует. Выберите «Новая запись».");return;}
-  if(!existing&&list.length>=8){sheet("Workspace","Лимит: 8 дополнительных записей этого типа.");return;}
-  const title=clean(get(prefix+"Title",""),60,240),prompt=clean(get(prefix+"Prompt",""),1200,3200);
-  if(!title||!prompt||list.some(x=>x.id!==id&&x.title.toLowerCase()===title.toLowerCase())){sheet("Workspace","Нужны уникальное название и непустой промпт (до 1200 символов / 3200 байт).");return;}
+  if(kind==="tools"&&!existing&&list.length>=8){sheet("Workspace","Лимит: 8 дополнительных инструментов.");return;}
+  const title=clean(get(prefix+"Title",""),kind==="profiles"?80:60,kind==="profiles"?320:240),prompt=clean(get(prefix+"Prompt",""),1200,3200);
+  if(!title||!prompt||((!existing||title.toLowerCase()!==existing.title.toLowerCase())&&list.some(x=>x.id!==id&&x.title.toLowerCase()===title.toLowerCase()))){sheet("Workspace","Нужны уникальное название и непустой промпт (до 1200 символов / 3200 байт).");return;}
+  if(!existing&&workspace.next>=100000000){sheet("Workspace","Исчерпаны идентификаторы библиотеки.");return;}
   const newId=id||("ws"+(kind==="tools"?"t":"p")+workspace.next);
   let item={id:newId,title,prompt};
   if(kind==="tools"){
@@ -1402,13 +1475,28 @@ async function manageLibrary(kind,operation){
     if(!commandOK(command)||reservedCommands().some(x=>overlaps(x,command))||list.some(x=>x.id!==id&&overlaps(x.command,command))){sheet("Workspace","Команда занята или недопустима. Используйте 1–32 буквы, цифры или _; без пробелов.");return;}
     item={...item,command,mode:get("wsTMode","default"),output:get("wsTOutput","default"),source:get("wsTSource","input"),menu:get("wsTMenu",false)===true};
   }
-  saveLibrary({...workspace,next:existing?workspace.next:workspace.next+1,[kind]:existing?list.map(x=>x.id===id?item:x):[...list,item]});
+  if(!saveLibrary({...workspace,next:existing?workspace.next:workspace.next+1,[kind]:existing?list.map(x=>x.id===id?item:x):[...list,item]},kind))return;
   editor(kind,item);renderUI();sheet("Workspace","Сохранено: "+title);
 }
 
 const allTools=()=>[...builtins,...workspace.tools.map(x=>({value:x.id,title:x.title,icon:"sparkles"}))];
 const enabled=t=>!t.flag||get(t.flag,true);
 const tile=(title,choices)=>GGAPI.ui.select(title,choices.map(({value,title,icon})=>({value,title,icon:icon||"sparkles"})),{layout:"tiles"});
+// Keep every RPC under the host's 24-choice ceiling. No truncation of library entries.
+async function pagedChoices(title,choices,extra=[]){
+  const step=20;let page=0;
+  if(!choices.length&&!extra.length)return null;
+  while(true){
+    const options=choices.slice(page*step,(page+1)*step);
+    if(page>0)options.push({value:"__prev",title:"← Предыдущая",icon:"arrow.uturn.backward"});
+    if((page+1)*step<choices.length)options.push({value:"__next",title:"Следующая →",icon:"list.bullet"});
+    options.push(...extra);
+    const chosen=await tile(title+" · "+(page+1)+"/"+Math.max(1,Math.ceil(choices.length/step)),options);
+    if(chosen==="__prev"&&page>0){page--;continue;}
+    if(chosen==="__next"&&(page+1)*step<choices.length){page++;continue;}
+    return options.some(x=>x.value===chosen)?chosen:null;
+  }
+}
 const chat=()=>GGAPI.chat.currentChatInfo();
 const peerKey=()=>{const id=GGAPI.chat.currentPeerId();return id?"aicc_profile_v21:"+id:null;};
 function profileKey(){
@@ -1416,16 +1504,17 @@ function profileKey(){
   const global=get("asstProfile","friend");
   return own(profiles,saved)?saved:own(profiles,global)?global:"friend";
 }
-async function selectProfile(){
-  const choices=Object.keys(profiles).map(value=>({value,title:profiles[value][0],icon:"person.crop.circle"}));
-  const key=peerKey();
-  if(key)choices.push({value:"reset",title:"Сбросить профиль",icon:"arrow.uturn.backward"});
-  const chosen=await tile("Профиль общения",choices);
+async function selectProfile(globalOnly=false){
+  if(libraryInvalid){sheet("Профиль","Библиотека недоступна. Настройки не изменены.");return;}
+  const current=globalOnly?get("asstProfile","friend"):profileKey();
+  const choices=Object.keys(profiles).map(value=>({value,title:(value===current?"✓ ":"")+profiles[value][0],icon:"person.crop.circle"}));
+  const key=!globalOnly&&get("perChatProfile",true)?peerKey():null;
+  const chosen=await pagedChoices(globalOnly?"Профиль по умолчанию":"Профиль общения",choices,key?[{value:"reset",title:"Сбросить профиль",icon:"arrow.uturn.backward"}]:[]);
   if(!chosen)return;
   if(chosen==="reset"&&key){GGAPI.storage.remove(key);sheet("Профиль","Профиль чата сброшен.");return;}
   if(!own(profiles,chosen))return;
-  if(key&&get("perChatProfile",true))GGAPI.storage.set(key,chosen);
-  else GGAPI.settings.setPlugin("asstProfile",chosen);
+  if(key)GGAPI.storage.set(key,chosen);
+  else {GGAPI.settings.setPlugin("asstProfile",chosen);renderUI();}
   sheet("Профиль",profiles[chosen][0]);
 }
 function contextText(n){
@@ -1543,7 +1632,7 @@ async function generate(tool,prompt,text){
 }
 async function safe(fn){try{await fn();}catch(_){sheet("AI Commander","Действие отменено или недоступно. Проверь разрешения, ключ, модель и диагностику.");}}
 async function openPanel(input){
-  const choice=await tile("AI Commander 3.1",allTools().filter(enabled));
+  const choice=await tile("AI Commander 4.0",allTools().filter(enabled));
   if(choice&&allTools().some(t=>t.value===choice))await perform(choice,input);
 }
 async function quick(){
@@ -1579,7 +1668,7 @@ const registeredActions=[];
 function renderUI(){
 GGAPI.settings.clearSections();
 for(const id of registeredActions.splice(0))GGAPI.ui.removeMessageContextAction(id);
-GGAPI.settings.addSection({title:"AI Commander 3.1 · Workspace",items:[
+GGAPI.settings.addSection({title:"AI Commander 4.0 · Workspace",items:[
   {type:"card",key:"aiccWelcome",title:"✦ Goldgram Intelligence",detail:"Свои инструменты, библиотека профилей, карточки ответов  •  GoldAPI 1.4"},
   button("btnPanel","Открыть AI-панель"),button("btnBalance","Баланс DeepSeek"),button("btnUsage","Локальная статистика")
 ]});
@@ -1597,12 +1686,11 @@ section("Кнопка и вывод",[
   toggle("contextActions","AI в меню сообщений",true)
 ],"Отправка сообщений только вручную.");
 section("Профили",[
-  sel("asstProfile","Профиль по умолчанию","friend",Object.keys(profiles).map(k=>opt(k,profiles[k][0]))),
+  button("btnDefaultProfile","Профиль по умолчанию: "+(profiles[get("asstProfile","friend")]||profiles.friend)[0]),
   {type:"slider",key:"asstTone",title:"Живость тона",min:1,max:10,step:1,default:5},
   sel("asstLength","Длина","medium",[opt("short","Коротко"),opt("medium","Средне"),opt("long","Развёрнуто")]),
-  toggle("asstEmoji","Эмодзи",true),toggle("asstContext","Использовать доступный контекст",true),toggle("perChatProfile","Профиль для каждого чата",true),
-  ...[1,2,3].flatMap(i=>[toggle("cp"+i+"On","Свой профиль "+i,false),text("cp"+i+"Name","Название "+i,"",80),{type:"textarea",key:"cp"+i+"Prompt",title:"Промпт "+i,default:"",maxLength:800}])
-],"Старая память сохранена, но не используется в Alpha.");
+  toggle("asstEmoji","Эмодзи",true),toggle("asstContext","Использовать доступный контекст",true),toggle("perChatProfile","Профиль для каждого чата",true)
+],"Создавайте свои профили через библиотеку. Старые настройки сохранены.");
 section("Инструменты и команды",[
   ...builtins.filter(t=>t.cmd).flatMap(t=>[...(t.flag?[toggle(t.flag,t.title,true)]:[]),text(t.cmd,"Команда: "+t.title,t.def,40)]),
   sel("trLang","Язык перевода","auto",["auto","английский","русский","испанский","немецкий","французский","китайский","турецкий"].map(x=>opt(x,x==="auto"?"Авто RU/EN":x))),
@@ -1621,10 +1709,10 @@ section("Свои инструменты",[
   toggle("wsTMenu","Показывать в контекстном меню",false),button("wsTSave","Сохранить"),button("wsTDelete","Удалить выбранный")
 ],"Промпты хранятся локально. Используются по явному действию; настройка контекста влияет на отправляемые данные.");
 section("Библиотека профилей",[
-  {type:"info",key:"wsPInfo",title:"Дополнительные профили · "+workspace.profiles.length+" / 8",detail:libraryInvalid?"Библиотека недоступна; данные сохранены.":workspace.profiles.map(x=>x.title).join("\n")||"Старые три профиля остаются в разделе «Профили»."},
+  {type:"info",key:"wsPInfo",title:"Мои профили · "+workspace.profiles.length,detail:libraryInvalid?"Библиотека недоступна; данные сохранены.":"Единая библиотека. Нет лимита количества; объём до 512 КиБ."},
   button("wsPNew","Новый профиль"),button("wsPEdit","Выбрать для редактирования"),
   {type:"info",key:"wsPEditing",title:get("wsPId","")?"Редактирование сохранённого":"Новая запись"},
-  text("wsPTitle","Название","",60),{type:"textarea",key:"wsPPrompt",title:"Промпт",default:"",maxLength:1200},button("wsPSave","Сохранить"),button("wsPDelete","Удалить выбранный")
+  text("wsPTitle","Название","",80),{type:"textarea",key:"wsPPrompt",title:"Промпт",default:"",maxLength:1200},button("wsPDuplicate","Создать копию"),button("wsPSave","Сохранить"),button("wsPDelete","Удалить выбранный")
 ],"Готовые профили доступны в общем списке и могут назначаться чату.");
 GGAPI.ui.addFloatingButton({id:"aicc_button_v2",title:"AI"},()=>safe(quick));
 if(get("contextActions",true)){
@@ -1639,7 +1727,8 @@ if(get("contextActions",true)){
 }
 renderUI();
 GGAPI.events.on("settings.action",p=>safe(async()=>{
-  const match=/^ws([TP])(New|Edit|Save|Delete)$/.exec(p.key||"");
+  if(p.key==="btnDefaultProfile"){await selectProfile(true);return;}
+  const match=/^ws([TP])(New|Edit|Save|Delete|Duplicate)$/.exec(p.key||"");
   if(match){await manageLibrary(match[1]==="T"?"tools":"profiles",match[2].toLowerCase());return;}
   if(p.key==="btnPanel"){await openPanel("");return;}
   if(p.key==="btnBalance"){await perform("balance","");return;}
@@ -2831,9 +2920,11 @@ private struct GoldgramWorkspaceLibrary: Decodable {
 
     static func read(_ body: String?) -> GoldgramWorkspaceLibrary? {
         guard let body else { return GoldgramWorkspaceLibrary(version: 1, next: 1, tools: [], profiles: []) }
-        guard body.utf8.count <= 32768, let library = try? JSONDecoder().decode(Self.self, from: Data(body.utf8)),
-              library.version == 1, (1...100000000).contains(library.next),
-              library.tools.count <= 8, library.profiles.count <= 8 else { return nil }
+        guard body.utf8.count <= 512 * 1024, let library = try? JSONDecoder().decode(Self.self, from: Data(body.utf8)),
+              [1, 2].contains(library.version), (1...100000000).contains(library.next),
+              library.tools.count <= 8 else { return nil }
+        let modern = library.version == 2
+        guard modern ? library.tools.isEmpty : (body.utf8.count <= 32768 && library.profiles.count <= 8) else { return nil }
         var ids = Set<String>(), commands = Set<String>()
         func textOK(_ value: String, _ chars: Int, _ bytes: Int) -> Bool {
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2842,10 +2933,12 @@ private struct GoldgramWorkspaceLibrary: Decodable {
         for (entries, prefix) in [(library.tools, "wst"), (library.profiles, "wsp")] {
             var titles = Set<String>()
             for entry in entries {
-                guard entry.id.range(of: "^" + prefix + "[1-9][0-9]{0,7}$", options: .regularExpression) != nil,
-                      let number = Int(entry.id.dropFirst(3)), number < library.next, ids.insert(entry.id).inserted,
-                      textOK(entry.title, 60, 240), textOK(entry.prompt, 1200, 3200),
-                      titles.insert(entry.title.lowercased()).inserted else { return nil }
+                let numbered = entry.id.range(of: "^" + prefix + "[1-9][0-9]{0,7}$", options: .regularExpression) != nil &&
+                    (Int(entry.id.dropFirst(3)).map { $0 < library.next } ?? false)
+                let migrated = modern && prefix == "wsp" && entry.id.range(of: "^custom[1-3]$", options: .regularExpression) != nil
+                guard numbered || migrated, ids.insert(entry.id).inserted,
+                      textOK(entry.title, modern ? 80 : 60, modern ? 320 : 240), textOK(entry.prompt, 1200, 3200),
+                      modern || titles.insert(entry.title.lowercased()).inserted else { return nil }
                 if prefix == "wst" {
                     guard let command = entry.command, command == command.lowercased(),
                           command.range(of: "^[a-zа-яё0-9_]{1,32}$", options: .regularExpression) != nil, commands.insert(command).inserted,
@@ -2856,6 +2949,12 @@ private struct GoldgramWorkspaceLibrary: Decodable {
             }
         }
         return library
+    }
+    static func combined(legacy: String?, modern: String?) -> GoldgramWorkspaceLibrary? {
+        guard let old = read(legacy), old.version == 1 else { return nil }
+        guard let modern else { return old }
+        guard let profiles = read(modern), profiles.version == 2 else { return nil }
+        return GoldgramWorkspaceLibrary(version: 2, next: max(old.next, profiles.next), tools: old.tools, profiles: profiles.profiles)
     }
     func entries(tools isTools: Bool) -> [Entry] { isTools ? tools : profiles }
     // Same scratch keys/defaults as editor(kind,item) in the unchanged built-in JS.
@@ -2881,6 +2980,7 @@ private enum GoldgramWorkspaceEditorLayout {
         if tools { rows.append([p+"Command"]) }
         rows.append([p+"Prompt"])
         if tools { rows += [["wsTMode","wsTOutput"],["wsTSource","wsTMenu"]] }
+        if !tools && existing { rows.append(["wsPDuplicate"]) }
         rows.append(existing ? [p+"Save",p+"Delete"] : [p+"Save"])
         return compact ? rows.flatMap { $0.map { [$0] } } : rows
     }
@@ -2917,7 +3017,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
     private var isWorkspaceEditor: Bool { isWorkspace && page?.isEditor == true }
     private func workspaceLibrary(_ record: GoldgramPluginRecord) -> GoldgramWorkspaceLibrary? {
         guard record.grants.contains("storage"), record.grants.contains("settings.read") else { return nil }
-        return GoldgramWorkspaceLibrary.read(record.fileData?["aicc-workspace-v1.json"])
+        return GoldgramWorkspaceLibrary.combined(legacy: record.fileData?["aicc-workspace-v1.json"], modern: record.fileData?[GoldgramPluginStore.profileFile])
     }
     private var workspaceEditorSections: [[String: Any]] {
         guard isWorkspaceEditor, let page else { return [] }
@@ -2927,7 +3027,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         return page.sections(sections).map { section in
             var result = section
             result["items"] = (section["items"] as? [[String: Any]] ?? []).filter {
-                existing || $0["key"] as? String != prefix + "Delete"
+                existing || ![prefix + "Delete", "wsPDuplicate"].contains($0["key"] as? String ?? "")
             }
             return result
         }
@@ -2943,7 +3043,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         return network ? Array(0...12) : Array(0...7) + Array(10...12)
     }
     private func refreshTitle() {
-        title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 3.1" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
+        title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 4.0" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
         if isWorkspaceEditor, let page {
             let prefix = page.workspaceTools ? "wsT" : "wsP"
             let values = GoldgramPluginStore.decodeValues(store.record(id)?.settings ?? [:])
@@ -3088,14 +3188,33 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         guard !editorPage.sections(sections).isEmpty else {
             label("Сначала обновите настройки плагина в разделе «Управление»."); return cell
         }
-        label("Библиотека · \(entries.count) / 8")
+        label(isTools ? "Библиотека · \(entries.count) / 8" : "Мои профили · \(entries.count)")
         let accent = UIColor { traits in
             traits.userInterfaceStyle == .dark ? UIColor(red: 0.96, green: 0.79, blue: 0.40, alpha: 1) : UIColor(red: 0.48, green: 0.33, blue: 0.06, alpha: 1)
         }
-        var tiles: [(id: String?, title: String, subtitle: String?, icon: String)] = entries.map {
+        // The searchable UITableView picker renders large libraries lazily; keep the dashboard bounded.
+        if !isTools {
+            let search = UIButton(type: .system)
+            search.setTitle("Все профили / поиск", for: .normal)
+            search.setImage(UIImage(systemName: "magnifyingglass"), for: .normal)
+            search.isEnabled = run == nil && !entries.isEmpty
+            search.addAction(UIAction { [weak self] _ in
+                guard let self, self.run == nil else { return }
+                let options: [[String: Any]] = entries.map { ["value": $0.id, "title": $0.title] }
+                let screen = GoldgramPluginChoiceScreen(title: "Все профили", options: options, selected: nil) { [weak self] value in
+                    guard let self, let key = value as? String, self.navigationController?.topViewController === self else { return }
+                    self.openWorkspaceEditor(entryID: key)
+                }
+                self.navigationController?.pushViewController(screen, animated: true)
+            }, for: .touchUpInside)
+            stack.addArrangedSubview(search)
+        }
+        var tiles: [(id: String?, title: String, subtitle: String?, icon: String)] = []
+        if !isTools || entries.count < 8 { tiles.append((nil, isTools ? "Создать инструмент" : "Создать профиль", nil, "plus.circle")) }
+        tiles += (isTools ? entries : Array(entries.prefix(12))).map {
             ($0.id, $0.title, isTools ? "/" + ($0.command ?? "") : nil, isTools ? "wand.and.stars" : "person.crop.circle")
         }
-        if entries.count < 8 { tiles.append((nil, isTools ? "Создать инструмент" : "Создать профиль", nil, "plus.circle")) }
+        if !isTools && entries.count > 12 { label("Остальные записи доступны через поиск.") }
         let columns = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 1 : 2
         for offset in stride(from: 0, to: tiles.count, by: columns) {
             let row = UIStackView(); row.axis = .horizontal; row.spacing = 12; row.distribution = .fillEqually
@@ -3160,7 +3279,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         let accent = UIColor { traits in
             traits.userInterfaceStyle == .dark ? UIColor(red: 0.96, green: 0.79, blue: 0.40, alpha: 1) : UIColor(red: 0.48, green: 0.33, blue: 0.06, alpha: 1)
         }
-        let icons = ["Title":"textformat","Command":"command","Prompt":"doc.text","Mode":"brain","Output":"square.and.pencil","Source":"text.bubble","Menu":"list.bullet","Save":"checkmark.circle.fill","Delete":"trash"]
+        let icons = ["Title":"textformat","Command":"command","Prompt":"doc.text","Mode":"brain","Output":"square.and.pencil","Source":"text.bubble","Menu":"list.bullet","Save":"checkmark.circle.fill","Delete":"trash","Duplicate":"plus.square.on.square"]
         label(existing ? "Измените нужные параметры, затем сохраните." : "Заполните название и промпт" + (page.workspaceTools ? ", а также команду." : "."))
         for keys in rows {
             let row = UIStackView(); row.axis = .horizontal; row.spacing = 12; row.distribution = .fillEqually
@@ -3233,7 +3352,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         defer { GoldgramPluginRun.releaseUpdateLease(lease) }
         let entries = library.entries(tools: page.workspaceTools)
         let entry = entries.first { $0.id == entryID }
-        guard entryID == nil ? entries.count < 8 : entry != nil else { tableView.reloadData(); return }
+        guard entryID == nil ? (!page.workspaceTools || entries.count < 8) : entry != nil else { tableView.reloadData(); return }
         reloadSchema()
         let target: GoldgramAICCSettingsPage = page.workspaceTools ? .toolEditor : .profileEditor
         guard !target.sections(sections).isEmpty else { showPluginError("Обновите настройки плагина."); return }
@@ -3453,7 +3572,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
             self.navigationController?.pushViewController(editor, animated: true)
         })
         if GoldgramPluginUpdate.validate(record.manifest, GoldgramPluginManifest(GoldgramPluginManager.aiccWorkspace)) == nil {
-            alert.addAction(UIAlertAction(title: "AI Commander 3.1 · Workspace", style: .default) { [weak self] _ in
+            alert.addAction(UIAlertAction(title: "AI Commander 4.0 · Profile Engine", style: .default) { [weak self] _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self = self] in
                     self?.confirmReplacement(GoldgramPluginManager.aiccWorkspace, expected: record.code)
                 }
@@ -3558,7 +3677,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
                 if event == "plugin.start" || !sections.isEmpty || result["schemaCleared"] as? Bool == true { current.settingsSchema = schema }
             }
             if current.grants.contains("storage") {
-                guard let files = GoldgramPluginStore.mergedFiles(base: p.fileData, latest: current.fileData, raw: result["files"]) else { self.status = "Некорректные файлы или превышена квота."; self.tableView.reloadData(); return }
+                guard let files = GoldgramPluginStore.mergedFiles(base: p.fileData, latest: current.fileData, raw: result["files"], profileEngine: GoldgramPluginStore.profileEngine(p), profileIdentity: GoldgramPluginStore.profileIdentity(p)) else { self.status = "Некорректные файлы или превышена квота."; self.tableView.reloadData(); return }
                 current.storage = mergedStorage; current.fileData = files
             }
             current.lifecycleSubscriptions = GoldgramPluginLifecycle.subscriptions(result["lifecycleSubscriptions"], grants: current.grants)
@@ -3782,7 +3901,7 @@ final class GoldgramPluginChatRun {
                 if !checked.isEmpty || result["schemaCleared"] as? Bool == true { current.settingsSchema = schema }
             }
             if current.grants.contains("storage") {
-                guard let files = GoldgramPluginStore.mergedFiles(base: p.fileData, latest: current.fileData, raw: result["files"]) else { completion(nil, "Некорректные файлы или превышена квота."); return }
+                guard let files = GoldgramPluginStore.mergedFiles(base: p.fileData, latest: current.fileData, raw: result["files"], profileEngine: GoldgramPluginStore.profileEngine(p), profileIdentity: GoldgramPluginStore.profileIdentity(p)) else { completion(nil, "Некорректные файлы или превышена квота."); return }
                 current.storage = mergedStorage; current.fileData = files
             }
             current.lifecycleSubscriptions = GoldgramPluginLifecycle.subscriptions(result["lifecycleSubscriptions"], grants: current.grants)

@@ -479,16 +479,16 @@ assert.ok(!Object.keys(result.storage).some(k=>k.startsWith("aicc_mem_v2:")));
 console.log("AICC Alpha: legacy settings, tile dispatch, cancel, typed AI, profile and permission contracts passed");
 
 const ws = """ + json.dumps(workspace_sample) + """;
-const wsGrants=sdkGrants(ws,true),wsFile="aicc-workspace-v1.json";
+const wsGrants=sdkGrants(ws,true),wsFile="aicc-workspace-v1.json",profileFile="aicc-profiles-v2.json";
 const wsRun=async(event,settings={},files={},extra={})=>{
- await self.onmessage({data:{source:ws,grants:wsGrants,event,settings,files,managedKey:true,...extra}});
+ await self.onmessage({data:{source:ws,grants:wsGrants,event,settings,files,managedKey:true,profileEngine:true,...extra}});
  assert.ok(!result.error);return result;
 };
 const beforeWs=requests.length;
 const wsStart=await wsRun("plugin.start",{cp1On:true,cp1Name:"Legacy",cp1Prompt:"Legacy prompt",asstProfile:"custom1"});
 assert.equal(wsStart.sections.length,7);assert.equal(wsStart.settings.cp1Prompt,"Legacy prompt");assert.equal(requests.length,beforeWs);
-assert.ok(!wsStart.files[wsFile]);
-const newTool=await wsRun("settings.action",{...wsStart.settings,wsTTitle:"My tool",wsTCommand:"mytool",wsTPrompt:"Synthetic custom prompt",wsTMode:"fast",wsTOutput:"sheet",wsTSource:"input",wsTMenu:true},{},{key:"wsTSave"});
+assert.ok(!wsStart.files[wsFile]);assert.equal(JSON.parse(wsStart.files[profileFile]).profiles[0].id,"custom1");
+const newTool=await wsRun("settings.action",{...wsStart.settings,wsTTitle:"My tool",wsTCommand:"mytool",wsTPrompt:"Synthetic custom prompt",wsTMode:"fast",wsTOutput:"sheet",wsTSource:"input",wsTMenu:true},wsStart.files,{key:"wsTSave"});
 let wsData=JSON.parse(newTool.files[wsFile]);
 assert.equal(wsData.tools.length,1);assert.equal(wsData.tools[0].id,"wst1");assert.equal(newTool.settings.wsTId,"wst1");
 assert.ok(newTool.contextActions.some(x=>x.id==="aicc_ctx_wst1"));assert.equal(requests.length,beforeWs);
@@ -503,8 +503,8 @@ assert.equal(JSON.parse(requests.at(-1).args.body).messages[1].content,"selected
 const edit=await wsRun("settings.action",{...wsSavedSettings,wsTTitle:"Renamed"},wsSavedFiles,{key:"wsTSave"});
 assert.equal(JSON.parse(edit.files[wsFile]).tools[0].id,"wst1");assert.equal(JSON.parse(edit.files[wsFile]).tools[0].title,"Renamed");
 const profile=await wsRun("settings.action",{...edit.settings,wsPTitle:"Extra profile",wsPPrompt:"Use the extra style"},edit.files,{key:"wsPSave"});
-wsData=JSON.parse(profile.files[wsFile]);assert.equal(wsData.profiles[0].id,"wsp2");assert.equal(wsData.next,3);
-assert.ok(profile.sections.find(x=>x.title==="Профили").items.find(x=>x.key==="asstProfile").options.some(x=>x.value==="wsp2"));
+wsData=JSON.parse(profile.files[profileFile]);assert.equal(wsData.profiles.find(x=>x.title==="Extra profile").id,"wsp2");assert.equal(wsData.next,3);
+assert.ok(profile.sections.find(x=>x.title==="Профили").items.some(x=>x.key==="btnDefaultProfile"));
 await wsRun("floating.tap",{...profile.settings,asstProfile:"wsp2",perChatProfile:false,aiccPanelMode:"quick",asstContext:false},profile.files,{context:aiccCtx});
 assert.ok(JSON.parse(requests.at(-1).args.body).messages[0].content.includes("Use the extra style"));
 tileChoice=null;
@@ -528,6 +528,66 @@ await wsRun("floating.tap",{...wsSavedSettings,asstContext:false},wsSavedFiles,{
 assert.equal(result.output,null);
 workspaceAnswer=null;workspaceChoices=[];
 console.log("AICC Workspace: registry, migration, custom commands, profile library and candidate cards passed");
+
+// Profile Engine 4.0: >50 records, beyond the original 64KiB quota, legacy IDs, paging, rollback snapshot.
+const oldRegistry=JSON.stringify({version:1,next:2,tools:[],profiles:[{id:"wsp1",title:"Old library",prompt:"Old library prompt"}]});
+const seeded=await wsRun("plugin.start",{cp1On:true,cp1Name:"Legacy active",cp1Prompt:"Legacy active prompt",cp2On:false,cp2Name:"Legacy inactive",cp2Prompt:"Legacy inactive prompt",asstProfile:"custom1"},{[wsFile]:oldRegistry});
+let engine=seeded;
+assert.equal(engine.files[wsFile],oldRegistry);
+assert.equal(JSON.parse(engine.files[profileFile]).profiles[0].id,"wsp1");
+assert.ok(JSON.parse(engine.files[profileFile]).profiles.some(x=>x.id==="custom1"));
+assert.ok(JSON.parse(engine.files[profileFile]).profiles.some(x=>x.title==="Legacy inactive"&&x.id!=="custom2"));
+for(let i=0;i<60;i++){
+  engine=await wsRun("settings.action",{...engine.settings,wsPId:"",wsPTitle:"Profile "+i,wsPPrompt:"Prompt "+i+" "+"x".repeat(1150)},engine.files,{key:"wsPSave"});
+}
+const large=JSON.parse(engine.files[profileFile]);
+assert.equal(large.profiles.length,63);assert.ok(engine.files[profileFile].length>65536);assert.equal(engine.files[wsFile],oldRegistry);
+const last=large.profiles.at(-1);
+workspaceChoices=["__next","__next","__next",last.id];
+await wsRun("settings.action",engine.settings,engine.files,{key:"btnDefaultProfile"});
+assert.equal(result.settings.asstProfile,last.id);
+assert.ok(requests.filter(x=>x.method==="ui.select").every(x=>x.args.choices.length<=24));
+await wsRun("floating.tap",{...engine.settings,asstProfile:last.id,perChatProfile:false,aiccPanelMode:"quick",asstContext:false},engine.files,{context:aiccCtx});
+assert.ok(JSON.parse(requests.at(-1).args.body).messages[0].content.includes("Prompt 59"));
+const copy=await wsRun("settings.action",{...engine.settings,wsPId:last.id},engine.files,{key:"wsPDuplicate"});
+assert.equal(copy.settings.wsPId,"");assert.ok(copy.settings.wsPTitle.includes("копия"));assert.equal(copy.files[profileFile],engine.files[profileFile]);
+const copied=await wsRun("settings.action",copy.settings,copy.files,{key:"wsPSave"});
+assert.equal(JSON.parse(copied.files[profileFile]).profiles.length,64);
+tileChoice="yes";
+const removed=await wsRun("settings.action",{...copied.settings,wsPId:last.id,asstProfile:last.id},copied.files,{key:"wsPDelete"});
+assert.equal(removed.settings.asstProfile,"friend");
+assert.ok(!JSON.parse(removed.files[profileFile]).profiles.some(x=>x.id===last.id));
+const badProfile=await wsRun("settings.action",{...engine.settings,wsPId:"",wsPTitle:"New",wsPPrompt:"test"},{...engine.files,[profileFile]:"broken"},{key:"wsPSave"});
+assert.equal(badProfile.files[profileFile],"broken");assert.ok(badProfile.output.text.includes("не перезаписаны"));
+// User, group, channel and linked discussion use the same profile resolver; native TTL policy is unchanged.
+for(const [peer,type,writable] of [["user:0","user",true],["group:0","group",true],["channel:0","channel",false],["group:discussion","group",true]]){
+  const ctx={...aiccCtx,peerId:peer,type,draftWritable:writable,selectedMessage:{id:"1",text:"selected synthetic text"}};
+  workspaceChoices=["__next","__next","__next",last.id];
+  const assigned=await wsRun("context.tap",{...engine.settings,perChatProfile:true},engine.files,{key:"aicc_ctx_profile",context:ctx});
+  assert.equal(assigned.storage["aicc_profile_v21:"+peer],last.id);
+  await wsRun("context.tap",{...engine.settings,asstContext:false,perChatProfile:true},engine.files,{key:"aicc_ctx_reply",context:ctx,storage:assigned.storage});
+  assert.ok(JSON.parse(requests.at(-1).args.body).messages[0].content.includes("Prompt 59"));
+  assert.equal(JSON.parse(requests.at(-1).args.body).messages[1].content,"selected synthetic text");
+  assert.equal(result.output.kind,writable?"draft":"sheet");
+}
+await wsRun("context.tap",{...removed.settings,asstContext:false,perChatProfile:true},removed.files,{key:"aicc_ctx_reply",context:{...aiccCtx,selectedMessage:{id:"1",text:"test"}},storage:{"aicc_profile_v21:p":last.id}});
+assert.ok(JSON.parse(requests.at(-1).args.body).messages[0].content.includes("Тепло"));
+const reopened=await wsRun("plugin.start",{...engine.settings,cp1Prompt:"changed old slot"},engine.files);
+assert.equal(reopened.files[profileFile],engine.files[profileFile]);
+const full={version:2,next:1,tools:[],profiles:[]};
+while(true){
+  const n=full.next,entry={id:"wsp"+n,title:"Full "+n,prompt:"x".repeat(1200)};
+  const candidate={...full,next:n+1,profiles:[...full.profiles,entry]};
+  if(JSON.stringify(candidate).length>512*1024)break;
+  full.next=n+1;full.profiles.push(entry);
+}
+const fullRaw=JSON.stringify(full);
+assert.ok(fullRaw.length>500000);
+const refused=await wsRun("settings.action",{...engine.settings,wsPId:"",wsPTitle:"Overflow profile",wsPPrompt:"x".repeat(1200)},{...engine.files,[profileFile]:fullRaw},{key:"wsPSave"});
+assert.equal(refused.files[profileFile],fullRaw);assert.ok(refused.output.text.includes("не изменены"));
+await self.onmessage({data:{source:'GGAPI.files.writeText("aicc-profiles-v2.json","x".repeat(70000));',grants:["storage"],event:"plugin.start"}});
+assert.ok(result.error);
+console.log("AICC Profile Engine 4.0: migration, >50 records, quota, paging, edit/copy/delete, corrupt preservation, scoped reply and profile isolation passed");
 
 
 
@@ -828,11 +888,27 @@ assert "if isDashboard || isWorkspaceLibrary || isWorkspaceEditor { return [] }"
 if sys.platform == "darwin":
     workspace_ui = source.split("// BEGIN GOLDGRAM_WORKSPACE_LIBRARY_UI\n",1)[1].split("// END GOLDGRAM_WORKSPACE_LIBRARY_UI",1)[0]
     routing = source.split("// BEGIN GOLDGRAM_AICC_DASHBOARD_ROUTING\n",1)[1].split("// END GOLDGRAM_AICC_DASHBOARD_ROUTING",1)[0]
+    # Exercise the actual native file-merge methods without UIKit or a live plugin store.
+    file_rules = "enum GoldgramPluginRouting {" + source.split("enum GoldgramPluginRouting {",1)[1].split("\nstruct GoldgramPluginExecutionSlots",1)[0]
+    file_rules += "\nprivate enum GoldgramPluginStore {\n"
+    file_rules += "    static func safeKey(" + source.split("    static func safeKey(",1)[1].split("    static func validatedSections(",1)[0]
+    file_rules += "    static func validatedFiles(" + source.split("    static func validatedFiles(",1)[1].split("    static let profileFile",1)[0]
+    file_rules += '    static let profileFile = "aicc-profiles-v2.json"\n'
+    file_rules += "    static func mergedFiles(" + source.split("    static func mergedFiles(",1)[1].split("    static func decodeValues(",1)[0] + "}\n"
     fixture = r'''
 let valid = #"{"version":1,"next":3,"tools":[{"id":"wst1","title":"News","prompt":"Analyse","command":"news","mode":"fast","output":"sheet","source":"input","menu":true}],"profiles":[{"id":"wsp2","title":"Friend","prompt":"Friendly"}]}"#
 private let library = GoldgramWorkspaceLibrary.read(valid)!
 precondition(GoldgramWorkspaceLibrary.read(nil)?.tools.isEmpty == true)
 precondition(GoldgramWorkspaceLibrary.read("broken") == nil)
+let many: [[String: Any]] = (1...70).map { ["id":"wsp"+String($0),"title":"P"+String($0),"prompt":String(repeating:"x",count:1100)] }
+let modernObject: [String:Any] = ["version":2,"next":71,"tools":[],"profiles":many]
+let modernText = String(data:try! JSONSerialization.data(withJSONObject:modernObject),encoding:.utf8)!
+precondition(modernText.utf8.count > 65536)
+precondition(GoldgramWorkspaceLibrary.read(modernText)?.profiles.count == 70)
+precondition(GoldgramWorkspaceLibrary.combined(legacy:valid,modern:modernText)?.tools.count == 1)
+precondition(GoldgramWorkspaceLibrary.combined(legacy:valid,modern:modernText)?.profiles.count == 70)
+precondition(GoldgramWorkspaceLibrary.combined(legacy:valid,modern:"broken") == nil)
+precondition(GoldgramWorkspaceLibrary.read(modernText.replacingOccurrences(of:"wsp70",with:"custom1"))?.profiles.contains(where:{$0.id=="custom1"}) == true)
 precondition(GoldgramWorkspaceLibrary.read(valid.replacingOccurrences(of: "wst1", with: "wst3")) == nil)
 precondition(GoldgramWorkspaceLibrary.read(valid.replacingOccurrences(of: "fast", with: "bad")) == nil)
 precondition(library.entries(tools: true).count == 1 && library.entries(tools: false).count == 1)
@@ -849,17 +925,32 @@ private func keys(_ page: GoldgramAICCSettingsPage) -> [String] {
 precondition(keys(.customTools).isEmpty && keys(.profileLibrary).isEmpty)
 precondition(keys(.toolEditor) == ["wsTTitle","wsTSave"] && keys(.profileEditor) == ["wsPTitle","wsPSave"])
 precondition(GoldgramWorkspaceEditorLayout.rows(tools: true, existing: false, compact: false) == [["wsTTitle"],["wsTCommand"],["wsTPrompt"],["wsTMode","wsTOutput"],["wsTSource","wsTMenu"],["wsTSave"]])
-precondition(GoldgramWorkspaceEditorLayout.rows(tools: false, existing: true, compact: false) == [["wsPTitle"],["wsPPrompt"],["wsPSave","wsPDelete"]])
+precondition(GoldgramWorkspaceEditorLayout.rows(tools: false, existing: true, compact: false) == [["wsPTitle"],["wsPPrompt"],["wsPDuplicate"],["wsPSave","wsPDelete"]])
 precondition(GoldgramWorkspaceEditorLayout.rows(tools: true, existing: true, compact: true).allSatisfy { $0.count == 1 })
 precondition(GoldgramWorkspaceEditorLayout.savedID(tools: true, before: ["wsTId":""], after: ["wsTId":"wst1"], library: library, output: "Сохранено: News") == "wst1")
 precondition(GoldgramWorkspaceEditorLayout.savedID(tools: true, before: ["wsTId":"wst2"], after: ["wsTId":"wst1"], library: library, output: "Сохранено: News") == nil)
 precondition(GoldgramWorkspaceEditorLayout.savedID(tools: true, before: [:], after: ["wsTId":"wst1"], library: library, output: "Команда занята") == nil)
 precondition(GoldgramWorkspaceEditorLayout.savedID(tools: false, before: [:], after: ["wsPId":"wsp2"], library: library, output: "Сохранено: Friend") == "wsp2")
-print("Workspace UI routing, registry and editor: 17 checks passed")
+let key = "aicc-profiles-v2.json"
+let oldFiles = ["aicc-workspace-v1.json":valid]
+let newFiles = ["aicc-workspace-v1.json":valid,key:modernText]
+precondition(GoldgramPluginStore.mergedFiles(base:oldFiles,latest:oldFiles,raw:newFiles,profileEngine:true) == newFiles)
+precondition(GoldgramPluginStore.mergedFiles(base:oldFiles,latest:oldFiles,raw:newFiles) == nil)
+let changed = ["aicc-workspace-v1.json":valid,key:modernText.replacingOccurrences(of:"P70",with:"Renamed")]
+precondition(GoldgramPluginStore.mergedFiles(base:newFiles,latest:newFiles,raw:changed,profileEngine:true) == changed)
+let concurrent = ["aicc-workspace-v1.json":valid,key:modernText.replacingOccurrences(of:"P70",with:"Concurrent")]
+precondition(GoldgramPluginStore.mergedFiles(base:newFiles,latest:concurrent,raw:changed,profileEngine:true) == nil)
+precondition(GoldgramPluginStore.mergedFiles(base:newFiles,latest:concurrent,raw:newFiles,profileEngine:true) == concurrent)
+precondition(GoldgramPluginStore.mergedFiles(base:newFiles,latest:newFiles,raw:oldFiles,profileIdentity:true) == newFiles)
+precondition(GoldgramPluginStore.mergedFiles(base:newFiles,latest:newFiles,raw:changed,profileIdentity:true) == nil)
+precondition(GoldgramPluginStore.mergedFiles(base:newFiles,latest:newFiles,raw:oldFiles,profileEngine:true) == nil)
+precondition(GoldgramPluginStore.mergedFiles(base:newFiles,latest:newFiles,raw:[key:"broken"],profileEngine:true) == nil)
+precondition(GoldgramPluginStore.mergedFiles(base:newFiles,latest:newFiles,raw:[key:String(repeating:"x",count:512*1024+1)],profileEngine:true) == nil)
+print("Workspace UI routing, registry, Profile Engine V2, editor and scoped merge checks passed")
 '''
     with tempfile.TemporaryDirectory() as tmp:
         path = pathlib.Path(tmp)/"main.swift"
-        path.write_text("import Foundation\n"+routing+workspace_ui+fixture)
+        path.write_text("import Foundation\n"+routing+workspace_ui+file_rules+fixture)
         subprocess.run(["swift",str(path)],check=True,timeout=90)
 
 assert "if isWorkspaceEditor && indexPath.section == 0 { return workspaceEditorCell() }" in source
