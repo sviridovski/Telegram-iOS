@@ -3,7 +3,10 @@
 **Актуализировано: 02.12.2026.** Это короткий, постоянно обновляемый оперативный паспорт, а не история проекта. Язык общения — русский, прямо и по делу.
 
 ## Новый приоритет пользователя — AI Commander Personal AI (01.12.2026)
-**User-directed priority change 01.12.2026:** AI Intelligence 5.0/6.0 paused. #322 Profile Engine accepted, #324 Personal AI 4.1 two real replies confirmed. #325 Personal AI 4.2 settings/confirmation candidate: third CI attempt green and user confirms installed/liked. 02.12 user approved Personal AI sequence, #326 memory accepted; 4.4 approved; AI Intelligence after Personal AI. User requests 20–30m warm CI. Keep P0 absolute priority.
+**User-directed priority change 01.12.2026:** AI Intelligence 5.0/6.0 paused. #322 Profile Engine accepted, #324 Personal AI 4.1 two real replies confirmed. #325 Personal AI 4.2 settings/confirmation candidate: third CI attempt green and user confirms installed/liked. 02.12 user approved Personal AI sequence, #326 memory accepted; #327 4.4 candidate published, CI in progress; AI Intelligence after Personal AI. User requests 20–30m warm CI. Keep P0 absolute priority.
+
+- **Current #327:** 02.12.2026 — #327 Personal AI 4.4 published at 9c09e1832fa3868468858be7020f1d0e9908fbb4 (parent #326 780424f08a49c49fb6bf15eb63dab1488e8fa463); [CI #327](https://github.com/sviridovski/Telegram-iOS/actions/runs/46779699720) in_progress at verification, no CI success/IPA/device proof yet. #326 4.3 is user-accepted fallback. Changed only GoldgramAI.swift, GoldgramPlugins.swift, test_goldgram_ai.py. Workflow/cache keys unchanged. AI Intelligence remains paused until Personal AI stages; P0 open.
+- **#327 scope:** rename/pin, local searchable history and exact message jump, non-destructive forks/edit question in new branch, basic local rich Markdown/code display and code copy. Memory not copied into new branches; old history preserved. Optional fields, same limits/consent, no JS/Telegram or automatic requests. 20 local helper tests passed, full CI/device pending. See CURRENT_STATUS / PROJECT_CONTEXT.
 
 - **Latest acceptance / next stage:** 02.12.2026 — user reports «Бро, 4.3 принял, ✅. Все нормально, продолжай 4.4». #326 generally accepted on device (not individual instrumented results). Exact SHA 780424f08a49c49fb6bf15eb63dab1488e8fa463, CI 46771875056 attempt 1 success 38m48s (23:39:42Z–00:18:30Z), job 143087219864, final IPA 15553968372/dSYMs 15553883544, memory tests passed. Parent #325 cache restored, 8228 disk hits / 10103 processes; Bazel 1623.769s critical path 1322.38s; exact #326 cache saved, Mx restored. 20–30m warm target not met. User explicitly approved 4.4 dialogue management/rich formatting; preserve original histories, memory and consent. #326 accepted fallback, AI Intelligence paused, P0 open.
 
@@ -64,12 +67,12 @@
 | --- | --- |
 | Последняя рабочая/принятая в проверенных сценариях | #326 — 4.3 accepted 02.12, general feedback. P0 open. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
-| HEAD кода | `780424f08a49c49fb6bf15eb63dab1488e8fa463` (#326 Personal AI 4.3 memory) |
-| Последний CI | [#326](https://github.com/sviridovski/Telegram-iOS/actions/runs/46771875056) success 38m48s, IPA 15553968372, exact cache saved. |
+| HEAD кода | `9c09e1832fa3868468858be7020f1d0e9908fbb4` (#327 Personal AI 4.4 dialogues and rich text) |
+| Последний CI | [#327](https://github.com/sviridovski/Telegram-iOS/actions/runs/46779699720) in_progress; #326 success 38m48s, IPA 15553968372. |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
 | Блокер | P0 открыт. Первичная функциональная проверка #315 успешна по трём названным сценариям, 0xDEAD10CC требует длительной проверки на iPhone. Один из подтверждённых эпизодов произошёл до 72ч с загрузки. |
 | GoldAPI | 1.4.0 unchanged; GGAPI 5 unchanged externally; #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | Implement approved Personal AI 4.4 dialogue management/rich formatting; #326 accepted fallback, AI Intelligence paused; P0 open. |
+| Следующее действие | Verify #327 exact-SHA CI/cache/IPA, then device acceptance (rename/pin/restart, title/message search and jump, fork/edit, original history/memory and consent, formatting/code copy, cancellation/ordinary AI). #326 fallback; after acceptance 4.5 files. AI Intelligence paused; P0 open. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | CI | Цель 15–20 мин с действующими проверками. #315 — 18м35с. #312 — failure 12м13с. #311 — failure 8м38с. #310 — 32м05с. |
 
