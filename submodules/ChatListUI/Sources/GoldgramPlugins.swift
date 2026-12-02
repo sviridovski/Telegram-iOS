@@ -3045,7 +3045,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         return network ? Array(0...12) : Array(0...7) + Array(10...12)
     }
     private func refreshTitle() {
-        title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 4.3" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
+        title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 4.4" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
         if isWorkspaceEditor, let page {
             let prefix = page.workspaceTools ? "wsT" : "wsP"
             let values = GoldgramPluginStore.decodeValues(store.record(id)?.settings ?? [:])
@@ -3104,7 +3104,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         let header = UILabel()
         header.numberOfLines = 0; header.font = .preferredFont(forTextStyle: .headline)
         header.adjustsFontForContentSizeCategory = true
-        header.text = "✦ Goldgram Intelligence · " + (p?.manifest.version ?? "3.0") + (isWorkspace ? " · Personal AI 4.3" : "")
+        header.text = "✦ Goldgram Intelligence · " + (p?.manifest.version ?? "3.0") + (isWorkspace ? " · Personal AI 4.4" : "")
         stack.addArrangedSubview(header)
         let summary = UILabel()
         summary.numberOfLines = 0; summary.font = .preferredFont(forTextStyle: .subheadline)
@@ -3849,6 +3849,8 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     private let question = UITextView()
     private let status = UILabel()
     private var rows: [(String, String, Bool)] = []
+    private var jumpRow: Int?
+    private let richCache = NSCache<NSString,NSAttributedString>()
     private var activeThread: Rules.Thread? {
         guard let book, let id = book.active else { return nil }
         return book.threads.first(where: { $0.id == id })
@@ -3959,6 +3961,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Чат с DeepSeek"; view.backgroundColor = .systemGroupedBackground
+        richCache.countLimit = 12
         let dialogs = UIBarButtonItem(title:"Диалоги",style:.plain,target:self,action:#selector(dialogMenu))
         let settings = UIBarButtonItem(image:UIImage(systemName:"slider.horizontal.3"),style:.plain,target:self,action:#selector(openPreferences))
         settings.accessibilityLabel = "Настройки DeepSeek"
@@ -3998,6 +4001,10 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         NotificationCenter.default.addObserver(self,selector:#selector(registryChanged(_:)),name:.goldgramPluginsChanged,object:nil)
     }
     override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); refreshBook() }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if let row = jumpRow { jumpRow = nil; if rows.indices.contains(row) { table.scrollToRow(at:IndexPath(row:row,section:0),at:.middle,animated:false) } }
+    }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if navigationController?.topViewController !== self || isBeingDismissed || navigationController?.isBeingDismissed == true { cancelPending(restore:true) }
@@ -4009,7 +4016,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         guard note.object as? String == account else { return }
         if currentRecord() == nil { cancelPending(restore:false); refreshBook() }
     }
-    private func clearTransient() { transientQuestion = ""; transientAnswer = ""; transientLabel = "DeepSeek" }
+    private func clearTransient() { transientQuestion = ""; transientAnswer = ""; transientLabel = "DeepSeek"; richCache.removeAllObjects() }
     private func rebuildRows(scroll: Bool = false) {
         rows = (activeThread?.turns ?? []).flatMap { turn in
             [("Вы",turn.question,true),(turn.truncated ? "DeepSeek · лимит ответа" : "DeepSeek",turn.answer,false)]
@@ -4022,6 +4029,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     private func render(scroll: Bool = false) {
         guard isViewLoaded else { return }
         let thread = activeThread, running = pending != nil
+        title = thread?.customTitle ?? "Чат с DeepSeek"
         let profile = profiles.first(where: { $0.id == thread?.profileID })
         profileButton.setTitle("Профиль: " + (profile?.title ?? "выберите профиль"),for:.normal)
         modelButton.setTitle("Модель: " + (thread?.model ?? "—"),for:.normal)
@@ -4048,19 +4056,78 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         let row = rows[indexPath.row]
         cell.textLabel?.text = row.0; cell.textLabel?.font = .preferredFont(forTextStyle:.caption1)
         cell.textLabel?.textColor = row.2 ? .systemBlue : .systemOrange
-        cell.detailTextLabel?.text = row.1; cell.detailTextLabel?.numberOfLines = 0
+        cell.detailTextLabel?.attributedText = nil
+        cell.detailTextLabel?.numberOfLines = 0
         cell.detailTextLabel?.font = .preferredFont(forTextStyle:.body); cell.detailTextLabel?.textColor = .label
+        let savedAnswer = !row.2 && indexPath.row < (activeThread?.turns.count ?? 0) * 2
+        if savedAnswer {
+            let key = (row.1 + "\u{0001}" + traitCollection.preferredContentSizeCategory.rawValue) as NSString
+            if let cached = richCache.object(forKey:key) { cell.detailTextLabel?.attributedText = cached }
+            else {
+                let rich = GoldgramPersonalRichText.render(row.1)
+                richCache.setObject(rich,forKey:key); cell.detailTextLabel?.attributedText = rich
+            }
+        } else { cell.detailTextLabel?.text = row.1 }
         cell.backgroundColor = row.2 ? .secondarySystemGroupedBackground : .systemBackground
         cell.accessoryType = .none; cell.selectionStyle = .default
         return cell
     }
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at:indexPath,animated:true)
-        guard rows.indices.contains(indexPath.row) else { return }
-        let text = rows[indexPath.row].1
+        guard rows.indices.contains(indexPath.row), let record = currentRecord(), record.personalChatData == storedData else { return }
+        let row = rows[indexPath.row], text = row.1, expected = storedData
         let alert = UIAlertController(title:"Сообщение",message:nil,preferredStyle:.alert)
-        alert.addAction(UIAlertAction(title:"Копировать",style:.default) { [weak self] _ in
-            guard self?.currentRecord() != nil else { return }; UIPasteboard.general.string = text
+        alert.addAction(UIAlertAction(title:"Копировать исходный текст",style:.default) { [weak self] _ in
+            guard let self, let current = self.currentRecord(), current.personalChatData == expected else { return }
+            UIPasteboard.general.string = text
+        })
+        let code = row.2 ? [] : Rules.displayBlocks(text).filter { $0.isCode }
+        if !code.isEmpty {
+            alert.addAction(UIAlertAction(title:"Копировать код",style:.default) { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.chooseCode(code,expected:expected) }
+            })
+        }
+        if pending == nil, let thread = activeThread, indexPath.row < thread.turns.count * 2 {
+            let index = indexPath.row / 2
+            let include = !row.2
+            alert.addAction(UIAlertAction(title:include ? "Ветка с этого ответа" : "Редактировать вопрос в новой ветке",style:.default) { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.confirmFork(source:thread.id,index:index,includeTurn:include,expected:expected) }
+            })
+        }
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
+    private func chooseCode(_ code: [Rules.DisplayBlock], expected: Data?) {
+        guard navigationController?.topViewController === self, presentedViewController == nil,
+              let record = currentRecord(), record.personalChatData == expected else { return }
+        if code.count == 1 { UIPasteboard.general.string = code[0].text; statusText = "Код скопирован."; render(); return }
+        let alert = UIAlertController(title:"Копировать блок кода",message:code.count > 12 ? "Первые 12 блоков. Весь ответ можно скопировать отдельно." : nil,preferredStyle:.alert)
+        for (index, block) in code.prefix(12).enumerated() {
+            let name = block.language ?? ""
+            alert.addAction(UIAlertAction(title:"Блок \(index+1)" + (name.isEmpty ? "" : " · "+name),style:.default) { [weak self] _ in
+                guard let self, let current = self.currentRecord(), current.personalChatData == expected else { return }
+                UIPasteboard.general.string = block.text; self.statusText = "Код скопирован."; self.render()
+            })
+        }
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
+    private func confirmFork(source: UUID, index: Int, includeTurn: Bool, expected: Data?) {
+        guard pending == nil, let thread = activeThread, thread.id == source, thread.turns.indices.contains(index),
+              let record = currentRecord(), record.personalChatData == expected, storedData == expected,
+              navigationController?.topViewController === self, presentedViewController == nil else { return }
+        let draft = includeTurn ? "" : thread.turns[index].question
+        let warning = question.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "" : "\nТекущий несохранённый черновик будет заменён."
+        let alert = UIAlertController(title:"Создать отдельную ветку?",message:"Исходный диалог сохранится. В новую ветку войдут сообщения до выбранного места и настройки профиля. Память не копируется. Запрос отправляется только вручную."+warning,preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Создать",style:.default) { [weak self] _ in
+            guard let self, self.pending == nil, self.storedData == expected, self.activeThread?.id == source,
+                  let record = self.currentRecord(), record.personalChatData == expected, let book = self.book else { return }
+            guard let next = Rules.fork(book,source:source,turnIndex:index,includeTurn:includeTurn) else {
+                self.statusText = "Не хватает места для ветки. Исходная история сохранена."; self.render(); return
+            }
+            if self.persist(next) {
+                self.question.text = draft; self.clearTransient(); self.statusText = "Ветка создана. Исходный диалог сохранён."
+                self.render(scroll:true)
+                if !includeTurn { self.question.becomeFirstResponder() }
+            } else { self.render() }
         })
         alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
     }
@@ -4139,6 +4206,20 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         }
         navigationController?.pushViewController(screen,animated:true)
     }
+    private func renameDialog() {
+        guard pending == nil, let thread = activeThread, let record = currentRecord(),
+              record.personalChatData == storedData, navigationController?.topViewController === self else { return }
+        let expected = storedData
+        let alert = UIAlertController(title:"Название диалога",message:"До 200 байт. Пустое поле возвращает автоматическое название.",preferredStyle:.alert)
+        alert.addTextField { field in field.text = thread.customTitle; field.placeholder = thread.title }
+        alert.addAction(UIAlertAction(title:"Сохранить",style:.default) { [weak self,weak alert] _ in
+            guard let self, self.storedData == expected, self.activeThread?.id == thread.id, let record = self.currentRecord(),
+                  record.personalChatData == expected, let name = alert?.textFields?.first?.text?.trimmingCharacters(in:.whitespacesAndNewlines) else { return }
+            guard name.isEmpty || Rules.nonempty(name,max:200) else { self.statusText = "Название слишком длинное."; self.render(); return }
+            self.updateThread { $0.customTitle = name.isEmpty ? nil : name }
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
     @objc private func dialogMenu() {
         guard pending == nil, book != nil, currentRecord() != nil else { return }
         let alert = UIAlertController(title:"Диалоги DeepSeek",message:"Хранятся локально. Удаление не удаляет уже переданные в DeepSeek данные.",preferredStyle:.alert)
@@ -4147,6 +4228,15 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         })
         alert.addAction(UIAlertAction(title:"Память диалога",style:.default) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.openMemory() }
+        })
+        alert.addAction(UIAlertAction(title:"Переименовать диалог",style:.default) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.renameDialog() }
+        })
+        alert.addAction(UIAlertAction(title:activeThread?.pinned == true ? "Открепить диалог" : "Закрепить диалог",style:.default) { [weak self] _ in
+            self?.updateThread { $0.pinned = $0.pinned != true }
+        })
+        alert.addAction(UIAlertAction(title:"Поиск в этом диалоге",style:.default) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.showHistory(currentOnly:true) }
         })
         alert.addAction(UIAlertAction(title:"Новый диалог",style:.default) { [weak self] _ in self?.newDialog() })
         alert.addAction(UIAlertAction(title:"История диалогов",style:.default) { [weak self] _ in
@@ -4163,24 +4253,32 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     private func newDialog() {
         guard pending == nil, var next = book, let record = currentRecord() else { return }
         let thread = freshThread(record)
-        if let index = next.threads.firstIndex(where: { $0.id == next.active && $0.turns.isEmpty && ($0.memory?.notes.isEmpty ?? true) }) { next.threads.remove(at:index) }
+        if let index = next.threads.firstIndex(where: { $0.id == next.active && $0.turns.isEmpty && ($0.memory?.notes.isEmpty ?? true) && $0.customTitle == nil && $0.pinned != true }) { next.threads.remove(at:index) }
         next.active = thread.id; next.threads.append(thread)
         if persist(next) { question.text = ""; clearTransient(); statusText = "Новый диалог." }
         render()
     }
-    private func showHistory() {
-        guard pending == nil, let book, currentRecord() != nil, navigationController?.topViewController === self else { return }
-        let options: [[String:Any]] = book.threads.sorted(by:{$0.updated > $1.updated}).map {
-            ["value":$0.id.uuidString,"title":$0.title+" · "+String($0.turns.count)+" пар"]
+    private func showHistory(currentOnly: Bool = false) {
+        guard pending == nil, let book, let record = currentRecord(), record.personalChatData == storedData,
+              navigationController?.topViewController === self else { return }
+        let expected = storedData
+        let valid: () -> Bool = { [weak self] in
+            guard let self, self.pending == nil, self.storedData == expected, let current = self.currentRecord() else { return false }
+            return current.personalChatData == expected
         }
-        let picker = GoldgramPluginChoiceScreen(title:"История диалогов",options:options,selected:book.active?.uuidString) { [weak self] value in
-            guard let self, let raw = value as? String, let chosen = UUID(uuidString:raw), var next = self.book,
-                  next.threads.contains(where: { $0.id == chosen }) else { return }
-            next.active = chosen
-            if self.persist(next) { self.question.text = ""; self.clearTransient(); self.statusText = "Диалог открыт." }
-            self.render(scroll:true)
+        let screen = GoldgramPersonalHistoryScreen(book:book,only:currentOnly ? book.active : nil,valid:valid) { [weak self] hit in
+            guard let self, valid(), var next = self.book, next.threads.contains(where: { $0.id == hit.threadID }) else { return false }
+            let changed = next.active != hit.threadID
+            next.active = hit.threadID
+            if changed {
+                guard self.persist(next) else { self.render(); return false }
+                self.question.text = ""; self.clearTransient()
+            }
+            self.statusText = "Диалог открыт."; self.jumpRow = hit.row
+            self.render(scroll:hit.row == nil)
+            return true
         }
-        navigationController?.pushViewController(picker,animated:true)
+        navigationController?.pushViewController(screen,animated:true)
     }
     private func confirmDelete(all: Bool) {
         guard pending == nil, let original = book, currentRecord() != nil, navigationController?.topViewController === self else { return }
@@ -4285,6 +4383,136 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         if restore && !pending.replace { question.text = pending.question }
         clearTransient(); releaseRequest()
         statusText = "Запрос остановлен. История не изменена."; render()
+    }
+}
+
+// Local rendering only. Never loads remote HTML, links, or executable code.
+@MainActor
+private enum GoldgramPersonalRichText {
+    private static let inline = try! NSRegularExpression(pattern: #"(\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`)"#)
+    static func render(_ raw: String) -> NSAttributedString {
+        let output = NSMutableAttributedString(string:"")
+        let body = UIFont.preferredFont(forTextStyle:.body)
+        let codeFont = UIFont.monospacedSystemFont(ofSize:body.pointSize * 0.9,weight:.regular)
+        func append(_ text: String, font: UIFont, background: UIColor? = nil) {
+            var attributes: [NSAttributedString.Key:Any] = [.font:font,.foregroundColor:UIColor.label]
+            if let background { attributes[.backgroundColor] = background }
+            output.append(NSAttributedString(string:text,attributes:attributes))
+        }
+        func prose(_ line: String, base: UIFont) {
+            let source = line as NSString
+            var end = 0
+            for match in inline.matches(in:line,range:NSRange(location:0,length:source.length)) {
+                if match.range.location > end { append(source.substring(with:NSRange(location:end,length:match.range.location-end)),font:base) }
+                let token = source.substring(with:match.range)
+                if token.hasPrefix("`") { append(String(token.dropFirst().dropLast()),font:codeFont,background:.secondarySystemGroupedBackground) }
+                else if token.hasPrefix("**") || token.hasPrefix("__") {
+                    append(String(token.dropFirst(2).dropLast(2)),font:.boldSystemFont(ofSize:base.pointSize))
+                } else { append(String(token.dropFirst().dropLast()),font:.italicSystemFont(ofSize:base.pointSize)) }
+                end = NSMaxRange(match.range)
+            }
+            if end < source.length { append(source.substring(from:end),font:base) }
+        }
+        let blocks = GoldgramPersonalChatRules.displayBlocks(raw)
+        for (index, block) in blocks.enumerated() {
+            if index > 0 { append("\n",font:body) }
+            if block.isCode {
+                if let language = block.language, !language.isEmpty { append(language+"\n",font:.preferredFont(forTextStyle:.caption1)) }
+                append(block.text,font:codeFont,background:.secondarySystemGroupedBackground)
+            } else {
+                let lines = block.text.components(separatedBy:"\n")
+                for (i,line) in lines.enumerated() {
+                    if i > 0 { append("\n",font:body) }
+                    let heading = line.prefix(while: { $0 == "#" }).count
+                    if (1...6).contains(heading), line.dropFirst(heading).first == " " {
+                        prose(String(line.dropFirst(heading+1)),base:.boldSystemFont(ofSize:body.pointSize + (heading <= 2 ? 3 : 1)))
+                    } else if line.trimmingCharacters(in:.whitespaces).hasPrefix("|") {
+                        append(line,font:codeFont)
+                    } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                        append("• ",font:body); prose(String(line.dropFirst(2)),base:body)
+                    } else { prose(line,base:body) }
+                }
+            }
+        }
+        return output.length == 0 ? NSAttributedString(string:raw,attributes:[.font:body,.foregroundColor:UIColor.label]) : output
+    }
+}
+
+// Read-only snapshot, checked against account/plugin scope before searching or selecting.
+@MainActor
+private final class GoldgramPersonalHistoryScreen: UITableViewController, UISearchResultsUpdating {
+    private typealias Rules = GoldgramPersonalChatRules
+    private var book: Rules.Book
+    private let only: UUID?
+    private let valid: () -> Bool
+    private let select: (Rules.HistoryHit) -> Bool
+    private var hits: [Rules.HistoryHit] = []
+    private var closing = false
+    private let search = UISearchController(searchResultsController:nil)
+
+    init(book: GoldgramPersonalChatRules.Book, only: UUID?, valid: @escaping () -> Bool, select: @escaping (GoldgramPersonalChatRules.HistoryHit) -> Bool) {
+        self.book = book; self.only = only; self.valid = valid; self.select = select
+        super.init(style:.insetGrouped)
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func viewDidLoad() {
+        super.viewDidLoad(); title = only == nil ? "История диалогов" : "Поиск в диалоге"
+        tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 75
+        search.searchResultsUpdater = self; search.obscuresBackgroundDuringPresentation = false
+        search.searchBar.placeholder = "Название, вопрос или ответ"
+        navigationItem.searchController = search; navigationItem.hidesSearchBarWhenScrolling = false
+        definesPresentationContext = true
+        NotificationCenter.default.addObserver(self,selector:#selector(checkScope),name:UIApplication.didBecomeActiveNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(checkScope),name:.goldgramPluginsChanged,object:nil)
+        updateSearchResults(for:search)
+    }
+    override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); checkScope() }
+    deinit { NotificationCenter.default.removeObserver(self) }
+    @objc private func checkScope() {
+        guard !closing, !valid() else { return }
+        closing = true
+        book = Rules.Book(); hits = []; search.searchBar.text = ""; tableView.reloadData()
+        search.isActive = false
+        if navigationController?.topViewController === self { navigationController?.popViewController(animated:false) }
+    }
+    func updateSearchResults(for searchController: UISearchController) {
+        guard !closing else { return }
+        guard valid() else { checkScope(); return }
+        hits = Rules.historyHits(book,query:searchController.searchBar.text ?? "",only:only)
+        tableView.reloadData()
+    }
+    override func numberOfSections(in tableView: UITableView) -> Int { 1 }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { hits.count }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        hits.isEmpty ? "Ничего не найдено." : "Поиск только по локальным названиям и сохранённым сообщениям. До 200 результатов. Заметки памяти не индексируются."
+    }
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style:.subtitle,reuseIdentifier:nil)
+        guard hits.indices.contains(indexPath.row) else { return cell }
+        let hit = hits[indexPath.row]
+        cell.textLabel?.text = (hit.pinned ? "📌 " : "") + hit.title
+        cell.textLabel?.numberOfLines = 2; cell.detailTextLabel?.text = hit.snippet; cell.detailTextLabel?.numberOfLines = 3
+        cell.accessoryType = .disclosureIndicator
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at:indexPath,animated:true)
+        guard valid(), hits.indices.contains(indexPath.row) else { checkScope(); return }
+        let hit = hits[indexPath.row]
+        // Avoid reentrant scope invalidation during the selection and search dismissal.
+        closing = true
+        search.isActive = false
+        if select(hit) {
+            book = Rules.Book(); hits = []
+            if navigationController?.topViewController === self { navigationController?.popViewController(animated:true) }
+        } else {
+            closing = false
+            if !valid() { checkScope(); return }
+            if navigationController?.topViewController === self {
+                let alert = UIAlertController(title:"Не удалось открыть диалог",message:"История изменилась или недоступна. Откройте список заново.",preferredStyle:.alert)
+                alert.addAction(UIAlertAction(title:"OK",style:.default)); present(alert,animated:true)
+            }
+        }
     }
 }
 

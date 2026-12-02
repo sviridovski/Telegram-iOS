@@ -803,6 +803,40 @@ memoryThread.memory = mem
 precondition(GoldgramPersonalChatRules.request(thread:memoryThread,prompt:prompt,question:"q") == nil)
 precondition(GoldgramPersonalChatRules.encode(.init(active:memoryThread.id,threads:[memoryThread])) == nil)
 print("Personal chat memory: opt-in, isolation, revocation and quota checks passed")
+// Personal AI 4.4: old history, local search, pin ordering, non-destructive fork, fenced display.
+precondition(GoldgramPersonalChatRules.read(encoded)?.threads.first?.customTitle == nil)
+precondition(GoldgramPersonalChatRules.read(encoded)?.threads.first?.pinned == nil)
+typealias ChatRules = GoldgramPersonalChatRules
+var first = ChatRules.Thread(profileID:"friend",model:"deepseek-flash",mode:"fast",memory:ChatRules.Memory(enabled:true,notes:[.init(text:"secret note")]),customTitle:"Рабочий",pinned:true)
+first.turns = [.init(question:"Первая тема",answer:"Ответ альфа",truncated:false),.init(question:"Вторая тема",answer:"Ответ БЕТА",truncated:false)]
+var second = ChatRules.Thread(profileID:"work",model:"deepseek-flash",mode:"fast",customTitle:"Второй")
+second.updated = first.updated.addingTimeInterval(60)
+let historyBook = ChatRules.Book(active:first.id,threads:[second,first],directSend:true)
+let restoredHistory = ChatRules.read(ChatRules.encode(historyBook)!)!
+precondition(restoredHistory.threads[1].customTitle == "Рабочий" && restoredHistory.threads[1].pinned == true)
+precondition(ChatRules.historyHits(restoredHistory,query:"").map(\.threadID) == [first.id,second.id])
+precondition(ChatRules.historyHits(restoredHistory,query:"рабочий").first?.threadID == first.id)
+precondition(ChatRules.historyHits(restoredHistory,query:"бета").first?.row == 3)
+precondition(ChatRules.historyHits(restoredHistory,query:"тема").compactMap(\.row) == [0,2])
+precondition(ChatRules.historyHits(restoredHistory,query:"бета",only:second.id).isEmpty)
+precondition(ChatRules.historyHits(restoredHistory,query:"secret note").isEmpty)
+let forked = ChatRules.fork(restoredHistory,source:first.id,turnIndex:1,includeTurn:false)!
+let branch = forked.threads.last!
+precondition(forked.active == branch.id && branch.id != first.id && forked.threads.count == 3)
+precondition(branch.turns.count == 1 && branch.turns[0].question == "Первая тема")
+precondition(branch.memory == nil && branch.pinned == nil && branch.profileID == first.profileID && forked.directSend == true)
+precondition(forked.threads[1].turns.count == 2 && forked.threads[1].memory == first.memory)
+precondition(ChatRules.fork(restoredHistory,source:first.id,turnIndex:1,includeTurn:true)?.threads.last?.turns.count == 2)
+precondition(ChatRules.fork(restoredHistory,source:first.id,turnIndex:2,includeTurn:true) == nil)
+var invalidName = first; invalidName.customTitle = String(repeating:"я",count:101)
+precondition(ChatRules.encode(.init(active:invalidName.id,threads:[invalidName])) == nil)
+let markup = "Heading\n```swift\nlet x = 1\n```\nTail"
+let blocks = ChatRules.displayBlocks(markup)
+precondition(blocks.count == 3 && !blocks[0].isCode && blocks[1].isCode && !blocks[2].isCode)
+precondition(blocks[1].language == "swift" && blocks[1].text == "let x = 1")
+precondition(ChatRules.displayBlocks("~~~\nunfinished").first?.text == "unfinished")
+precondition(ChatRules.displayBlocks("plain **bold**").first?.text == "plain **bold**")
+print("Personal chat 4.4: local search, metadata, forks and display block tests passed")
 print("Personal chat: legacy plus settings/consent checks passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -830,4 +864,9 @@ assert "($0.memory?.notes.isEmpty ?? true)" in screen
 assert "memory.enabled = true" in screen and "Разрешить передачу памяти?" in screen
 assert "request.memoryCount" in screen and "var memory: Memory?" in s
 assert 'prompt + suffix' in s and 'notes.filter(\.included)' in s
+assert "Rules.fork(book,source:source,turnIndex:index,includeTurn:includeTurn)" in screen
+assert "current.personalChatData == expected" in screen and "self.jumpRow = hit.row" in screen
+assert "Rules.historyHits(book,query:" in screen and "GoldgramPersonalRichText.render(row.1)" in screen
+assert "UIPasteboard.general.string = block.text" in screen and "branch.turns = Array(original.turns.prefix" in s
+assert "var customTitle: String?" in s and "var pinned: Bool?" in s
 print("Personal AI native-only scope, consent and storage contracts passed")

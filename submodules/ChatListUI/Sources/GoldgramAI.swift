@@ -1477,9 +1477,11 @@ enum GoldgramPersonalChatRules {
         var preferences: Preferences?
         // Missing on #325 and older: no memory, no external memory transfer.
         var memory: Memory?
+        var customTitle: String?
+        var pinned: Bool?
         var turns: [Turn] = []
         var updated = Date()
-        var title: String { turns.first.map { String($0.question.prefix(80)) } ?? "Новый диалог" }
+        var title: String { customTitle ?? turns.first.map { String($0.question.prefix(80)) } ?? "Новый диалог" }
     }
     struct Book: Codable {
         var version = 1
@@ -1497,7 +1499,7 @@ enum GoldgramPersonalChatRules {
               book.active.map({ id in book.threads.contains(where: { $0.id == id }) }) ?? book.threads.isEmpty else { return false }
         return book.threads.allSatisfy { thread in
             nonempty(thread.profileID, max: 100) && GoldgramNetworkPolicy.modelID(thread.model) &&
-            ["adaptive", "fast", "smart", "max"].contains(thread.mode) && (thread.preferences?.valid ?? true) && (thread.memory?.valid ?? true) && thread.turns.count <= maxTurns &&
+            ["adaptive", "fast", "smart", "max"].contains(thread.mode) && (thread.preferences?.valid ?? true) && (thread.memory?.valid ?? true) && (thread.customTitle.map { nonempty($0, max: 200) } ?? true) && thread.turns.count <= maxTurns &&
             thread.updated.timeIntervalSince1970.isFinite && thread.turns.allSatisfy {
                 nonempty($0.question, max: maxQuestionBytes) && nonempty($0.answer, max: maxAnswerBytes)
             }
@@ -1511,6 +1513,87 @@ enum GoldgramPersonalChatRules {
     static func encode(_ book: Book) -> Data? {
         guard valid(book), let data = try? JSONEncoder().encode(book), data.count <= historyBudget else { return nil }
         return data
+    }
+    // Bounded local-only history search and non-destructive branching.
+    struct HistoryHit: Equatable {
+        let threadID: UUID
+        let title: String
+        let pinned: Bool
+        let row: Int?
+        let snippet: String
+    }
+    static func historyHits(_ book: Book, query: String, only: UUID? = nil) -> [HistoryHit] {
+        let needle = String(query.trimmingCharacters(in:.whitespacesAndNewlines).prefix(200))
+        func matches(_ text: String) -> Bool {
+            !needle.isEmpty && text.range(of:needle,options:[.caseInsensitive,.diacriticInsensitive]) != nil
+        }
+        let threads = book.threads.filter { only == nil || $0.id == only }.sorted {
+            if ($0.pinned == true) != ($1.pinned == true) { return $0.pinned == true }
+            if $0.updated != $1.updated { return $0.updated > $1.updated }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+        var result: [HistoryHit] = []
+        for thread in threads {
+            func append(_ row: Int?, _ snippet: String) {
+                if result.count < 200 {
+                    result.append(.init(threadID:thread.id,title:thread.title,pinned:thread.pinned == true,row:row,snippet:snippet))
+                }
+            }
+            if needle.isEmpty || matches(thread.title) { append(nil,"\(thread.turns.count) пар") }
+            if !needle.isEmpty {
+                for (index, turn) in thread.turns.enumerated() {
+                    if result.count >= 200 { break }
+                    for (offset, text) in [turn.question,turn.answer].enumerated() where matches(text) {
+                        let found = text.range(of:needle,options:[.caseInsensitive,.diacriticInsensitive])!
+                        let start = text.index(found.lowerBound,offsetBy:-40,limitedBy:text.startIndex) ?? text.startIndex
+                        let snippet = (start == text.startIndex ? "" : "…") + String(text[start...].prefix(160))
+                        append(index * 2 + offset,(offset == 0 ? "Вы: " : "DeepSeek: ") + snippet)
+                    }
+                }
+            }
+            if result.count >= 200 { break }
+        }
+        return result
+    }
+    static func fork(_ book: Book, source: UUID, turnIndex: Int, includeTurn: Bool) -> Book? {
+        guard let original = book.threads.first(where: { $0.id == source }), original.turns.indices.contains(turnIndex),
+              book.threads.count < maxThreads else { return nil }
+        var branch = Thread(profileID:original.profileID,model:original.model,mode:original.mode,preferences:original.preferences)
+        let name = "Ветка: " + String(original.title.prefix(45))
+        branch.customTitle = nonempty(name,max:200) ? name : "Ветка диалога"
+        branch.turns = Array(original.turns.prefix(turnIndex + (includeTurn ? 1 : 0)))
+        // A branch is a new dialogue: no implicit copy of memory or its transfer permission.
+        var next = book
+        next.active = branch.id; next.threads.append(branch)
+        return encode(next) != nil ? next : nil
+    }
+    struct DisplayBlock: Equatable {
+        let text: String
+        let language: String?
+        var isCode: Bool { language != nil }
+    }
+    static func displayBlocks(_ raw: String) -> [DisplayBlock] {
+        guard raw.utf8.count <= maxAnswerBytes else { return [.init(text:raw,language:nil)] }
+        var blocks: [DisplayBlock] = [], lines: [String] = []
+        var fence: String? = nil, language: String? = nil
+        func flush() {
+            if !lines.isEmpty { blocks.append(.init(text:lines.joined(separator:"\n"),language:language)); lines.removeAll(keepingCapacity:true) }
+        }
+        for line in raw.components(separatedBy:"\n") {
+            let trimmed = line.trimmingCharacters(in:.whitespaces)
+            if let marker = fence {
+                if trimmed == marker {
+                    flush(); fence = nil; language = nil
+                } else { lines.append(line) }
+            } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                flush()
+                let marker = String(trimmed.prefix(3))
+                fence = marker
+                language = String(trimmed.dropFirst(3).trimmingCharacters(in:.whitespaces).prefix(32))
+            } else { lines.append(line) }
+        }
+        flush()
+        return blocks
     }
     static func canSkipConfirmation(conversation: Bool, completion: Bool, ordinaryConsent: Bool, personalConsent: Bool) -> Bool {
         conversation ? (completion && personalConsent) : ordinaryConsent
