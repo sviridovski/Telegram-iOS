@@ -1,6 +1,19 @@
 # CURRENT_STATUS — verified checkpoint
 
-> **Latest 2026-12-02 (MSK): #327 Personal AI 4.4 candidate published, CI in_progress; #326 user-accepted fallback. AI Intelligence paused; P0 open.**
+> **Latest 2026-12-02 (MSK): #327 CI green and 4.4 accepted; 4.5 approved. AI Intelligence paused; P0 open.**
+
+02.12.2026 — user reports «Бро, все проверил✅ можно приступать к 4.5». #327 generally accepted on device; no separate instrumented per-feature results. Exact SHA 9c09e1832fa3868468858be7020f1d0e9908fbb4, CI 46779699720 attempt 1 success 29m42s (00:32:04Z–01:01:46Z), job 143114323561, final IPA 15558530783/dSYMs 15558166196 non-expired; preflight, cache restore/save, build and packaging success. 20–30m warm target met on this run, not guaranteed. User explicitly approved 4.5 file analysis; #327 accepted fallback. AI Intelligence paused, P0 open.
+
+Verified CI log excerpts:
+- 2026-12-02T00:37:23.3045280Z Personal chat 4.4: local search, metadata, forks and display block tests passed
+- 2026-12-02T00:39:48.6891780Z Cache restored from key: gold-next-bazel-xcode27-b058a73353a636ae026506ddcb7a472f3e6f3f1bd6c76a06fcf1a076a230bf44-780424f08a49c49fb6bf15eb63dab1488e8fa463
+- 2026-12-02T00:59:13.5936910Z INFO: Elapsed time: 1155.532s, Critical Path: 898.98s
+- 2026-12-02T00:59:13.5937990Z INFO: 10103 processes: 8228 disk cache hit, 1773 internal, 51 local, 51 worker.
+- 2026-12-02T00:59:14.0748780Z   grep -E 'INFO: (Elapsed time:|[0-9]+ processes:)' "$RUNNER_TEMP/goldgram-bazel.log" || true
+- 2026-12-02T00:59:16.6818890Z INFO: Elapsed time: 1155.532s, Critical Path: 898.98s
+- 2026-12-02T00:59:16.6820600Z INFO: 10103 processes: 8228 disk cache hit, 1773 internal, 51 local, 51 worker.
+- 2026-12-02T01:00:16.7455170Z Cache saved with key: gold-next-bazel-xcode27-b058a73353a636ae026506ddcb7a472f3e6f3f1bd6c76a06fcf1a076a230bf44-9c09e1832fa3868468858be7020f1d0e9908fbb4
+- 2026-12-02T01:00:33.1662050Z Cache restored from key: mx-arm64-v2-413635127ecfe4c10648a1879de39e27a295412cc03fe14dd693a5201af35472-6915c31b1c75d1a76a17cb64c25444152c7c5299b6772d5ec6aad3e16ffefaec
 
 02.12.2026 — #327 Personal AI 4.4 published at 9c09e1832fa3868468858be7020f1d0e9908fbb4 (parent #326 780424f08a49c49fb6bf15eb63dab1488e8fa463); [CI #327](https://github.com/sviridovski/Telegram-iOS/actions/runs/46779699720) in_progress at verification, no CI success/IPA/device proof yet. #326 4.3 is user-accepted fallback. Changed only GoldgramAI.swift, GoldgramPlugins.swift, test_goldgram_ai.py. Workflow/cache keys unchanged. AI Intelligence remains paused until Personal AI stages; P0 open.
 
