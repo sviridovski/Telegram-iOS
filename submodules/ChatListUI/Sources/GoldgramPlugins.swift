@@ -3046,7 +3046,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         return network ? Array(0...12) : Array(0...7) + Array(10...12)
     }
     private func refreshTitle() {
-        title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 4.5" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
+        title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 5.0" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
         if isWorkspaceEditor, let page {
             let prefix = page.workspaceTools ? "wsT" : "wsP"
             let values = GoldgramPluginStore.decodeValues(store.record(id)?.settings ?? [:])
@@ -3105,7 +3105,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         let header = UILabel()
         header.numberOfLines = 0; header.font = .preferredFont(forTextStyle: .headline)
         header.adjustsFontForContentSizeCategory = true
-        header.text = "✦ Goldgram Intelligence · " + (p?.manifest.version ?? "3.0") + (isWorkspace ? " · Personal AI 4.5" : "")
+        header.text = "✦ Goldgram Intelligence · " + (p?.manifest.version ?? "3.0") + (isWorkspace ? " · Personal AI 5.0" : "")
         stack.addArrangedSubview(header)
         let summary = UILabel()
         summary.numberOfLines = 0; summary.font = .preferredFont(forTextStyle: .subheadline)
@@ -3121,6 +3121,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         ]
         if isWorkspace {
             tiles.insert(("personalChat", "Чат с DeepSeek", "bubble.left.and.bubble.right.fill"), at: 0)
+            tiles.insert(("personalCenter", "Центр Personal AI 5.0", "sparkles"), at: 0)
             tiles.append(contentsOf: [("customTools", "Свои инструменты", "wand.and.stars"), ("profileLibrary", "Библиотека профилей", "person.2"), ("contextMenu", "Контекстное меню", "list.bullet")])
         }
         tiles.append(("management", "Управление", "gearshape"))
@@ -3377,9 +3378,9 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
             return
         }
         guard record.enabled, !store.state.safe else { return }
-        if key == "personalChat", isWorkspace {
+        if (key == "personalChat" || key == "personalCenter"), isWorkspace {
             guard record.manifest.required.isSubset(of: Set(record.grants)), record.grants.contains("gold.ai"), record.grants.contains("network.fetch"), record.grants.contains("storage") else { showPluginError("Включите разрешения AI Commander."); return }
-            navigationController?.pushViewController(GoldgramPersonalChatScreen(store: store, record: record, account: account), animated: true)
+            navigationController?.pushViewController(GoldgramPersonalChatScreen(store: store, record: record, account: account, openCenter: key == "personalCenter"), animated: true)
             return
         }
         if key == "contextMenu", isWorkspace {
@@ -3822,6 +3823,10 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         let question: String
         let threadID: UUID
         let replace: Bool
+        let requestedModel: String
+        let contextPairs: Int
+        let memoryCount: Int
+        let requestBytes: Int
     }
     private let store: GoldgramPluginStore
     private let account: String
@@ -3832,6 +3837,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     private var book: Rules.Book?
     private var storedData: Data?
     private var loaded = false
+    private var showCenterOnAppear: Bool
     private var profiles: [Profile] = []
     private var broker: GoldgramPluginNetwork?
     private var lease: String?
@@ -3860,8 +3866,9 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         return book.threads.first(where: { $0.id == id })
     }
 
-    init(store: GoldgramPluginStore, record: GoldgramPluginRecord, account: String) {
+    init(store: GoldgramPluginStore, record: GoldgramPluginRecord, account: String, openCenter: Bool = false) {
         self.store = store; self.account = account; id = record.id
+        showCenterOnAppear = openCenter
         expectedCode = record.code; expectedGrants = record.grants
         credential = GoldgramAIConfig(account: account + "." + record.id.uuidString)
         super.init(nibName: nil, bundle: nil)
@@ -3966,7 +3973,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         super.viewDidLoad()
         title = "Чат с DeepSeek"; view.backgroundColor = .systemGroupedBackground
         richCache.countLimit = 12
-        let dialogs = UIBarButtonItem(title:"Диалоги",style:.plain,target:self,action:#selector(dialogMenu))
+        let dialogs = UIBarButtonItem(title:"Центр AI",style:.plain,target:self,action:#selector(dialogMenu))
         let settings = UIBarButtonItem(image:UIImage(systemName:"slider.horizontal.3"),style:.plain,target:self,action:#selector(openPreferences))
         settings.accessibilityLabel = "Настройки DeepSeek"
         navigationItem.rightBarButtonItems = [dialogs, settings]
@@ -4012,6 +4019,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if let row = jumpRow { jumpRow = nil; if rows.indices.contains(row) { table.scrollToRow(at:IndexPath(row:row,section:0),at:.middle,animated:false) } }
+        if showCenterOnAppear { showCenterOnAppear = false; dialogMenu() }
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
@@ -4090,6 +4098,12 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
             guard let self, let current = self.currentRecord(), current.personalChatData == expected else { return }
             UIPasteboard.general.string = text
         })
+        if !row.2, let thread = activeThread, indexPath.row < thread.turns.count * 2 {
+            let metrics = thread.turns[indexPath.row / 2].metrics
+            alert.addAction(UIAlertAction(title:"Статистика ответа",style:.default) { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.showResponseMetrics(metrics,expected:expected) }
+            })
+        }
         let code = row.2 ? [] : Rules.displayBlocks(text).filter { $0.isCode }
         if !code.isEmpty {
             alert.addAction(UIAlertAction(title:"Копировать код",style:.default) { [weak self] _ in
@@ -4229,35 +4243,97 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         })
         alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
     }
+    private func showResponseMetrics(_ metrics: Rules.ResponseMetrics?, expected: Data?) {
+        guard navigationController?.topViewController === self, presentedViewController == nil,
+              let current = currentRecord(), current.personalChatData == expected else { return }
+        var detail = "Для этого ответа статистика отсутствует (старый ответ или скопированная ветка)."
+        if let metrics {
+            let seconds = metrics.durationMs.map { String(format:"%.2f с",Double($0)/1000) } ?? "нет данных"
+            let lines = [
+                "Запрошенная модель: "+metrics.requestedModel,
+                "Модель по данным DeepSeek: "+(metrics.actualModel ?? "нет данных"),
+                "Время запроса: "+seconds,
+                "Входные токены: "+(metrics.tokens["prompt_tokens"].map(String.init) ?? "нет данных"),
+                "Выходные токены: "+(metrics.tokens["completion_tokens"].map(String.init) ?? "нет данных"),
+                "Всего токенов: "+(metrics.tokens["total_tokens"].map(String.init) ?? "нет данных"),
+                "Токены рассуждения: "+(metrics.tokens["reasoning_tokens"].map(String.init) ?? "нет данных"),
+                "Передано предыдущих пар: \(metrics.contextPairs)",
+                "Передано заметок памяти: \(metrics.memoryCount)",
+                "Размер подготовленного JSON: \(metrics.requestBytes) байт"
+            ]
+            detail = lines.joined(separator:"\n")
+        }
+        let alert = UIAlertController(title:"Статистика ответа",message:detail,preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"OK",style:.default)); present(alert,animated:true)
+    }
     @objc private func dialogMenu() {
-        guard pending == nil, book != nil, currentRecord() != nil else { return }
-        let alert = UIAlertController(title:"Диалоги DeepSeek",message:"Хранятся локально. Удаление не удаляет уже переданные в DeepSeek данные.",preferredStyle:.alert)
-        alert.addAction(UIAlertAction(title:"Настройки DeepSeek",style:.default) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.openPreferences() }
-        })
-        alert.addAction(UIAlertAction(title:"Память диалога",style:.default) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.openMemory() }
-        })
-        alert.addAction(UIAlertAction(title:"Переименовать диалог",style:.default) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.renameDialog() }
-        })
-        alert.addAction(UIAlertAction(title:activeThread?.pinned == true ? "Открепить диалог" : "Закрепить диалог",style:.default) { [weak self] _ in
-            self?.updateThread { $0.pinned = $0.pinned != true }
-        })
-        alert.addAction(UIAlertAction(title:"Поиск в этом диалоге",style:.default) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.showHistory(currentOnly:true) }
-        })
-        alert.addAction(UIAlertAction(title:"Новый диалог",style:.default) { [weak self] _ in self?.newDialog() })
-        alert.addAction(UIAlertAction(title:"История диалогов",style:.default) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.showHistory() }
-        })
-        alert.addAction(UIAlertAction(title:"Удалить текущий диалог",style:.destructive) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.confirmDelete(all:false) }
-        })
-        alert.addAction(UIAlertAction(title:"Очистить всю историю",style:.destructive) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { self?.confirmDelete(all:true) }
-        })
-        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+        guard pending == nil, fileSelection == nil, let book, let thread = activeThread, let record = currentRecord(),
+              record.personalChatData == storedData, navigationController?.topViewController === self,
+              presentedViewController == nil else { return }
+        question.resignFirstResponder()
+        let expected = storedData, active = thread.id
+        let valid: () -> Bool = { [weak self] in
+            guard let self, self.pending == nil, self.fileSelection == nil, self.storedData == expected,
+                  self.activeThread?.id == active, let current = self.currentRecord() else { return false }
+            return current.personalChatData == expected
+        }
+        let memory = thread.memory ?? Rules.Memory()
+        let report = Rules.summary(thread)
+        let preferences = thread.preferences ?? inheritedPreferences(record)
+        let time = report.averageMs.map { String(format:"%.2f с",Double($0)/1000) } ?? "нет данных"
+        let usage = report.tokenAnswers == 0 ? "нет данных" : "\(report.totalTokens) · \(report.tokenAnswers) ответов"
+        let canFinance = record.grants.contains("gold.ai.balance") || record.grants.contains("gold.ai.usage")
+        let center = GoldgramPersonalCenterScreen(
+            summary:[("Текущий диалог",thread.title),
+                     ("Модель / профиль",thread.model+" · "+(profiles.first(where: { $0.id == thread.profileID })?.title ?? "не выбран")),
+                     ("История", "\(book.threads.count)/\(Rules.maxThreads) диалогов · \(thread.turns.count)/\(Rules.maxTurns) пар · \((storedData?.count ?? 0)/1024) из 512 КиБ"),
+                     ("Контекст", "\(preferences.contextPairs) пар максимум · \(memory.includedCount) разрешённых заметок из \(memory.notes.count)"),
+                     ("Подтверждения",book.directSend == true ? "Без повторного подтверждения, кроме документов" : "Каждый запрос")],
+            statistics:[("Ответов с метриками", "\(report.measured) из \(report.answers)"),
+                        ("Токены по данным DeepSeek", usage),
+                        ("Среднее время", time+" · \(report.timedAnswers) ответов")],
+            pinned:thread.pinned == true, canFinance:canFinance, valid:valid) { [weak self] action in
+                guard let self, valid(), self.navigationController?.topViewController === self,
+                      self.presentedViewController == nil, UIApplication.shared.applicationState == .active else { return }
+                switch action {
+                case .newDialog: self.newDialog()
+                case .history: self.showHistory()
+                case .search: self.showHistory(currentOnly:true)
+                case .rename: self.renameDialog()
+                case .pin: self.updateThread { $0.pinned = $0.pinned != true }
+                case .memory: self.openMemory()
+                case .preferences: self.openPreferences()
+                case .file: self.pickDocument()
+                case .finance: self.openPersonalFinance()
+                case .summary: self.applyTemplate("Кратко изложи главное и выдели ключевые выводы.")
+                case .code: self.applyTemplate("Проанализируй код, найди ошибки и предложи исправления.")
+                case .translate: self.applyTemplate("Переведи на русский язык, сохрани смысл и структуру текста.")
+                case .plan: self.applyTemplate("Составь конкретный пошаговый план действий.")
+                case .delete: self.confirmDelete(all:false)
+                case .clear: self.confirmDelete(all:true)
+                }
+        }
+        let navigation = UINavigationController(rootViewController:center)
+        navigation.modalPresentationStyle = .formSheet
+        present(navigation,animated:true)
+    }
+    private func applyTemplate(_ instruction: String) {
+        guard pending == nil, currentRecord() != nil else { return }
+        guard let combined = Rules.template(instruction,draft:question.text ?? "") else {
+            statusText = "Шаблон не вставлен: превышен лимит вопроса."; render(); return
+        }
+        question.text = combined; statusText = "Шаблон вставлен. Дополните вопрос и отправьте вручную."
+        render(); question.becomeFirstResponder()
+    }
+    private func openPersonalFinance() {
+        guard pending == nil, let record = currentRecord() else { return }
+        let balance = record.grants.contains("gold.ai.balance"), usage = record.grants.contains("gold.ai.usage")
+        guard balance || usage else { return }
+        let account = self.account, id = self.id
+        let screen = GoldgramFinanceScreen(config:credential,valid:{ [weak self] in self?.currentRecord() != nil },
+            canBalance:balance,canUsage:usage,startAtUsage:false,acquire:{ GoldgramPluginRun.reserve(account:account,id:id) },
+            release:{ GoldgramPluginRun.releaseUpdateLease($0) })
+        navigationController?.pushViewController(screen,animated:true)
     }
     private func newDialog() {
         guard pending == nil, var next = book, let record = currentRecord() else { return }
@@ -4383,7 +4459,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         fileSelection = nil
         let documentConfirmation = Rules.Document.requiresConfirmation(request.body)
         let token = UUID()
-        pending = Pending(token:token,question:text,threadID:thread.id,replace:replace)
+        pending = Pending(token:token,question:text,threadID:thread.id,replace:replace,requestedModel:thread.model,contextPairs:request.pairs,memoryCount:request.memoryCount,requestBytes:request.body.utf8.count)
         clearTransient(); transientQuestion = text
         if !replace { question.text = "" }
         question.resignFirstResponder()
@@ -4432,7 +4508,8 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
             transientLabel = "DeepSeek · частичный ответ"
             statusText = "Остановлено. Частичный ответ не добавлен в историю."; return
         }
-        let turn = Rules.Turn(question:pending.question,answer:answer.answer,truncated:answer.truncated)
+        let metrics = Rules.ResponseMetrics.read(result,requestedModel:pending.requestedModel,contextPairs:pending.contextPairs,memoryCount:pending.memoryCount,requestBytes:pending.requestBytes)
+        let turn = Rules.Turn(question:pending.question,answer:answer.answer,truncated:answer.truncated,metrics:metrics)
         if pending.replace && !next.threads[index].turns.isEmpty { next.threads[index].turns.removeLast() }
         next.threads[index].turns.append(turn); next.threads[index].updated = Date()
         if persist(next) {
@@ -4448,6 +4525,86 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         if restore && !pending.replace { question.text = pending.question }
         clearTransient(); releaseRequest()
         statusText = "Запрос остановлен. История не изменена."; render()
+    }
+}
+
+// Native, scoped overview. No network request is performed by opening this screen.
+@MainActor
+private final class GoldgramPersonalCenterScreen: UITableViewController {
+    enum Action { case newDialog, history, search, rename, pin, memory, preferences, file, finance, summary, code, translate, plan, delete, clear }
+    private struct Item {
+        let title: String
+        let detail: String?
+        let action: Action?
+        init(_ title: String, _ detail: String? = nil, _ action: Action? = nil) {
+            self.title = title; self.detail = detail; self.action = action
+        }
+    }
+    private var sections: [(String,[Item])] = []
+    private let valid: () -> Bool
+    private let performAction: (Action) -> Void
+    private var closing = false
+    init(summary: [(String,String)], statistics: [(String,String)], pinned: Bool, canFinance: Bool, valid: @escaping () -> Bool, performAction: @escaping (Action) -> Void) {
+        self.valid = valid; self.performAction = performAction
+        super.init(style:.insetGrouped)
+        var financeRows = statistics.map { Item($0.0,$0.1) }
+        if canFinance { financeRows.append(Item("Баланс и общие расходы","Финансовый центр AI Commander",.finance)) }
+        sections = [
+            ("Обзор",summary.map { Item($0.0,$0.1) }),
+            ("Диалоги",[Item("Новый диалог",nil,.newDialog),Item("История и глобальный поиск",nil,.history),
+                        Item("Поиск в текущем диалоге",nil,.search),Item("Переименовать",nil,.rename),
+                        Item(pinned ? "Открепить" : "Закрепить",nil,.pin)]),
+            ("Инструменты",[Item("Память диалога",nil,.memory),Item("Настройки DeepSeek",nil,.preferences),Item("Добавить файл",nil,.file)]),
+            ("Быстрые задачи",[Item("Краткий пересказ",nil,.summary),Item("Разбор кода",nil,.code),Item("Перевод на русский",nil,.translate),Item("План действий",nil,.plan)]),
+            ("Статистика текущего диалога",financeRows),
+            ("Управление",[Item("Удалить текущий диалог",nil,.delete),Item("Очистить всю историю",nil,.clear)])
+        ]
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func viewDidLoad() {
+        super.viewDidLoad(); title = "Personal AI 5.0"
+        tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 64
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Чат",style:.done,target:self,action:#selector(closeCenter))
+        NotificationCenter.default.addObserver(self,selector:#selector(checkScope),name:UIApplication.didBecomeActiveNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(checkScope),name:.goldgramPluginsChanged,object:nil)
+        checkScope()
+    }
+    deinit { NotificationCenter.default.removeObserver(self) }
+    @objc private func closeCenter() {
+        guard !closing else { return }; closing = true; sections = []; dismiss(animated:true)
+    }
+    @objc private func checkScope() {
+        guard !closing, !valid() else { return }
+        sections = []; tableView.reloadData(); closeCenter()
+    }
+    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections.indices.contains(section) ? sections[section].1.count : 0 }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { sections.indices.contains(section) ? sections[section].0 : nil }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        if section == 3 { return "Шаблоны добавляются в черновик, не отправляются автоматически." }
+        if section == 4 { return "Только сохранённые ответы с доступными метриками. Старые, скопированные, заменённые или удалённые ответы не учитываются. Это не полный счёт провайдера." }
+        if section == 5 { return "Удаление локальной истории не удаляет данные у DeepSeek." }
+        return nil
+    }
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style:.subtitle,reuseIdentifier:nil)
+        guard sections.indices.contains(indexPath.section),sections[indexPath.section].1.indices.contains(indexPath.row) else { return cell }
+        let item = sections[indexPath.section].1[indexPath.row]
+        cell.textLabel?.text = item.title; cell.textLabel?.numberOfLines = 0
+        cell.detailTextLabel?.text = item.detail; cell.detailTextLabel?.numberOfLines = 0
+        cell.selectionStyle = item.action == nil ? .none : .default
+        cell.accessoryType = item.action == nil ? .none : .disclosureIndicator
+        if indexPath.section == 5 { cell.textLabel?.textColor = .systemRed }
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at:indexPath,animated:true)
+        guard !closing,valid() else { checkScope(); return }
+        guard sections.indices.contains(indexPath.section),sections[indexPath.section].1.indices.contains(indexPath.row),
+              let action = sections[indexPath.section].1[indexPath.row].action else { return }
+        closing = true; sections = []
+        let handler = performAction
+        dismiss(animated:true) { handler(action) }
     }
 }
 

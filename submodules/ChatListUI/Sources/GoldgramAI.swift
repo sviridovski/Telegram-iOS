@@ -1407,10 +1407,61 @@ enum GoldgramPersonalChatRules {
     static let maxContextPairs = 12
     static let maxQuestionBytes = 8000
     static let maxAnswerBytes = 64 * 1024
+    struct ResponseMetrics: Codable, Equatable {
+        let requestedModel: String
+        let actualModel: String?
+        let durationMs: Int?
+        let tokens: [String: Int]
+        let contextPairs: Int
+        let memoryCount: Int
+        let requestBytes: Int
+        var valid: Bool {
+            GoldgramNetworkPolicy.modelID(requestedModel) &&
+            (actualModel.map { GoldgramNetworkPolicy.modelID($0) } ?? true) &&
+            (durationMs.map { (0...3_600_000).contains($0) } ?? true) &&
+            (0...GoldgramPersonalChatRules.maxContextPairs).contains(contextPairs) &&
+            (0...Memory.maxNotes).contains(memoryCount) &&
+            (1...48000).contains(requestBytes) &&
+            Set(tokens.keys).isSubset(of: ["prompt_tokens","completion_tokens","total_tokens","prompt_cache_hit_tokens","prompt_cache_miss_tokens","reasoning_tokens"]) &&
+            tokens.values.allSatisfy { (0...100_000_000).contains($0) }
+        }
+        static func read(_ result: [String: Any], requestedModel: String, contextPairs: Int, memoryCount: Int, requestBytes: Int) -> Self? {
+            guard GoldgramPersonalChatRules.response(result)?.partial == false,
+                  let raw = result["body"] as? String,
+                  let root = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else { return nil }
+            let model = root["model"] as? String
+            let duration = GoldgramAIUsagePolicy.integer(result["durationMs"]).flatMap { $0 <= 3_600_000 ? $0 : nil }
+            let value = Self(requestedModel:requestedModel, actualModel:model.flatMap { GoldgramNetworkPolicy.modelID($0) ? $0 : nil },
+                             durationMs:duration,tokens:GoldgramAIUsagePolicy.tokens(root["usage"]),
+                             contextPairs:contextPairs,memoryCount:memoryCount,requestBytes:requestBytes)
+            return value.valid ? value : nil
+        }
+    }
+    struct DialogueSummary: Equatable {
+        let answers: Int
+        let measured: Int
+        let tokenAnswers: Int
+        let totalTokens: Int64
+        let timedAnswers: Int
+        let averageMs: Int?
+    }
+    static func summary(_ thread: Thread) -> DialogueSummary {
+        let metrics = thread.turns.compactMap(\.metrics).filter(\.valid)
+        let totals = metrics.compactMap { $0.tokens["total_tokens"] }
+        let durations = metrics.compactMap(\.durationMs)
+        return DialogueSummary(answers:thread.turns.count,measured:metrics.count,tokenAnswers:totals.count,
+                               totalTokens:totals.reduce(Int64(0)) { $0 + Int64($1) },
+                               timedAnswers:durations.count,averageMs:durations.isEmpty ? nil : Int(durations.reduce(Int64(0)) { $0 + Int64($1) } / Int64(durations.count)))
+    }
+    static func template(_ instruction: String, draft: String) -> String? {
+        let combined = instruction + (draft.isEmpty ? "" : "\n\n" + draft)
+        return nonempty(combined,max:maxQuestionBytes) ? combined : nil
+    }
     struct Turn: Codable {
         let question: String
         let answer: String
         let truncated: Bool
+        var metrics: ResponseMetrics? = nil
     }
     struct Preferences: Codable, Equatable {
         var creativity = 6
@@ -1501,7 +1552,7 @@ enum GoldgramPersonalChatRules {
             nonempty(thread.profileID, max: 100) && GoldgramNetworkPolicy.modelID(thread.model) &&
             ["adaptive", "fast", "smart", "max"].contains(thread.mode) && (thread.preferences?.valid ?? true) && (thread.memory?.valid ?? true) && (thread.customTitle.map { nonempty($0, max: 200) } ?? true) && thread.turns.count <= maxTurns &&
             thread.updated.timeIntervalSince1970.isFinite && thread.turns.allSatisfy {
-                nonempty($0.question, max: maxQuestionBytes) && nonempty($0.answer, max: maxAnswerBytes)
+                nonempty($0.question, max: maxQuestionBytes) && nonempty($0.answer, max: maxAnswerBytes) && ($0.metrics?.valid ?? true)
             }
         }
     }
@@ -1611,7 +1662,7 @@ enum GoldgramPersonalChatRules {
         var branch = Thread(profileID:original.profileID,model:original.model,mode:original.mode,preferences:original.preferences)
         let name = "Ветка: " + String(original.title.prefix(45))
         branch.customTitle = nonempty(name,max:200) ? name : "Ветка диалога"
-        branch.turns = Array(original.turns.prefix(turnIndex + (includeTurn ? 1 : 0)))
+        branch.turns = Array(original.turns.prefix(turnIndex + (includeTurn ? 1 : 0))).map { Turn(question:$0.question,answer:$0.answer,truncated:$0.truncated) }
         // A branch is a new dialogue: no implicit copy of memory or its transfer permission.
         var next = book
         next.active = branch.id; next.threads.append(branch)

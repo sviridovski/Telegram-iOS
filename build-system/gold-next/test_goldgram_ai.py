@@ -866,11 +866,40 @@ precondition(Doc.makeQuestion("q",name:"x",part:2,parts:1,text:"data") == nil)
 precondition(Doc.makeQuestion("q",name:"x",part:1,parts:1,text:String(repeating:"\"",count:3000)) == nil)
 precondition(!Doc.requiresConfirmation("ordinary message"))
 print("Personal chat 4.5 document decoding, chunks, payload and marker checks passed")
+// Personal AI 5.0: optional local metrics, trusted provider fields, partial exclusion, branch isolation.
+typealias PersonalRules = GoldgramPersonalChatRules
+let metricBody = #"{"model":"deepseek-flash","choices":[{"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20,"prompt_cache_hit_tokens":true,"secret":99}}"#
+let metricResult: [String:Any] = ["status":200,"body":metricBody,"durationMs":1234]
+let savedMetrics = PersonalRules.ResponseMetrics.read(metricResult,requestedModel:"deepseek-v4-pro",contextPairs:2,memoryCount:1,requestBytes:900)!
+precondition(savedMetrics.valid && savedMetrics.actualModel == "deepseek-flash" && savedMetrics.requestedModel == "deepseek-v4-pro")
+precondition(savedMetrics.durationMs == 1234 && savedMetrics.tokens == ["prompt_tokens":12,"completion_tokens":8,"total_tokens":20])
+precondition(savedMetrics.contextPairs == 2 && savedMetrics.memoryCount == 1 && savedMetrics.requestBytes == 900)
+let absentMetrics = PersonalRules.ResponseMetrics.read(["status":200,"body":success],requestedModel:"deepseek-flash",contextPairs:0,memoryCount:0,requestBytes:80)!
+precondition(absentMetrics.actualModel == nil && absentMetrics.durationMs == nil && absentMetrics.tokens.isEmpty)
+precondition(PersonalRules.ResponseMetrics.read(["status":200,"body":partial],requestedModel:"deepseek-flash",contextPairs:0,memoryCount:0,requestBytes:80) == nil)
+precondition(PersonalRules.ResponseMetrics.read(metricResult,requestedModel:"deepseek-flash",contextPairs:13,memoryCount:0,requestBytes:80) == nil)
+precondition(PersonalRules.ResponseMetrics.read(metricResult,requestedModel:"deepseek-flash",contextPairs:0,memoryCount:21,requestBytes:80) == nil)
+precondition(PersonalRules.ResponseMetrics.read(metricResult,requestedModel:"deepseek-flash",contextPairs:0,memoryCount:0,requestBytes:48001) == nil)
+var metricThread = PersonalRules.Thread(profileID:"friend",model:"deepseek-flash",mode:"fast")
+metricThread.turns = [.init(question:"one",answer:"old",truncated:false),.init(question:"two",answer:"new",truncated:false,metrics:savedMetrics),.init(question:"three",answer:"newer",truncated:false,metrics:absentMetrics)]
+let metricBook = PersonalRules.Book(active:metricThread.id,threads:[metricThread])
+let savedMetricBook = PersonalRules.read(PersonalRules.encode(metricBook)!)!
+precondition(savedMetricBook.threads[0].turns[0].metrics == nil && savedMetricBook.threads[0].turns[1].metrics == savedMetrics)
+let metricSummary = PersonalRules.summary(savedMetricBook.threads[0])
+precondition(metricSummary.answers == 3 && metricSummary.measured == 2 && metricSummary.tokenAnswers == 1 && metricSummary.totalTokens == 20)
+precondition(metricSummary.timedAnswers == 1 && metricSummary.averageMs == 1234)
+let metricFork = PersonalRules.fork(savedMetricBook,source:metricThread.id,turnIndex:2,includeTurn:true)!
+precondition(metricFork.threads.last!.turns.allSatisfy { $0.metrics == nil })
+precondition(metricFork.threads[0].turns[1].metrics == savedMetrics)
+precondition(PersonalRules.template("summarize",draft:documentQuestion)?.hasSuffix(documentQuestion) == true)
+precondition(PersonalRules.template("summarize",draft:String(repeating:"x",count:8000)) == nil)
+precondition(PersonalRules.template("translate",draft:"") == "translate")
+print("Personal chat 5.0: response metrics, dialogue summary, branch and template checks passed")
 print("Personal chat: legacy plus settings/consent checks passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp)/"main.swift"
-    path.write_text("import Foundation\nenum GoldgramNetworkPolicy {"+policy+personal_chat+personal_fixture)
+    path.write_text("import Foundation\nimport CoreFoundation\nenum GoldgramNetworkPolicy {"+policy+usage_policy+personal_chat+personal_fixture)
     subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"personal-chat-test")],check=True,timeout=90)
     subprocess.run([str(path.parent/"personal-chat-test")],check=True,timeout=30)
 plugins = (root / "submodules/ChatListUI/Sources/GoldgramPlugins.swift").read_text()
@@ -909,4 +938,9 @@ assert "private let nextButton = UIButton" in document_screen and "private let n
 assert "arrangedSubviews:[previous,nextButton]" in document_screen and "nextButton.isEnabled" in document_screen
 assert 'closing = true; self.document = nil; preview.text = ""' in document_screen
 assert "DispatchQueue.global(qos:.userInitiated).async { [weak self] in\n            let result = GoldgramPersonalFileReader.read(url)" in screen
+assert "GoldgramPersonalCenterScreen(" in screen and '("personalCenter", "Центр Personal AI 5.0"' in plugins
+assert "Rules.ResponseMetrics.read(result" in screen and "metrics:metrics" in screen
+assert "Rules.summary(thread)" in screen and "Rules.template(instruction,draft:" in screen
+assert "GoldgramFinanceScreen(config:credential" in screen and "record.grants.contains(\"gold.ai.balance\")" in screen
+assert "var metrics: ResponseMetrics? = nil" in s and "GoldgramAIUsagePolicy.tokens(root[\"usage\"])" in s
 print("Personal AI native-only scope, consent and storage contracts passed")
