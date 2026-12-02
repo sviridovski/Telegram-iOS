@@ -1,6 +1,8 @@
 # CURRENT_STATUS — verified checkpoint
 
-> **Latest 2026-12-02 (MSK): #330 Personal AI 5.0 candidate published, CI queued; #329 green fallback; voice skipped. AI Intelligence paused; P0 open.**
+> **Latest 2026-12-02 (MSK): #330 attempt 1 failed before runner assignment; same-SHA attempt 2 queued; #329 green fallback. Voice skipped; AI Intelligence paused; P0 open.**
+
+02.12.2026 — user reports #330 failed. Exact SHA 1001a53fb0328925315e99ffb7a5954e1472ba0a unchanged. CI run 46860234971 attempt 1 overall failure 15m02s (10:20:57Z–10:35:59Z), job 143387272435 cancelled, label xcode-27, runner_id=0, runner_name empty, zero steps/artifacts; logs HTTP 404 BlobNotFound. Strong evidence of pre-execution runner assignment/startup failure, analogous to #325 attempts 1/2; exact infrastructure cause unconfirmed, no evidence of a Swift compile failure and no successful compile proof. Re-ran cancelled job once, API success; verified same run attempt 2 queued, new job 143440388979, exact same SHA and unchanged code HEAD. No code change/new commit or workflow/cache change; no IPA/device proof yet. If retry repeats pre-execution cancellation, diagnose runner availability rather than blindly modify code/retry. #329 green fallback, 4.5 generally accepted (exact installed build unverified); 4.6 skipped; AI Intelligence paused until 5.0 acceptance; P0 open.
 
 02.12.2026 — #330 Personal AI 5.0 unified center published at 1001a53fb0328925315e99ffb7a5954e1472ba0a (parent #329 b0eb7839979bbbecb9ea4a4ddf3513cd875492db); [CI #330](https://github.com/sviridovski/Telegram-iOS/actions/runs/46860234971) queued at verification. No CI success/IPA/device proof yet. #329 is green fallback; 4.5 generally accepted, exact installed build unverified (user said #328). 4.6 voice explicitly skipped by user. Changed only GoldgramAI.swift, GoldgramPlugins.swift, test_goldgram_ai.py. Workflow/cache keys unchanged. AI Intelligence paused until 5.0 acceptance and next approval; P0 open.
 
