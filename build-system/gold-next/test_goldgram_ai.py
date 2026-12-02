@@ -903,4 +903,10 @@ assert "GoldgramPersonalFileReader.read(url)" in screen and "Rules.Document.make
 assert "PDFDocument(data:data)" in screen and "pdf.pageCount <= Doc.maxPDFPages" in screen
 assert "fileSelection?.token == selection.token" in screen and "current.personalChatData == selection.expected" in screen
 assert "Rules.Document.requiresConfirmation(request.body)" in screen and "self.question.text = combined" in screen
+# #329: UIKit responder name, nested weak capture and optional property clearing regressions.
+document_screen = screen.split("private final class GoldgramPersonalDocumentScreen:",1)[1].split("// Local rendering only.",1)[0]
+assert "private let nextButton = UIButton" in document_screen and "private let next = UIButton" not in document_screen
+assert "arrangedSubviews:[previous,nextButton]" in document_screen and "nextButton.isEnabled" in document_screen
+assert 'closing = true; self.document = nil; preview.text = ""' in document_screen
+assert "DispatchQueue.global(qos:.userInitiated).async { [weak self] in\n            let result = GoldgramPersonalFileReader.read(url)" in screen
 print("Personal AI native-only scope, consent and storage contracts passed")

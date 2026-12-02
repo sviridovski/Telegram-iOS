@@ -4329,7 +4329,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
             fileSelection = nil; render(); return
         }
         statusText = "Читаю выбранный файл локально…"; render()
-        DispatchQueue.global(qos:.userInitiated).async {
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             let result = GoldgramPersonalFileReader.read(url)
             DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { [weak self] in
                 guard let self, self.fileSelection?.token == selection.token else { return }
@@ -4521,7 +4521,7 @@ private final class GoldgramPersonalDocumentScreen: UIViewController {
     private let preview = UITextView()
     private let info = UILabel()
     private let previous = UIButton(type:.system)
-    private let next = UIButton(type:.system)
+    private let nextButton = UIButton(type:.system)
     private var closing = false
     init(document: GoldgramPersonalDocument, valid: @escaping () -> Bool, insert: @escaping (String, Int, Int, String) -> Bool) {
         self.document = document; self.valid = valid; self.insert = insert
@@ -4534,10 +4534,10 @@ private final class GoldgramPersonalDocumentScreen: UIViewController {
         info.numberOfLines = 0; info.font = .preferredFont(forTextStyle:.footnote); info.textColor = .secondaryLabel
         preview.isEditable = false; preview.isSelectable = true; preview.font = .preferredFont(forTextStyle:.body)
         preview.backgroundColor = .secondarySystemGroupedBackground; preview.layer.cornerRadius = 10
-        previous.setTitle("‹ Назад",for:.normal); next.setTitle("Далее ›",for:.normal)
+        previous.setTitle("‹ Назад",for:.normal); nextButton.setTitle("Далее ›",for:.normal)
         previous.addTarget(self,action:#selector(previousPart),for:.touchUpInside)
-        next.addTarget(self,action:#selector(nextPart),for:.touchUpInside)
-        let buttons = UIStackView(arrangedSubviews:[previous,next]); buttons.distribution = .fillEqually
+        nextButton.addTarget(self,action:#selector(nextPart),for:.touchUpInside)
+        let buttons = UIStackView(arrangedSubviews:[previous,nextButton]); buttons.distribution = .fillEqually
         let stack = UIStackView(arrangedSubviews:[info,preview,buttons]); stack.axis = .vertical; stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(stack)
         NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor,constant:12),
@@ -4560,14 +4560,14 @@ private final class GoldgramPersonalDocumentScreen: UIViewController {
         guard valid(), let document, document.chunks.indices.contains(part) else { checkScope(); return }
         info.text = document.name + "\n" + document.detail + "\nФрагмент \(part+1) из \(document.chunks.count) · \(document.chunks[part].utf8.count) байт.\nВставляется только выбранный текст. После ручной отправки он может остаться в истории и контексте. DeepSeek получит его только после подтверждения."
         preview.text = document.chunks[part]; preview.setContentOffset(.zero,animated:false)
-        previous.isEnabled = part > 0; next.isEnabled = part+1 < document.chunks.count
+        previous.isEnabled = part > 0; nextButton.isEnabled = part+1 < document.chunks.count
     }
     @objc private func previousPart() { if part > 0 { part -= 1; refresh() } }
     @objc private func nextPart() { if let document, part+1 < document.chunks.count { part += 1; refresh() } }
     @objc private func insertPart() {
         guard valid(), let document, document.chunks.indices.contains(part) else { checkScope(); return }
         if insert(document.name,part+1,document.chunks.count,document.chunks[part]) {
-            closing = true; document = nil; preview.text = ""
+            closing = true; self.document = nil; preview.text = ""
             navigationController?.popViewController(animated:true)
         } else {
             let alert = UIAlertController(title:"Фрагмент не добавлен",message:"Сократите вопрос, удалите предыдущий блок документа или проверьте доступность диалога. Лимит всего вопроса — 8000 байт.",preferredStyle:.alert)
