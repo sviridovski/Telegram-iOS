@@ -1514,6 +1514,56 @@ enum GoldgramPersonalChatRules {
         guard valid(book), let data = try? JSONEncoder().encode(book), data.count <= historyBudget else { return nil }
         return data
     }
+    struct Document {
+        static let marker = "GOLDGRAM_DOCUMENT_V1"
+        static let maxTextBytes = 128 * 1024
+        static let maxPDFBytes = 8 * 1024 * 1024
+        static let maxPDFPages = 60
+        static let maxChunkEncodedBytes = 4800
+        static let textExtensions: Set<String> = ["txt", "md", "markdown", "json", "csv", "tsv", "js", "ts", "swift", "py", "log", "xml", "html", "css", "yaml", "yml", "sh", "sql", "ini", "conf", "ips", "c", "h", "cpp", "java", "go", "rs", "toml"]
+        static func decodeText(_ data: Data) -> String? {
+            guard data.count <= maxTextBytes else { return nil }
+            if data.starts(with:[0xef,0xbb,0xbf]) { return String(data:Data(data.dropFirst(3)),encoding:.utf8) }
+            if data.starts(with:[0xff,0xfe]) { return String(data:Data(data.dropFirst(2)),encoding:.utf16LittleEndian) }
+            if data.starts(with:[0xfe,0xff]) { return String(data:Data(data.dropFirst(2)),encoding:.utf16BigEndian) }
+            return String(data:data,encoding:.utf8)
+        }
+        static func chunks(_ text: String) -> [String]? {
+            guard GoldgramPersonalChatRules.nonempty(text,max:maxTextBytes) else { return nil }
+            var result: [String] = [], chunk = String.UnicodeScalarView(), bytes = 0
+            for scalar in text.unicodeScalars {
+                let value = scalar.value
+                // Reject binary/control payloads; permit ordinary text whitespace.
+                guard value >= 32 || value == 9 || value == 10 || value == 13 else { return nil }
+                guard !(127...159).contains(value) else { return nil }
+                let cost = value == 34 || value == 92 || value == 9 || value == 10 || value == 13 ? 2 : String(scalar).utf8.count
+                if bytes + cost > maxChunkEncodedBytes {
+                    result.append(String(chunk)); chunk = String.UnicodeScalarView(); bytes = 0
+                }
+                chunk.append(scalar); bytes += cost
+            }
+            if !chunk.isEmpty { result.append(String(chunk)) }
+            return result.isEmpty ? nil : result
+        }
+        private struct Payload: Encodable {
+            let name: String
+            let part: Int
+            let parts: Int
+            let text: String
+        }
+        static func makeQuestion(_ draft: String, name: String, part: Int, parts: Int, text: String) -> String? {
+            guard !draft.contains(marker), part >= 1, parts >= part, parts <= maxTextBytes,
+                  GoldgramPersonalChatRules.nonempty(text,max:maxChunkEncodedBytes), chunks(text)?.count == 1 else { return nil }
+            let safeName = GoldgramPersonalChatRules.nonempty(name,max:512) ? name : "Документ"
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]
+            guard let data = try? encoder.encode(Payload(name:safeName,part:part,parts:parts,text:text)),
+                  let json = String(data:data,encoding:.utf8) else { return nil }
+            let prompt = draft.trimmingCharacters(in:.whitespacesAndNewlines)
+            let result = (prompt.isEmpty ? "Проанализируй выбранный фрагмент документа." : prompt) + "\n\n" + marker + "\n" + json
+            return GoldgramPersonalChatRules.nonempty(result,max:GoldgramPersonalChatRules.maxQuestionBytes) ? result : nil
+        }
+        static func requiresConfirmation(_ requestBody: String) -> Bool { requestBody.contains(marker) }
+    }
     // Bounded local-only history search and non-destructive branching.
     struct HistoryHit: Equatable {
         let threadID: UUID

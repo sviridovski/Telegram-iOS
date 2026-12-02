@@ -837,6 +837,35 @@ precondition(blocks[1].language == "swift" && blocks[1].text == "let x = 1")
 precondition(ChatRules.displayBlocks("~~~\nunfinished").first?.text == "unfinished")
 precondition(ChatRules.displayBlocks("plain **bold**").first?.text == "plain **bold**")
 print("Personal chat 4.4: local search, metadata, forks and display block tests passed")
+// Personal AI 4.5: bounded text decoding, reversible chunks and explicit document request marker.
+typealias Doc = GoldgramPersonalChatRules.Document
+precondition(Doc.textExtensions.contains("js") && Doc.textExtensions.contains("ips") && !Doc.textExtensions.contains("exe"))
+precondition(Doc.decodeText(Data("Привет".utf8)) == "Привет")
+precondition(Doc.decodeText(Data([0xef,0xbb,0xbf,65])) == "A")
+precondition(Doc.decodeText(Data([0xff,0xfe,65,0])) == "A")
+precondition(Doc.decodeText(Data([0xfe,0xff,0,65])) == "A")
+precondition(Doc.decodeText(Data([0xff,0xff])) == nil)
+precondition(Doc.decodeText(Data(repeating:65,count:Doc.maxTextBytes+1)) == nil)
+precondition(Doc.chunks("  \n") == nil && Doc.chunks("a\u{0000}b") == nil)
+precondition(Doc.chunks("a\u{007f}b") == nil)
+let originalDocument = String(repeating:"строка 😀\n\"\\/",count:1000)
+let documentParts = Doc.chunks(originalDocument)!
+precondition(documentParts.count > 1 && documentParts.joined() == originalDocument)
+precondition(documentParts.allSatisfy{ $0.utf8.count <= Doc.maxChunkEncodedBytes })
+precondition(Doc.chunks(String(repeating:"x",count:Doc.maxTextBytes+1)) == nil)
+let documentQuestion = Doc.makeQuestion("найди ошибку",name:"test.js",part:1,parts:documentParts.count,text:documentParts[0])!
+precondition(documentQuestion.hasPrefix("найди ошибку\n\n") && Doc.requiresConfirmation(documentQuestion))
+let documentJSON = documentQuestion.components(separatedBy:Doc.marker+"\n")[1]
+let parsedDocument = try! JSONSerialization.jsonObject(with:Data(documentJSON.utf8)) as! [String:Any]
+precondition(parsedDocument["text"] as? String == documentParts[0] && parsedDocument["name"] as? String == "test.js")
+precondition(parsedDocument["part"] as? Int == 1 && parsedDocument["parts"] as? Int == documentParts.count)
+precondition(Doc.makeQuestion("",name:"x",part:1,parts:1,text:"data")!.hasPrefix("Проанализируй"))
+precondition(Doc.makeQuestion(documentQuestion,name:"x",part:1,parts:1,text:"data") == nil)
+precondition(Doc.makeQuestion(String(repeating:"x",count:8000),name:"x",part:1,parts:1,text:"data") == nil)
+precondition(Doc.makeQuestion("q",name:"x",part:2,parts:1,text:"data") == nil)
+precondition(Doc.makeQuestion("q",name:"x",part:1,parts:1,text:String(repeating:"\"",count:3000)) == nil)
+precondition(!Doc.requiresConfirmation("ordinary message"))
+print("Personal chat 4.5 document decoding, chunks, payload and marker checks passed")
 print("Personal chat: legacy plus settings/consent checks passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -854,7 +883,7 @@ assert 'chat.currentChatInfo' not in screen and 'setDraftText' not in screen and
 assert 'input["personalChatData"]' not in plugins
 assert "GoldgramPluginStore.profileEngine(current)" in screen and "credential.readKey()" in screen
 assert "personalConsent: @escaping () -> Bool = { false }" in s
-assert 'return saved.directSend == true' in screen and 'Rules.read(current.personalChatData)' in screen
+assert 'return saved.directSend == true && !documentConfirmation' in screen and 'Rules.read(current.personalChatData)' in screen
 assert 'next.directSend = directSend' in screen and 'preferences.style' in screen
 assert 'control.setOn(true,animated:true)' in screen and 'Отправлять без повторного подтверждения?' in screen
 assert 'options.enabled = preferences.streaming; options.partial = preferences.partial' in screen
@@ -869,4 +898,9 @@ assert "current.personalChatData == expected" in screen and "self.jumpRow = hit.
 assert "Rules.historyHits(book,query:" in screen and "GoldgramPersonalRichText.render(row.1)" in screen
 assert "UIPasteboard.general.string = block.text" in screen and "branch.turns = Array(original.turns.prefix" in s
 assert "var customTitle: String?" in s and "var pinned: Bool?" in s
+assert "UIDocumentPickerDelegate" in screen and "UIDocumentPickerViewController(forOpeningContentTypes:types,asCopy:true)" in screen
+assert "GoldgramPersonalFileReader.read(url)" in screen and "Rules.Document.makeQuestion" in screen
+assert "PDFDocument(data:data)" in screen and "pdf.pageCount <= Doc.maxPDFPages" in screen
+assert "fileSelection?.token == selection.token" in screen and "current.personalChatData == selection.expected" in screen
+assert "Rules.Document.requiresConfirmation(request.body)" in screen and "self.question.text = combined" in screen
 print("Personal AI native-only scope, consent and storage contracts passed")
