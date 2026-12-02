@@ -4,7 +4,10 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
-## AI Commander Personal AI 5.0 — #330 candidate (2026-12-02)
+## AI Commander Personal AI 5.1 — #331 candidate (2026-12-02)
+- Native-only maxContextPairs 48, UI reads same constant; existing preference/default 12 retained, no migration or change to 28KB/48KB payload caps and local book limits. Ordinary worker remains two messages. Web search is a proposed separate explicit opt-in feature; no tool/endpoint changes in #331.
+
+## AI Commander Personal AI 5.0 — #330 accepted (2026-12-02)
 
 - Existing AI Commander workspace now offers separate «Центр Personal AI 5.0» tile plus old «Чат с DeepSeek» shortcut. Both enter the existing scoped standalone chat; center tile opens native grouped overview, also available via «Центр AI» navigation item in chat. Overview shows current dialogue, model/profile, stored history usage/limits, context limit, selected memory and confirmation mode. Actions reuse original new dialogue, searchable history, current-dialogue search, rename/pin, memory, preferences, document picker, confirm-delete/clear. No extra storage or duplicate history, no new grants.
 - Four local quick-task templates: concise summary, code review, Russian translation, action plan. Insert instruction into editable composer preserving existing draft (including document marker); reject if 8000-byte question limit exceeded. User manually sends. No additional tools execute, no automatic requests.
