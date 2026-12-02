@@ -2,9 +2,9 @@
 
 **Current P0 — SQLite Stability Fix 1.0 remains open (01.12.2026).** #321 green and generally accepted; parallel approved development while P0 monitored per user. See [START_HERE](./START_HERE.md).
 
-**Latest 02.12.2026:** #327 4.4 accepted; #328 4.5 explicit file analysis published, CI queued. After verified acceptance, 4.6 voice and Personal AI 5.0. AI Intelligence after Personal AI. P0 absolute priority.
+**Latest 02.12.2026:** #329 green, 4.5 accepted generally (user cited #328; exact installed version unverified). User explicitly skips 4.6 voice and approves Personal AI 5.0. AI Intelligence after 5.0 acceptance; P0 absolute priority.
 
-**User-directed priority change 02.12.2026:** Approved sequence: Personal AI 4.3 curated memory → 4.4 dialogue management + rich formatting → 4.5 explicit file analysis → 4.6 voice input/output → Personal AI 5.0 unified assistant (per-dialogue usage/timing metrics staged where appropriate), then resume AI Intelligence 5/6. Later stages are plans, not implemented; capability and privacy review before each. P0 absolute priority throughout.
+**User-directed priority change 02.12.2026:** Approved sequence: Personal AI 4.3 curated memory → 4.4 dialogue management + rich formatting → 4.5 explicit file analysis → 4.6 voice SKIPPED by user → Personal AI 5.0 unified assistant (per-dialogue usage/timing metrics staged where appropriate), then resume AI Intelligence 5/6. Later stages are plans, not implemented; capability and privacy review before each. P0 absolute priority throughout.
 
 02.12.2026 — user approved the proposed Personal AI development sequence and explicitly requested next commit 4.3; AI Intelligence 5/6 remains paused until Personal AI stages. #326 AI Commander Personal AI 4.3 published, exact code HEAD 780424f08a49c49fb6bf15eb63dab1488e8fa463, parent #325 a67bb8624a609c6fb05fe500733f2bfbbee435eb. [CI #326](https://github.com/sviridovski/Telegram-iOS/actions/runs/46771875056) in_progress at verification; no CI result/IPA/device proof yet. #325 installed/liked is fallback. Only GoldgramAI.swift, GoldgramPlugins.swift, test_goldgram_ai.py changed; same workflow/cache family, P0 remains open.
 
