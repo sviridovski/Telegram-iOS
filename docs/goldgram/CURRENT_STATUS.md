@@ -1,6 +1,8 @@
 # CURRENT_STATUS — verified checkpoint
 
-> **Latest 2026-12-02 (MSK): #326 Personal AI 4.3 memory candidate published, CI in_progress; #325 installed/liked fallback. AI Intelligence paused; P0 open.**
+> **Latest 2026-12-02 (MSK): #326 CI green and 4.3 accepted; user approved 4.4. AI Intelligence paused; P0 open.**
+
+02.12.2026 — user reports «Бро, 4.3 принял, ✅. Все нормально, продолжай 4.4». #326 generally accepted on device (not individual instrumented results). Exact SHA 780424f08a49c49fb6bf15eb63dab1488e8fa463, CI 46771875056 attempt 1 success 38m48s (23:39:42Z–00:18:30Z), job 143087219864, final IPA 15553968372/dSYMs 15553883544, memory tests passed. Parent #325 cache restored, 8228 disk hits / 10103 processes; Bazel 1623.769s critical path 1322.38s; exact #326 cache saved, Mx restored. 20–30m warm target not met. User explicitly approved 4.4 dialogue management/rich formatting; preserve original histories, memory and consent. #326 accepted fallback, AI Intelligence paused, P0 open.
 
 02.12.2026 — user approved the proposed Personal AI development sequence and explicitly requested next commit 4.3; AI Intelligence 5/6 remains paused until Personal AI stages. #326 AI Commander Personal AI 4.3 published, exact code HEAD 780424f08a49c49fb6bf15eb63dab1488e8fa463, parent #325 a67bb8624a609c6fb05fe500733f2bfbbee435eb. [CI #326](https://github.com/sviridovski/Telegram-iOS/actions/runs/46771875056) in_progress at verification; no CI result/IPA/device proof yet. #325 installed/liked is fallback. Only GoldgramAI.swift, GoldgramPlugins.swift, test_goldgram_ai.py changed; same workflow/cache family, P0 remains open.
 
