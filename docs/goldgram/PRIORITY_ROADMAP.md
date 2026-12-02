@@ -2,7 +2,7 @@
 
 **Current P0 — SQLite Stability Fix 1.0 remains open (01.12.2026).** #321 green and generally accepted; parallel approved development while P0 monitored per user. See [START_HERE](./START_HERE.md).
 
-**Latest 02.12.2026:** #326 4.3 accepted; #327 4.4 published, CI in_progress. After verified acceptance, 4.5 explicit file analysis, then 4.6 voice and Personal AI 5.0. AI Intelligence after Personal AI. P0 absolute priority.
+**Latest 02.12.2026:** #327 4.4 accepted; #328 4.5 explicit file analysis published, CI queued. After verified acceptance, 4.6 voice and Personal AI 5.0. AI Intelligence after Personal AI. P0 absolute priority.
 
 **User-directed priority change 02.12.2026:** Approved sequence: Personal AI 4.3 curated memory → 4.4 dialogue management + rich formatting → 4.5 explicit file analysis → 4.6 voice input/output → Personal AI 5.0 unified assistant (per-dialogue usage/timing metrics staged where appropriate), then resume AI Intelligence 5/6. Later stages are plans, not implemented; capability and privacy review before each. P0 absolute priority throughout.
 
