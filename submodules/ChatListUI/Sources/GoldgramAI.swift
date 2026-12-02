@@ -1404,7 +1404,7 @@ enum GoldgramPersonalChatRules {
     static let historyBudget = 512 * 1024
     static let maxThreads = 40
     static let maxTurns = 80
-    static let maxContextPairs = 12
+    static let maxContextPairs = 48
     static let maxQuestionBytes = 8000
     static let maxAnswerBytes = 64 * 1024
     struct ResponseMetrics: Codable, Equatable {

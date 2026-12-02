@@ -5038,7 +5038,7 @@ private final class GoldgramPersonalPreferencesScreen: UITableViewController {
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch section {
         case 0: return "Промпт профиля сохраняется. Эти параметры дополняют его. Креативность зависит от поддержки temperature выбранной моделью и режимом."
-        case 1: return "0 пар — без предыдущих сообщений. Лимит текста запроса остаётся 28 КБ; модель может завершить ответ раньше заданного лимита."
+        case 1: return "До 48 предыдущих пар; 0 — без истории. При длинных сообщениях число переданных пар сокращается: лимит текста 28 КБ, JSON 48 КБ. Расширенный контекст может увеличить расход токенов. Модель может завершить ответ раньше заданного лимита."
         case 2: return "Частичный ответ после остановки можно скопировать; он не сохраняется в истории."
         default: return "Для всех личных диалогов этого AI Commander. Настройки обычных чатов Telegram не меняются."
         }
@@ -5075,7 +5075,7 @@ private final class GoldgramPersonalPreferencesScreen: UITableViewController {
             cell.textLabel?.text = "Длина ответа"; cell.detailTextLabel?.text = ["short":"Коротко","medium":"Средне","long":"Развёрнуто"][preferences.length]
             cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
         case (0,4): toggle(cell,title:"Эмодзи",value:preferences.emoji) { [weak self] in self?.preferences.emoji = $0.isOn }
-        case (1,0): slider(cell,title:"Предыдущих пар в контексте",value:preferences.contextPairs,range:0...12) { [weak self] in self?.preferences.contextPairs = $0 }
+        case (1,0): slider(cell,title:"Предыдущих пар в контексте",value:preferences.contextPairs,range:0...GoldgramPersonalChatRules.maxContextPairs) { [weak self] in self?.preferences.contextPairs = $0 }
         case (1,1):
             cell.textLabel?.text = "Макс. токенов ответа"; cell.detailTextLabel?.text = String(preferences.maxTokens)
             cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default

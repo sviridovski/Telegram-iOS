@@ -719,6 +719,28 @@ precondition(GoldgramPersonalChatRules.request(thread:thread,prompt:prompt,quest
 for i in 0..<20 { thread.turns.append(.init(question:"question \(i)",answer:"answer \(i)",truncated:false)) }
 let bounded = GoldgramPersonalChatRules.request(thread:thread,prompt:prompt,question:"next")!
 precondition(bounded.pairs == 12 && bounded.available == 21)
+// Personal AI 5.1: extended context is selectable, with the original byte limits.
+var expanded = GoldgramPersonalChatRules.Thread(profileID:"friend",model:"deepseek-flash",mode:"fast")
+var expandedPrefs = GoldgramPersonalChatRules.Preferences()
+expandedPrefs.contextPairs = 48
+expanded.preferences = expandedPrefs
+for i in 0..<50 { expanded.turns.append(.init(question:"q\(i)",answer:"a\(i)",truncated:false)) }
+let expandedRequest = GoldgramPersonalChatRules.request(thread:expanded,prompt:prompt,question:"new")!
+precondition(expandedRequest.pairs == 48 && expandedRequest.available == 50)
+let expandedJSON = try! JSONSerialization.jsonObject(with:Data(expandedRequest.body.utf8)) as! [String:Any]
+let expandedRows = expandedJSON["messages"] as! [[String:String]]
+precondition(expandedRows.count == 98 && expandedRows[1]["content"] == "q2" && expandedRows[96]["content"] == "a49")
+precondition(GoldgramPersonalChatRules.cleanMessages(expandedRows,conversation:true)?.count == 98)
+precondition(GoldgramPersonalChatRules.cleanMessages(expandedRows,conversation:false) == nil)
+let oversizedRows = [expandedRows[0],["role":"user","content":"extra"],["role":"assistant","content":"extra"]] + Array(expandedRows.dropFirst())
+precondition(GoldgramPersonalChatRules.cleanMessages(oversizedRows,conversation:true) == nil)
+let expandedBook = GoldgramPersonalChatRules.Book(active:expanded.id,threads:[expanded])
+precondition(GoldgramPersonalChatRules.read(GoldgramPersonalChatRules.encode(expandedBook)!)?.threads.first?.preferences?.contextPairs == 48)
+expanded.turns = Array(repeating:.init(question:String(repeating:"я",count:500),answer:String(repeating:"x",count:2000),truncated:false),count:50)
+let byteLimited = GoldgramPersonalChatRules.request(thread:expanded,prompt:prompt,question:"new")!
+precondition(byteLimited.pairs == 9 && byteLimited.body.utf8.count <= 48000)
+precondition(GoldgramPersonalChatRules.request(thread:expanded,prompt:prompt,question:"new",replacingLast:true)?.available == 49)
+
 thread.turns.append(.init(question:"large",answer:String(repeating:"x",count:30000),truncated:false))
 precondition(GoldgramPersonalChatRules.request(thread:thread,prompt:prompt,question:"next")?.pairs == 0)
 let book = GoldgramPersonalChatRules.Book(active:thread.id,threads:[thread])
@@ -749,7 +771,7 @@ precondition(styledJSON["temperature"] as? Double == 0.9 && styledJSON["max_toke
 let styledBook = GoldgramPersonalChatRules.Book(active:styledThread.id,threads:[styledThread],directSend:true)
 let restored = GoldgramPersonalChatRules.read(GoldgramPersonalChatRules.encode(styledBook)!)!
 precondition(restored.directSend == true && restored.threads.first?.preferences == settings)
-settings.contextPairs = 13; styledThread.preferences = settings
+settings.contextPairs = 49; styledThread.preferences = settings
 precondition(!settings.valid && GoldgramPersonalChatRules.request(thread:styledThread,prompt:"p",question:"q") == nil)
 precondition(GoldgramPersonalChatRules.encode(.init(active:styledThread.id,threads:[styledThread])) == nil)
 for ordinary in [false,true] {
@@ -874,10 +896,11 @@ let savedMetrics = PersonalRules.ResponseMetrics.read(metricResult,requestedMode
 precondition(savedMetrics.valid && savedMetrics.actualModel == "deepseek-flash" && savedMetrics.requestedModel == "deepseek-v4-pro")
 precondition(savedMetrics.durationMs == 1234 && savedMetrics.tokens == ["prompt_tokens":12,"completion_tokens":8,"total_tokens":20])
 precondition(savedMetrics.contextPairs == 2 && savedMetrics.memoryCount == 1 && savedMetrics.requestBytes == 900)
+precondition(PersonalRules.ResponseMetrics.read(metricResult,requestedModel:"deepseek-flash",contextPairs:48,memoryCount:0,requestBytes:80)?.contextPairs == 48)
 let absentMetrics = PersonalRules.ResponseMetrics.read(["status":200,"body":success],requestedModel:"deepseek-flash",contextPairs:0,memoryCount:0,requestBytes:80)!
 precondition(absentMetrics.actualModel == nil && absentMetrics.durationMs == nil && absentMetrics.tokens.isEmpty)
 precondition(PersonalRules.ResponseMetrics.read(["status":200,"body":partial],requestedModel:"deepseek-flash",contextPairs:0,memoryCount:0,requestBytes:80) == nil)
-precondition(PersonalRules.ResponseMetrics.read(metricResult,requestedModel:"deepseek-flash",contextPairs:13,memoryCount:0,requestBytes:80) == nil)
+precondition(PersonalRules.ResponseMetrics.read(metricResult,requestedModel:"deepseek-flash",contextPairs:49,memoryCount:0,requestBytes:80) == nil)
 precondition(PersonalRules.ResponseMetrics.read(metricResult,requestedModel:"deepseek-flash",contextPairs:0,memoryCount:21,requestBytes:80) == nil)
 precondition(PersonalRules.ResponseMetrics.read(metricResult,requestedModel:"deepseek-flash",contextPairs:0,memoryCount:0,requestBytes:48001) == nil)
 var metricThread = PersonalRules.Thread(profileID:"friend",model:"deepseek-flash",mode:"fast")
@@ -943,4 +966,5 @@ assert "Rules.ResponseMetrics.read(result" in screen and "metrics:metrics" in sc
 assert "Rules.summary(thread)" in screen and "Rules.template(instruction,draft:" in screen
 assert "GoldgramFinanceScreen(config:credential" in screen and "record.grants.contains(\"gold.ai.balance\")" in screen
 assert "var metrics: ResponseMetrics? = nil" in s and "GoldgramAIUsagePolicy.tokens(root[\"usage\"])" in s
+assert "static let maxContextPairs = 48" in s and "range:0...GoldgramPersonalChatRules.maxContextPairs" in screen
 print("Personal AI native-only scope, consent and storage contracts passed")
