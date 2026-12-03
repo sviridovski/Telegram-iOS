@@ -4,7 +4,10 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
-## AI Commander Personal AI 5.1 — #331 candidate (2026-12-02)
+## AI Commander Personal AI 5.2 — #332 candidate (2026-12-03)
+- Native one-shot Flash-only web search + URL reading via existing chat/completions endpoint, non-streaming first stage, forced confirmation, local memory omitted and document marker denied. No arbitrary worker tools, no automatic Telegram context or silent model change. Optional bounded provider URL citations in history, no raw tool results, no tool metadata re-injection. Existing lease, quota, cancellation, finance and payload limits retained. Live search event rendering and Pro Responses API deferred; actual provider/device tests pending.
+
+## AI Commander Personal AI 5.1 — #331 accepted (2026-12-02)
 - Native-only maxContextPairs 48, UI reads same constant; existing preference/default 12 retained, no migration or change to 28KB/48KB payload caps and local book limits. Ordinary worker remains two messages. Web search is a proposed separate explicit opt-in feature; no tool/endpoint changes in #331.
 
 ## AI Commander Personal AI 5.0 — #330 accepted (2026-12-02)
