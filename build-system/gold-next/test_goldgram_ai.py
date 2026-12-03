@@ -1054,4 +1054,8 @@ ou_screen = plugins.split("private final class GoldgramOUChatScreen:",1)[1].spli
 ou_deinit = ou_screen.split("    deinit {",1)[1].split("    @objc private func backgrounded()",1)[0]
 assert 'Task { @MainActor in\n                GoldgramPluginRun.releaseUpdateLease(lease)' in ou_deinit
 assert 'session?.invalidateAndCancel()' in ou_deinit
-assert 'self.' not in ou_deinit
+# Inspect executable lines only: the explanatory comment contains "self.".
+ou_deinit_code = "\n".join(line for line in ou_deinit.splitlines() if not line.lstrip().startswith("//"))
+ou_cleanup_task = ou_deinit_code.split("Task { @MainActor in",1)[1].split("}",1)[0].strip()
+assert ou_cleanup_task == "GoldgramPluginRun.releaseUpdateLease(lease)"
+assert 'self.' not in ou_deinit_code
