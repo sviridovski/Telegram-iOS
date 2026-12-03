@@ -917,6 +917,26 @@ precondition(metricFork.threads[0].turns[1].metrics == savedMetrics)
 precondition(PersonalRules.template("summarize",draft:documentQuestion)?.hasSuffix(documentQuestion) == true)
 precondition(PersonalRules.template("summarize",draft:String(repeating:"x",count:8000)) == nil)
 precondition(PersonalRules.template("translate",draft:"") == "translate")
+// Personal AI 5.2 — provider citations are bounded, local and never executable.
+precondition(PersonalRules.webTools(model:"deepseek-flash",conversation:true)?.count == 2)
+precondition(PersonalRules.webTools(model:"deepseek-v4-pro",conversation:true) == nil)
+precondition(PersonalRules.webTools(model:"deepseek-flash",conversation:false) == nil)
+let citationBody = #"{"choices":[{"message":{"role":"assistant","content":"answer","annotations":[{"type":"url_citation","url_citation":{"url":"https://example.com/a","title":"Official"}},{"type":"url_citation","url_citation":{"url":"https://example.com/a","title":"Duplicate"}},{"type":"url_citation","url_citation":{"url":"javascript:alert(1)","title":"Bad"}},{"type":"url_citation","url_citation":{"url":"https://user:password@example.com/","title":"Credentials"}},{"type":"url_citation","url_citation":{"url":"https://example.org/b","title":null}}]},"finish_reason":"stop"}]}"#
+let citationResult: [String:Any] = ["status":200,"body":citationBody]
+let citations = PersonalRules.webSources(citationResult)
+precondition(citations.count == 2 && citations[0].title == "Official" && citations[1].title == "example.org")
+precondition(PersonalRules.webSources(["status":400,"body":citationBody]).isEmpty)
+precondition(PersonalRules.webSources(["status":200,"body":success]).isEmpty)
+var webThread = PersonalRules.Thread(profileID:"friend",model:"deepseek-flash",mode:"fast")
+webThread.turns = [.init(question:"q",answer:"a",truncated:false,webSources:citations)]
+let webBook = PersonalRules.Book(active:webThread.id,threads:[webThread])
+precondition(PersonalRules.read(PersonalRules.encode(webBook)!)?.threads[0].turns[0].webSources == citations)
+precondition(!PersonalRules.request(thread:webThread,prompt:"p",question:"next")!.body.contains("example.com"))
+precondition(PersonalRules.fork(webBook,source:webThread.id,turnIndex:0,includeTurn:true)?.threads.last?.turns.first?.webSources == citations)
+precondition(PersonalRules.read(encoded)?.threads.first?.turns.first?.webSources == nil)
+webThread.turns[0].webSources = Array(repeating:citations[0],count:13)
+precondition(PersonalRules.encode(.init(active:webThread.id,threads:[webThread])) == nil)
+print("Personal chat 5.2: web tool and citation rules passed")
 print("Personal chat 5.0: response metrics, dialogue summary, branch and template checks passed")
 print("Personal chat: legacy plus settings/consent checks passed")
 '''
@@ -967,4 +987,8 @@ assert "Rules.summary(thread)" in screen and "Rules.template(instruction,draft:"
 assert "GoldgramFinanceScreen(config:credential" in screen and "record.grants.contains(\"gold.ai.balance\")" in screen
 assert "var metrics: ResponseMetrics? = nil" in s and "GoldgramAIUsagePolicy.tokens(root[\"usage\"])" in s
 assert "static let maxContextPairs = 48" in s and "range:0...GoldgramPersonalChatRules.maxContextPairs" in screen
+assert "let isWeb = conversation && webSearch && route == .completion" in s and "route != .balance && !isWeb" in s
+assert 'clean["tools"] = tools' in s and "options.enabled && !isWeb" in s
+assert "webSearch:web" in screen and "if web { thread.memory = nil }" in screen and "Rules.webSources(result)" in screen
+assert "if web && Rules.Document.requiresConfirmation(request.body)" in screen
 print("Personal AI native-only scope, consent and storage contracts passed")

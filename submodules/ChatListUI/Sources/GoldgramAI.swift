@@ -1136,6 +1136,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
     // Native standalone chat opt-in, not exposed to plugin JavaScript.
     private let conversation: Bool
     private let personalConsent: () -> Bool
+    private let webSearch: Bool
     private var streamID: UUID?
     private var streamState: GoldgramSSEParser?
     private var streamReply: (([String: Any]) -> Void)?
@@ -1155,7 +1156,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
         return duration
     }
     func usageReport() -> [String: Any] { config.usageReport() }
-    init(config: GoldgramAIConfig, presenter: UIViewController, valid: @escaping () -> Bool, skipRequestConfirmation: @escaping () -> Bool = { false }, streamingOptions: @escaping () -> GoldgramStreamOptions = { GoldgramStreamOptions() }, conversation: Bool = false, personalConsent: @escaping () -> Bool = { false }) { self.config = config; self.presenter = presenter; self.valid = valid; self.skipRequestConfirmation = skipRequestConfirmation; self.streamingOptions = streamingOptions; self.conversation = conversation; self.personalConsent = personalConsent; super.init() }
+    init(config: GoldgramAIConfig, presenter: UIViewController, valid: @escaping () -> Bool, skipRequestConfirmation: @escaping () -> Bool = { false }, streamingOptions: @escaping () -> GoldgramStreamOptions = { GoldgramStreamOptions() }, conversation: Bool = false, personalConsent: @escaping () -> Bool = { false }, webSearch: Bool = false) { self.config = config; self.presenter = presenter; self.valid = valid; self.skipRequestConfirmation = skipRequestConfirmation; self.streamingOptions = streamingOptions; self.conversation = conversation; self.personalConsent = personalConsent; self.webSearch = webSearch; super.init() }
     func cancel() {
         _ = endUsage("cancelled")
         cancelled = true; streamID = nil; streamReply = nil; streamGuard = nil; streamState = nil; streamPanel?.removeFromSuperview(); streamPanel = nil
@@ -1291,7 +1292,8 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
             completion(["error":"Нет ключа, разрешения или поддерживаемого адреса/метода."]); return
         }
         let options = streamingOptions()
-        let streaming = route == .completion && options.enabled
+        let isWeb = conversation && webSearch && route == .completion
+        let streaming = route == .completion && options.enabled && !isWeb
         let url: URL
         let method: String
         var payload: Data? = nil
@@ -1313,17 +1315,22 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
                   let messages = GoldgramPersonalChatRules.cleanMessages(body["messages"], conversation: conversation),
                   let prompt = messages.first?["content"], let text = messages.last?["content"] else { completion(["error":"Некорректный запрос к DeepSeek."]); return }
             var clean: [String: Any] = ["model":model,"messages":messages,"stream":streaming,"max_tokens":max(1,min(2048,body["max_tokens"] as? Int ?? 900))]
+            if isWeb {
+                guard let tools = GoldgramPersonalChatRules.webTools(model:model,conversation:conversation),
+                      !GoldgramPersonalChatRules.Document.requiresConfirmation(raw) else { completion(["error":"Веб-поиск доступен только на Flash без фрагментов документов."]); return }
+                clean["tools"] = tools
+            }
             if streaming { clean["stream_options"] = ["include_usage":true] }
             if let t = body["temperature"] as? Double, t.isFinite { clean["temperature"] = max(0,min(2,t)) }
             if let t = body["thinking"] as? [String: Any], let type = t["type"] as? String, ["enabled","disabled"].contains(type) { clean["thinking"] = ["type":type] }
             if let effort = body["reasoning_effort"] as? String, ["low","high","max"].contains(effort) { clean["reasoning_effort"] = effort }
-            guard let data = try? JSONSerialization.data(withJSONObject: clean) else { completion(["error":"Invalid request"]); return }
+            guard let data = try? JSONSerialization.data(withJSONObject: clean), !isWeb || data.count <= 48000 else { completion(["error":"Invalid request"]); return }
             url = URL(string:"https://api.deepseek.com/chat/completions")!
             method = "POST"; payload = data
             if conversation {
-                title = "Отправить диалог в DeepSeek?"
+                title = isWeb ? "Разрешить веб-поиск DeepSeek?" : "Отправить диалог в DeepSeek?"
                 let transcript = messages.dropFirst().map { row in (row["role"] == "user" ? "Вы:\n" : "DeepSeek:\n") + (row["content"] ?? "") }.joined(separator:"\n\n")
-                message = "Модель: "+model+"\nПредыдущих пар: "+String((messages.count-2)/2)+"\n\nПрофиль:\n"+prompt+"\n\n"+transcript
+                message = (isWeb ? "DeepSeek может использовать данные ниже для поисковых запросов и чтения ссылок. Не передавайте конфиденциальную информацию. Оплачиваются токены; модель сама решает, нужен ли поиск.\n\n" : "") + "Модель: "+model+"\nПредыдущих пар: "+String((messages.count-2)/2)+"\n\nПрофиль:\n"+prompt+"\n\n"+transcript
             } else {
                 title = "Передать данные плагина в DeepSeek?"
                 message = "Модель: "+model+"\n\nПромпт:\n"+prompt+"\n\nТекст:\n"+text
@@ -1383,9 +1390,10 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
                 }
                 self.task = task
                 if route == .completion { self.beginUsage() }
+                if isWeb { progress(["text":"","webStarted":true]) }
                 task.resume()
             }
-            if route != .balance {
+            if route != .balance && !isWeb {
                 if GoldgramPersonalChatRules.canSkipConfirmation(conversation: self.conversation, completion: route == .completion, ordinaryConsent: self.conversation ? false : self.skipRequestConfirmation(), personalConsent: self.conversation ? self.personalConsent() : false) { send(); return }
             }
             guard presenter.presentedViewController == nil else { self.busy = false; completion(["error":"Закройте открытое окно и повторите запрос."]); return }
@@ -1457,11 +1465,48 @@ enum GoldgramPersonalChatRules {
         let combined = instruction + (draft.isEmpty ? "" : "\n\n" + draft)
         return nonempty(combined,max:maxQuestionBytes) ? combined : nil
     }
+    // Only provider-supplied citations; no tool payloads, signatures or reasoning persisted.
+    struct WebSource: Codable, Equatable {
+        let url: String
+        let title: String
+        var valid: Bool {
+            guard GoldgramPersonalChatRules.nonempty(title,max:512), url.utf8.count <= 2048,
+                  url.rangeOfCharacter(from:CharacterSet.whitespacesAndNewlines.union(.controlCharacters)) == nil,
+                  let parts = URLComponents(string:url), let scheme = parts.scheme?.lowercased(),
+                  ["http","https"].contains(scheme), let host = parts.host, !host.isEmpty,
+                  parts.user == nil, parts.password == nil, parts.url != nil else { return false }
+            return true
+        }
+    }
+    static let maxWebSources = 12
+    static func webTools(model: String, conversation: Bool) -> [[String:String]]? {
+        guard conversation, model == "deepseek-flash" else { return nil }
+        return [["type":"deepseek_web_search"],["type":"deepseek_read_url"]]
+    }
+    static func webSources(_ result: [String:Any]) -> [WebSource] {
+        guard response(result)?.partial == false, let raw = result["body"] as? String,
+              let root = try? JSONSerialization.jsonObject(with:Data(raw.utf8)) as? [String:Any],
+              root["error"] == nil || root["error"] is NSNull,
+              let choices = root["choices"] as? [[String:Any]], let message = choices.first?["message"] as? [String:Any],
+              let annotations = message["annotations"] as? [[String:Any]] else { return [] }
+        var seen = Set<String>(), sources: [WebSource] = []
+        for annotation in annotations {
+            guard annotation["type"] as? String == "url_citation",
+                  let citation = annotation["url_citation"] as? [String:Any], let url = citation["url"] as? String else { continue }
+            let rawTitle = (citation["title"] as? String ?? "").components(separatedBy:.newlines).joined(separator:" ").trimmingCharacters(in:.whitespacesAndNewlines)
+            let title = String((rawTitle.isEmpty ? (URLComponents(string:url)?.host ?? url) : rawTitle).prefix(120))
+            let source = WebSource(url:url,title:title)
+            if source.valid && seen.insert(url).inserted { sources.append(source) }
+            if sources.count == maxWebSources { break }
+        }
+        return sources
+    }
     struct Turn: Codable {
         let question: String
         let answer: String
         let truncated: Bool
         var metrics: ResponseMetrics? = nil
+        var webSources: [WebSource]? = nil
     }
     struct Preferences: Codable, Equatable {
         var creativity = 6
@@ -1552,7 +1597,7 @@ enum GoldgramPersonalChatRules {
             nonempty(thread.profileID, max: 100) && GoldgramNetworkPolicy.modelID(thread.model) &&
             ["adaptive", "fast", "smart", "max"].contains(thread.mode) && (thread.preferences?.valid ?? true) && (thread.memory?.valid ?? true) && (thread.customTitle.map { nonempty($0, max: 200) } ?? true) && thread.turns.count <= maxTurns &&
             thread.updated.timeIntervalSince1970.isFinite && thread.turns.allSatisfy {
-                nonempty($0.question, max: maxQuestionBytes) && nonempty($0.answer, max: maxAnswerBytes) && ($0.metrics?.valid ?? true)
+                nonempty($0.question, max: maxQuestionBytes) && nonempty($0.answer, max: maxAnswerBytes) && ($0.metrics?.valid ?? true) && ($0.webSources.map { $0.count <= maxWebSources && $0.allSatisfy(\.valid) } ?? true)
             }
         }
     }
@@ -1662,7 +1707,7 @@ enum GoldgramPersonalChatRules {
         var branch = Thread(profileID:original.profileID,model:original.model,mode:original.mode,preferences:original.preferences)
         let name = "Ветка: " + String(original.title.prefix(45))
         branch.customTitle = nonempty(name,max:200) ? name : "Ветка диалога"
-        branch.turns = Array(original.turns.prefix(turnIndex + (includeTurn ? 1 : 0))).map { Turn(question:$0.question,answer:$0.answer,truncated:$0.truncated) }
+        branch.turns = Array(original.turns.prefix(turnIndex + (includeTurn ? 1 : 0))).map { Turn(question:$0.question,answer:$0.answer,truncated:$0.truncated,webSources:$0.webSources) }
         // A branch is a new dialogue: no implicit copy of memory or its transfer permission.
         var next = book
         next.active = branch.id; next.threads.append(branch)
@@ -1746,6 +1791,7 @@ enum GoldgramPersonalChatRules {
     static func response(_ result: [String: Any]) -> (answer: String, truncated: Bool, partial: Bool)? {
         guard result["status"] as? Int == 200, let raw = result["body"] as? String, raw.utf8.count <= 512 * 1024,
               let root = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+              root["error"] == nil || root["error"] is NSNull,
               let choices = root["choices"] as? [[String: Any]], choices.count == 1, let choice = choices.first,
               let message = choice["message"] as? [String: Any], message["role"] as? String == "assistant",
               let answer = message["content"] as? String, nonempty(answer, max: maxAnswerBytes), let reason = choice["finish_reason"] as? String else { return nil }
