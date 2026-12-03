@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## AI Commander OpenUncensored native provider — #336 candidate (2026-12-03)
+- Additive separate native provider screen, fixed HTTPS endpoints, per-account/plugin Keychain namespace GoldgramAI.OpenUncensored.v1, no JS/Telegram or automatic DeepSeek data transfer. Available text model catalog and searchable picker; manually confirmed paid OpenAI SSE requests using existing bounded parser, lease and validity guards. Temporary local dialogue 12 pairs and existing-style payload bounds, no persistent OU history or model selection yet. Balance API USD remaining with explicit grant, optional catalog-price estimate separate from actual billing; no automatic paid calls. Default DeepSeek paths, native web history and keys unchanged. CI/device/provider pending.
+
 ## AI Commander Personal AI 5.2.1 — #335 candidate (2026-12-03)
 - Native optional per-thread webSearchEnabled (default off) and per-book webDirectSend (default confirmation; explicit independent opt-in, revocable). No destructive history migration. Flash-only, manually initiated; no stored memory or document fragments in web requests. Native web mode forces actual SSE, extracts bounded validated URL citations from terminal delta.annotations; no raw server tools or reasoning retained or re-injected. Ordinary SSE limits unchanged; web frame 512 KiB/total 2 MiB, answer 64 KiB. Existing finance, lease, cancellation, account, endpoint and history limits unchanged. CI/device pending. #334 superseded due status string syntax defect.
 
