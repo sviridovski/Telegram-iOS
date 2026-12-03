@@ -1,6 +1,8 @@
 # CURRENT_STATUS — verified checkpoint
 
-> **Latest 2026-12-03 (MSK): #340 user checked; #341 OU 2.1b candidate queued; OU before Archive by user instruction, SQLite P0 absolute.**
+> **Latest 2026-12-03 (MSK): #341 attempt 1 failure/cancelled, logs unavailable; attempt 2 queued, same SHA. #340 user checked. OU first, SQLite P0 absolute.**
+
+03.12.2026 — user reported #341 failure. Verified run 47142692556 attempt 1 conclusion failure, exact SHA 1dfb4864a92a2be04105438535c141f95af388af, 15:46:59Z–16:02:02Z (15m03s). Only job 144382211682 build cancelled, steps empty; check-run cancelled with one annotation, annotation endpoint unavailable through connector; job logs returned 404 BlobNotFound, artifacts count 0. No confirmed Swift/compiler/test error or proven runner root cause. No speculative code changes. Re-ran cancelled job via GitHub; attempt 2 verified queued at 18:48:04Z, new job 144508634538, same code SHA. #340 remains green and generally user-tested. Next inspect attempt 2 actual result/logs, only fix code if concrete evidence; no new feature build until #341 acceptance. OU-first roadmap and absolute SQLite P0 unchanged; Archive Reliability 2.0 follows OU. No runtime/cache/workflow changes, no CI for docs.
 
 03.12.2026 — user reports #340 checked and explicitly instructs finishing OU before Archive Reliability 2.0. This supersedes older Archive-before-OU ordering; absolute SQLite P0 crash/data-integrity priority remains, interrupt optional work for new P0 incidents. Other AI Intelligence/DeepSeek feature work remains paused. #340 general device acceptance only, no claim of separate provider or multi-day P0 checks.
 
