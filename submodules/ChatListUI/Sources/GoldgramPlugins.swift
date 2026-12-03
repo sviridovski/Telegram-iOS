@@ -3856,7 +3856,6 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     private let sendButton = UIButton(type: .system)
     private let fileButton = UIButton(type: .system)
     private let webButton = UIButton(type: .system)
-    private var webSearchThreadID: UUID?
     private struct FileSelection: Sendable { let token: UUID; let thread: UUID; let expected: Data? }
     private var fileSelection: FileSelection?
     private let question = UITextView()
@@ -4032,7 +4031,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         if navigationController?.topViewController !== self || isBeingDismissed || navigationController?.isBeingDismissed == true { fileSelection = nil; cancelPending(restore:true) }
     }
     deinit { NotificationCenter.default.removeObserver(self) }
-    @objc private func backgrounded() { fileSelection = nil; webSearchThreadID = nil; cancelPending(restore:true); render() }
+    @objc private func backgrounded() { fileSelection = nil; cancelPending(restore:true); render() }
     @objc private func foregrounded() { if viewIfLoaded?.window != nil && navigationController?.topViewController === self { refreshBook() } }
     @objc private func registryChanged(_ note: Notification) {
         guard note.object as? String == account else { return }
@@ -4062,18 +4061,18 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         for button in [profileButton,modelButton,modeButton] { button.isEnabled = ready && !running }
         navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = ready && !running }
         fileButton.isEnabled = ready && !running && fileSelection == nil
-        if thread?.model != "deepseek-flash" || thread?.id != webSearchThreadID { webSearchThreadID = nil }
         webButton.isEnabled = ready && !running && thread?.model == "deepseek-flash"
-        webButton.setTitle(thread?.model == "deepseek-flash" ? (webSearchThreadID == nil ? " Поиск: выкл." : " Поиск: вкл. на следующий запрос") : " Поиск: только Flash",for:.normal)
+        webButton.setTitle(thread?.model == "deepseek-flash" ? (thread?.webSearchEnabled == true ? " Поиск: вкл." : " Поиск: выкл.") : " Поиск: только Flash",for:.normal)
         question.isEditable = ready && !running
         sendButton.isEnabled = running || (ready && profile != nil)
         sendButton.setTitle(running ? "Стоп" : "Отправить",for:.normal)
         copyButton.isEnabled = !transientAnswer.isEmpty || thread?.turns.last != nil
         retryButton.isEnabled = ready && !running && profile != nil && thread?.turns.last != nil
-        let consent = book?.directSend == true ? "Без повторного подтверждения" : "С подтверждением"
+        let webActive = thread?.model == "deepseek-flash" && thread?.webSearchEnabled == true
+        let consent = (webActive ? book?.webDirectSend : book?.directSend) == true ? "Без повторного подтверждения" : "С подтверждением"
         let memory = thread?.memory ?? Rules.Memory()
         let memoryStatus = memory.enabled ? "Память: \(memory.includedCount)/\(memory.notes.count) в запросе" : "Память: локально (\(memory.notes.count))"
-        status.text = statusText + (ready ? "\n\(consent). \(memoryStatus). В DeepSeek отправляются вопрос, профиль и выбранный контекст (до 28 КБ), а также разрешённые заметки." : "")
+        status.text = statusText + (ready ? (webActive ? "\n\(consent). Веб-режим: вопрос, профиль и выбранный контекст могут использоваться для поиска. Память не передаётся." : "\n\(consent). \(memoryStatus). В DeepSeek отправляются вопрос, профиль и выбранный контекст (до 28 КБ), а также разрешённые заметки.") : "")
         rebuildRows(scroll:scroll)
     }
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
@@ -4223,13 +4222,14 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     @objc private func openPreferences() {
         guard pending == nil, let thread = activeThread, let record = currentRecord(), navigationController?.topViewController === self else { return }
         let expected = storedData
-        let screen = GoldgramPersonalPreferencesScreen(preferences:thread.preferences ?? inheritedPreferences(record), directSend:book?.directSend == true) { [weak self] preferences, directSend in
+        let screen = GoldgramPersonalPreferencesScreen(preferences:thread.preferences ?? inheritedPreferences(record), directSend:book?.directSend == true, webDirectSend:book?.webDirectSend == true) { [weak self] preferences, directSend, webDirectSend in
             guard let self, self.pending == nil, self.storedData == expected, var next = self.book,
                   next.active == thread.id, let index = next.threads.firstIndex(where: { $0.id == thread.id }),
                   preferences.valid, self.currentRecord() != nil else { return false }
             next.threads[index].preferences = preferences
             next.threads[index].updated = Date()
             next.directSend = directSend
+            next.webDirectSend = webDirectSend
             guard self.persist(next) else { self.render(); return false }
             self.statusText = "Настройки DeepSeek сохранены."
             self.render()
@@ -4465,8 +4465,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     }
     @objc private func toggleWebSearch() {
         guard pending == nil, let thread = activeThread, thread.model == "deepseek-flash" else { return }
-        webSearchThreadID = webSearchThreadID == thread.id ? nil : thread.id
-        render()
+        updateThread { $0.webSearchEnabled = thread.webSearchEnabled != true }
     }
     @objc private func sendOrStop() {
         if let broker {
@@ -4481,7 +4480,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
               record.personalChatData == storedData, let available = readProfiles(record) else { return }
         let preferences = thread.preferences ?? inheritedPreferences(record)
         thread.preferences = preferences
-        let web = webSearchThreadID == thread.id && thread.model == "deepseek-flash"
+        let web = thread.webSearchEnabled == true && thread.model == "deepseek-flash"
         if web { thread.memory = nil } // Never include stored memory in a web-enabled request.
         profiles = available
         guard let profile = available.first(where: { $0.id == thread.profileID }) else { statusText = "Профиль удалён. Выберите другой."; render(); return }
@@ -4494,7 +4493,6 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         if web && Rules.Document.requiresConfirmation(request.body) { statusText = "Веб-поиск недоступен с фрагментом документа в контексте. Уменьшите контекст или откройте новый диалог."; render(); return }
         guard let acquired = GoldgramPluginRun.reserve(account:account,id:id) else { statusText = "AI Commander занят."; render(); return }
         lease = acquired
-        webSearchThreadID = nil
         fileSelection = nil
         let documentConfirmation = Rules.Document.requiresConfirmation(request.body)
         let token = UUID()
@@ -4502,23 +4500,27 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         clearTransient(); transientQuestion = text
         if !replace { question.text = "" }
         question.resignFirstResponder()
-        statusText = "Контекст: "+String(request.pairs)+" из "+String(request.available)+" предыдущих пар. Память: "+String(request.memoryCount)+" заметок. "+(web ? "Веб-поиск: требуется подтверждение. Память не передаётся." : (documentConfirmation ? "Документ: требуется подтверждение." : (book?.directSend == true ? "Отправка…" : "Ожидание подтверждения.")))
+        statusText = "Контекст: "+String(request.pairs)+" из "+String(request.available)+" предыдущих пар. Память: "+String(request.memoryCount)+" заметок. "+(web ? Веб-поиск: "+(book?.webDirectSend == true ? "отправка…" : "требуется подтверждение.")+" Память не передаётся." : (documentConfirmation ? "Документ: требуется подтверждение." : (book?.directSend == true ? "Отправка…" : "Ожидание подтверждения.")))
         let network = GoldgramPluginNetwork(config:credential,presenter:self,valid:{ [weak self] in self?.requestValid() == true },streamingOptions:{ [weak self] in
             var options = self?.currentRecord()?.streamingOptions ?? GoldgramStreamOptions()
             options.preview = false; options.reasoning = false
-            options.enabled = preferences.streaming; options.partial = preferences.partial
+            options.enabled = web || preferences.streaming; options.partial = preferences.partial
             return options
         },conversation:true,personalConsent:{ [weak self] in
             guard let self, self.requestValid(), let current = self.currentRecord(),
                   let saved = Rules.read(current.personalChatData) else { return false }
             return saved.directSend == true && !documentConfirmation
-        },webSearch:web)
+        },webSearch:web,webConsent:{ [weak self] in
+            guard let self, self.requestValid(), let current = self.currentRecord(),
+                  let saved = Rules.read(current.personalChatData) else { return false }
+            return saved.webDirectSend == true && !documentConfirmation
+        })
         broker = network; render(scroll:true)
         network.fetch(["url":"https://api.deepseek.com/chat/completions","method":"POST","body":request.body,"timeoutMs":240000],progress:{ [weak self] event in
             guard let self, self.pending?.token == token, let text = event["text"] as? String else { return }
             if event["webStarted"] as? Bool == true { self.statusText = "Веб-режим: запрос выполняется…"; self.render(scroll:true); return }
             self.transientAnswer = text; self.transientLabel = "DeepSeek · генерация"
-            self.statusText = "Генерация… Контекст: "+String(request.pairs)+" / "+String(request.available)+". Память: "+String(request.memoryCount)
+            self.statusText = (web && text.isEmpty ? "Веб-режим: ожидание ответа…" : "Генерация…")+" Контекст: "+String(request.pairs)+" / "+String(request.available)+". Память: "+String(request.memoryCount)
             self.render(scroll:true)
         },completion:{ [weak self] result in self?.finish(token:token,result:result) })
     }
@@ -5054,9 +5056,10 @@ private final class GoldgramPersonalPreferencesScreen: UITableViewController {
     private typealias Preferences = GoldgramPersonalChatRules.Preferences
     private var preferences: Preferences
     private var directSend: Bool
-    private let onSave: (Preferences, Bool) -> Bool
-    init(preferences: GoldgramPersonalChatRules.Preferences, directSend: Bool, onSave: @escaping (GoldgramPersonalChatRules.Preferences, Bool) -> Bool) {
-        self.preferences = preferences; self.directSend = directSend; self.onSave = onSave
+    private var webDirectSend: Bool
+    private let onSave: (Preferences, Bool, Bool) -> Bool
+    init(preferences: GoldgramPersonalChatRules.Preferences, directSend: Bool, webDirectSend: Bool, onSave: @escaping (GoldgramPersonalChatRules.Preferences, Bool, Bool) -> Bool) {
+        self.preferences = preferences; self.directSend = directSend; self.webDirectSend = webDirectSend; self.onSave = onSave
         super.init(style:.insetGrouped)
     }
     required init?(coder: NSCoder) { return nil }
@@ -5066,14 +5069,14 @@ private final class GoldgramPersonalPreferencesScreen: UITableViewController {
         navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Сохранить",style:.done,target:self,action:#selector(savePreferences))
     }
     @objc private func savePreferences() {
-        if onSave(preferences,directSend) { navigationController?.popViewController(animated:true) }
+        if onSave(preferences,directSend,webDirectSend) { navigationController?.popViewController(animated:true) }
         else {
             let alert = UIAlertController(title:"Настройки не сохранены",message:"История или плагин изменились, либо хранилище недоступно. Откройте настройки заново.",preferredStyle:.alert)
             alert.addAction(UIAlertAction(title:"OK",style:.default)); present(alert,animated:true)
         }
     }
     override func numberOfSections(in tableView: UITableView) -> Int { 4 }
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { [5,2,2,1][section] }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { [5,2,2,2][section] }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         ["Стиль ответа","Контекст и лимит","Генерация","Подтверждения"][section]
     }
@@ -5081,8 +5084,8 @@ private final class GoldgramPersonalPreferencesScreen: UITableViewController {
         switch section {
         case 0: return "Промпт профиля сохраняется. Эти параметры дополняют его. Креативность зависит от поддержки temperature выбранной моделью и режимом."
         case 1: return "До 48 предыдущих пар; 0 — без истории. При длинных сообщениях число переданных пар сокращается: лимит текста 28 КБ, JSON 48 КБ. Расширенный контекст может увеличить расход токенов. Модель может завершить ответ раньше заданного лимита."
-        case 2: return "Частичный ответ после остановки можно скопировать; он не сохраняется в истории."
-        default: return "Для всех личных диалогов этого AI Commander. Настройки обычных чатов Telegram не меняются."
+        case 2: return "Веб-поиск всегда использует потоковую генерацию. Частичный ответ после остановки можно скопировать; он не сохраняется в истории."
+        default: return "Раздельно для обычных и веб-запросов всех личных диалогов этого AI Commander. Документы всегда требуют подтверждения; веб-поиск с документами запрещён. Настройки Telegram не меняются."
         }
     }
     private func slider(_ cell: UITableViewCell, title: String, value: Int, range: ClosedRange<Int>, change: @escaping (Int) -> Void) {
@@ -5123,6 +5126,15 @@ private final class GoldgramPersonalPreferencesScreen: UITableViewController {
             cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
         case (2,0): toggle(cell,title:"Потоковая генерация",value:preferences.streaming) { [weak self] in self?.preferences.streaming = $0.isOn }
         case (2,1): toggle(cell,title:"Показывать частичный ответ",value:preferences.partial) { [weak self] in self?.preferences.partial = $0.isOn }
+        case (3,1):
+            toggle(cell,title:"Подтверждать веб-поиск",value:!webDirectSend) { [weak self] control in
+                guard let self else { return }
+                if control.isOn { self.webDirectSend = false; return }
+                control.setOn(true,animated:true)
+                let alert = UIAlertController(title:"Веб-поиск без повторного подтверждения?",message:"При ручной отправке веб-запроса DeepSeek получает вопрос, профиль и выбранную историю и может использовать их для поисковых запросов и чтения ссылок. Не передавайте конфиденциальную информацию. Возможны расходы API. Память не передаётся, документы запрещены. Разрешение действует для всех личных диалогов этого AI Commander до отключения.",preferredStyle:.alert)
+                alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in self?.webDirectSend = true; self?.tableView.reloadData() })
+                alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); self.present(alert,animated:true)
+            }
         default:
             toggle(cell,title:"Подтверждать отправку",value:!directSend) { [weak self] control in
                 guard let self else { return }

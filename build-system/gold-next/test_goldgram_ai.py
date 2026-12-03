@@ -190,6 +190,21 @@ var invalidEnd = GoldgramSSEParser()
 precondition(!invalidEnd.feed(Data("data: [DONE]\n\n".utf8)))
 var filtered = GoldgramSSEParser()
 precondition(!filtered.feed(Data("data: {\"choices\":[{\"finish_reason\":\"content_filter\"}]}\n\n".utf8)))
+// Web SSE: final annotations survive, raw tool data and private reasoning do not.
+let webFrames = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"private\"},\"server_tool_event\":{\"type\":\"call_started\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"world\",\"annotations\":[{\"type\":\"url_citation\",\"url_citation\":{\"url\":\"https://example.com\",\"title\":\"Source\"}},{\"type\":\"url_citation\",\"url_citation\":{\"url\":\"https://example.com\",\"title\":\"Duplicate\"}},{\"type\":\"url_citation\",\"url_citation\":{\"url\":\"javascript:bad\"}}],\"server_tool_calls\":[{\"signature\":\"secret\"}]},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"total_tokens\":42}}\n\ndata: [DONE]\n\n"
+var webParser = GoldgramSSEParser(webSearch:true)
+for byte in webFrames.utf8 { precondition(webParser.feed(Data([byte]))) }
+precondition(webParser.done && webParser.text == "Hello world" && webParser.usage["total_tokens"] == 42)
+let webMessage = (webParser.response(partial:false)["choices"] as! [[String:Any]])[0]["message"] as! [String:Any]
+precondition((webMessage["annotations"] as? [[String:Any]])?.count == 1 && webMessage["server_tool_calls"] == nil && webMessage["reasoning_content"] == nil)
+let partialWebMessage = (webParser.response(partial:true)["choices"] as! [[String:Any]])[0]["message"] as! [String:Any]
+precondition(partialWebMessage["annotations"] == nil)
+var ordinaryParser = GoldgramSSEParser()
+precondition(ordinaryParser.feed(Data(webFrames.utf8)))
+let ordinaryMessage = (ordinaryParser.response(partial:false)["choices"] as! [[String:Any]])[0]["message"] as! [String:Any]
+precondition(ordinaryMessage["annotations"] == nil)
+var webLimit = GoldgramSSEParser(webSearch:true)
+precondition(!webLimit.feed(Data(repeating:10,count:2097153)))
 print("Goldgram #274 SSE parser and default options fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -267,7 +282,7 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text("import Foundation\nimport CoreFoundation\n"+usage_policy+fixture)
     subprocess.run(["swift",str(path)],check=True)
 assert 'allowBalance: true, completion: diagnosticNetworkCallback(callback)' in plugins
-assert 'if route != .balance && !isWeb {' in s
+assert 'else if route != .balance {' in s and 'if self.webConsent() { send(); return }' in s
 assert 'let isWeb = conversation && webSearch && route == .completion' in s
 assert 'usageStart = nil' in s and 'if route == .completion { self.beginUsage() }' in s
 
@@ -930,7 +945,12 @@ precondition(PersonalRules.webSources(["status":400,"body":citationBody]).isEmpt
 precondition(PersonalRules.webSources(["status":200,"body":success]).isEmpty)
 var webThread = PersonalRules.Thread(profileID:"friend",model:"deepseek-flash",mode:"fast")
 webThread.turns = [.init(question:"q",answer:"a",truncated:false,webSources:citations)]
-let webBook = PersonalRules.Book(active:webThread.id,threads:[webThread])
+webThread.webSearchEnabled = true
+let webBook = PersonalRules.Book(active:webThread.id,threads:[webThread],webDirectSend:true)
+precondition(PersonalRules.read(PersonalRules.encode(webBook)!)?.webDirectSend == true)
+precondition(PersonalRules.read(PersonalRules.encode(webBook)!)?.threads[0].webSearchEnabled == true)
+precondition(PersonalRules.read(encoded)?.webDirectSend == nil)
+precondition(PersonalRules.read(encoded)?.threads.first?.webSearchEnabled == nil)
 precondition(PersonalRules.read(PersonalRules.encode(webBook)!)?.threads[0].turns[0].webSources == citations)
 precondition(!PersonalRules.request(thread:webThread,prompt:"p",question:"next")!.body.contains("example.com"))
 precondition(PersonalRules.fork(webBook,source:webThread.id,turnIndex:0,includeTurn:true)?.threads.last?.turns.first?.webSources == citations)
@@ -959,7 +979,7 @@ assert "personalConsent: @escaping () -> Bool = { false }" in s
 assert 'return saved.directSend == true && !documentConfirmation' in screen and 'Rules.read(current.personalChatData)' in screen
 assert 'next.directSend = directSend' in screen and 'preferences.style' in screen
 assert 'control.setOn(true,animated:true)' in screen and 'Отправлять без повторного подтверждения?' in screen
-assert 'options.enabled = preferences.streaming; options.partial = preferences.partial' in screen
+assert 'options.enabled = web || preferences.streaming; options.partial = preferences.partial' in screen
 assert "record.personalChatData == storedData" in screen and "current.personalChatData == expected" in screen
 assert "next.threads[index].memory = memory" in screen and "next.notes.append(.init(text:text,included:false))" in screen
 assert "($0.memory?.notes.isEmpty ?? true)" in screen
@@ -988,8 +1008,11 @@ assert "Rules.summary(thread)" in screen and "Rules.template(instruction,draft:"
 assert "GoldgramFinanceScreen(config:credential" in screen and "record.grants.contains(\"gold.ai.balance\")" in screen
 assert "var metrics: ResponseMetrics? = nil" in s and "GoldgramAIUsagePolicy.tokens(root[\"usage\"])" in s
 assert "static let maxContextPairs = 48" in s and "range:0...GoldgramPersonalChatRules.maxContextPairs" in screen
-assert "let isWeb = conversation && webSearch && route == .completion" in s and "route != .balance && !isWeb" in s
-assert 'clean["tools"] = tools' in s and "options.enabled && !isWeb" in s
+assert "let isWeb = conversation && webSearch && route == .completion" in s and "if self.webConsent() { send(); return }" in s
+assert 'clean["tools"] = tools' in s and "let streaming = route == .completion && options.enabled" in s
 assert "webSearch:web" in screen and "if web { thread.memory = nil }" in screen and "Rules.webSources(result)" in screen
 assert "if web && Rules.Document.requiresConfirmation(request.body)" in screen
+assert "webSearchThreadID" not in screen and "thread.webSearchEnabled != true" in screen
+assert "return saved.webDirectSend == true && !documentConfirmation" in screen and "next.webDirectSend = webDirectSend" in screen
+assert "Подтверждать веб-поиск" in screen and "if webSearch && !partial && done" in s
 print("Personal AI native-only scope, consent and storage contracts passed")

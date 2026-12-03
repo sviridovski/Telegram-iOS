@@ -849,6 +849,11 @@ struct GoldgramStreamOptions: Codable, Equatable {
 }
 
 struct GoldgramSSEParser {
+    private let webSearch: Bool
+    private var webCitations: [[String:String]] = []
+    init(webSearch: Bool = false) { self.webSearch = webSearch }
+    private var frameLimit: Int { webSearch ? 512 * 1024 : 64 * 1024 }
+    private var totalLimit: Int { webSearch ? 2 * 1024 * 1024 : 512 * 1024 }
     private var buffer = Data()
     private var event: [String] = []
     private var eventBytes = 0
@@ -863,13 +868,13 @@ struct GoldgramSSEParser {
 
     mutating func feed(_ data: Data) -> Bool {
         if done { return true }
-        guard data.count <= 512 * 1024 - received else { return false }
+        guard data.count <= totalLimit - received else { return false }
         received += data.count; buffer.append(data)
         while let index = buffer.firstIndex(of: 10) {
             var line = Data(buffer[..<index])
             buffer.removeSubrange(...index)
             if line.last == 13 { line.removeLast() }
-            guard line.count <= 64 * 1024, let value = String(data: line, encoding: .utf8) else { return false }
+            guard line.count <= frameLimit, let value = String(data: line, encoding: .utf8) else { return false }
             if value.isEmpty {
                 if !event.isEmpty {
                     let payload = event.joined(separator: "\n")
@@ -881,11 +886,11 @@ struct GoldgramSSEParser {
                 var part = String(value.dropFirst(5))
                 if part.first == " " { part.removeFirst() }
                 eventBytes += part.utf8.count + 1
-                guard eventBytes <= 64 * 1024 else { return false }
+                guard eventBytes <= frameLimit else { return false }
                 event.append(part)
             }
         }
-        return buffer.count <= 64 * 1024
+        return buffer.count <= frameLimit
     }
 
     private mutating func consume(_ value: String) -> Bool {
@@ -896,6 +901,23 @@ struct GoldgramSSEParser {
         for (key, n) in GoldgramAIUsagePolicy.tokens(root["usage"]) { usage[key] = n }
         if let choice = choices.first {
             if let delta = choice["delta"] as? [String: Any] {
+                if webSearch, let annotations = delta["annotations"] as? [[String:Any]] {
+                    for annotation in annotations {
+                        if webCitations.count >= 12 { break }
+                        guard annotation["type"] as? String == "url_citation",
+                              let citation = annotation["url_citation"] as? [String:Any],
+                              let url = citation["url"] as? String, url.utf8.count <= 2048,
+                              url.rangeOfCharacter(from:CharacterSet.whitespacesAndNewlines.union(.controlCharacters)) == nil,
+                              let parts = URLComponents(string:url), let scheme = parts.scheme?.lowercased(),
+                              ["http","https"].contains(scheme), let host = parts.host, !host.isEmpty,
+                              parts.user == nil, parts.password == nil, parts.url != nil,
+                              !webCitations.contains(where: { $0["url"] == url }) else { continue }
+                        let rawTitle = (citation["title"] as? String ?? "").components(separatedBy:.newlines).joined(separator:" ").trimmingCharacters(in:.whitespacesAndNewlines)
+                        let title = String((rawTitle.isEmpty ? host : rawTitle).prefix(120))
+                        guard title.utf8.count <= 512 else { continue }
+                        webCitations.append(["url":url,"title":title])
+                    }
+                }
                 if let reasoning = delta["reasoning_content"] as? String, !reasoning.isEmpty { thinking = true }
                 if let content = delta["content"] as? String, !content.isEmpty {
                     guard text.utf8.count + content.utf8.count <= 64 * 1024 else { return false }
@@ -911,7 +933,11 @@ struct GoldgramSSEParser {
     }
 
     func response(partial: Bool) -> [String: Any] {
-        var root: [String: Any] = ["choices": [["message": ["role": "assistant", "content": text], "finish_reason": partial ? "cancelled" : reason]], "goldgram_partial": partial]
+        var message: [String:Any] = ["role":"assistant","content":text]
+        if webSearch && !partial && done && !webCitations.isEmpty {
+            message["annotations"] = webCitations.map { ["type":"url_citation","url_citation":$0] as [String:Any] }
+        }
+        var root: [String: Any] = ["choices": [["message": message, "finish_reason": partial ? "cancelled" : reason]], "goldgram_partial": partial]
         if !usage.isEmpty { root["usage"] = usage }
         if let model { root["model"] = model }
         return root
@@ -920,13 +946,13 @@ struct GoldgramSSEParser {
 
 // URLSession owns the delegate on a serial queue; UI receives bounded snapshots.
 private final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private var parser = GoldgramSSEParser()
+    private var parser: GoldgramSSEParser
     private var finished = false
     private var lastUpdate = Date.distantPast
     private let update: (GoldgramSSEParser) -> Void
     private let result: (GoldgramSSEParser?, String?) -> Void
-    init(update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
-        self.update = update; self.result = result; super.init()
+    init(webSearch: Bool = false, update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
+        self.parser = GoldgramSSEParser(webSearch:webSearch); self.update = update; self.result = result; super.init()
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
@@ -1137,6 +1163,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
     private let conversation: Bool
     private let personalConsent: () -> Bool
     private let webSearch: Bool
+    private let webConsent: () -> Bool
     private var streamID: UUID?
     private var streamState: GoldgramSSEParser?
     private var streamReply: (([String: Any]) -> Void)?
@@ -1156,7 +1183,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
         return duration
     }
     func usageReport() -> [String: Any] { config.usageReport() }
-    init(config: GoldgramAIConfig, presenter: UIViewController, valid: @escaping () -> Bool, skipRequestConfirmation: @escaping () -> Bool = { false }, streamingOptions: @escaping () -> GoldgramStreamOptions = { GoldgramStreamOptions() }, conversation: Bool = false, personalConsent: @escaping () -> Bool = { false }, webSearch: Bool = false) { self.config = config; self.presenter = presenter; self.valid = valid; self.skipRequestConfirmation = skipRequestConfirmation; self.streamingOptions = streamingOptions; self.conversation = conversation; self.personalConsent = personalConsent; self.webSearch = webSearch; super.init() }
+    init(config: GoldgramAIConfig, presenter: UIViewController, valid: @escaping () -> Bool, skipRequestConfirmation: @escaping () -> Bool = { false }, streamingOptions: @escaping () -> GoldgramStreamOptions = { GoldgramStreamOptions() }, conversation: Bool = false, personalConsent: @escaping () -> Bool = { false }, webSearch: Bool = false, webConsent: @escaping () -> Bool = { false }) { self.config = config; self.presenter = presenter; self.valid = valid; self.skipRequestConfirmation = skipRequestConfirmation; self.streamingOptions = streamingOptions; self.conversation = conversation; self.personalConsent = personalConsent; self.webSearch = webSearch; self.webConsent = webConsent; super.init() }
     func cancel() {
         _ = endUsage("cancelled")
         cancelled = true; streamID = nil; streamReply = nil; streamGuard = nil; streamState = nil; streamPanel?.removeFromSuperview(); streamPanel = nil
@@ -1255,7 +1282,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
     private func startStream(_ request: URLRequest, config sessionConfig: URLSessionConfiguration, options: GoldgramStreamOptions, key: String, progress: @escaping ([String: Any]) -> Void, completion: @escaping ([String: Any]) -> Void) {
         guard !cancelled, valid(), streamingOptions() == options, self.config.readKey() == key, let presenter, let host = presenter.viewIfLoaded, host.window != nil else { busy = false; completion(["error":"request_cancelled"]); return }
         if (options.preview || options.reasoning), host.viewWithTag(GoldgramStreamPanel.marker) != nil { busy = false; completion(["error":"Закройте другой потоковый ответ или отключите его показ."]); return }
-        let id = UUID(); streamID = id; streamReply = completion; streamState = GoldgramSSEParser(); activeOptions = options
+        let id = UUID(); streamID = id; streamReply = completion; streamState = GoldgramSSEParser(webSearch:webSearch); activeOptions = options
         streamGuard = { [weak self] in
             guard let self else { return false }
             return self.valid() && self.streamingOptions() == options && self.config.readKey() == key && UIApplication.shared.applicationState == .active
@@ -1263,7 +1290,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
         if options.preview || options.reasoning {
             streamPanel = GoldgramStreamPanel(host: host, options: options, stop: { [weak self] in _ = self?.stopStream() })
         }
-        let transport = GoldgramSSETransport(update: { [weak self] value in
+        let transport = GoldgramSSETransport(webSearch:webSearch, update: { [weak self] value in
             guard let self, self.streamID == id else { return }
             guard self.streamGuard?() == true else { self.finishStream(id, value: nil, error: "request_cancelled"); return }
             self.streamState = value
@@ -1293,7 +1320,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
         }
         let options = streamingOptions()
         let isWeb = conversation && webSearch && route == .completion
-        let streaming = route == .completion && options.enabled && !isWeb
+        let streaming = route == .completion && options.enabled
         let url: URL
         let method: String
         var payload: Data? = nil
@@ -1356,6 +1383,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
                 cfg.httpShouldSetCookies = false; cfg.httpCookieStorage = nil; cfg.urlCache = nil; cfg.urlCredentialStorage = nil
                 cfg.timeoutIntervalForRequest = Double(ms)/1000; cfg.timeoutIntervalForResource = Double(ms)/1000
                 if streaming {
+                    if isWeb { progress(["text":"","webStarted":true]) }
                     self.startStream(request, config: cfg, options: options, key: key, progress: progress, completion: completion); return
                 }
                 let session = URLSession(configuration: cfg, delegate: GoldgramAINoRedirect(), delegateQueue: nil)
@@ -1393,7 +1421,9 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
                 if isWeb { progress(["text":"","webStarted":true]) }
                 task.resume()
             }
-            if route != .balance && !isWeb {
+            if isWeb {
+                if self.webConsent() { send(); return }
+            } else if route != .balance {
                 if GoldgramPersonalChatRules.canSkipConfirmation(conversation: self.conversation, completion: route == .completion, ordinaryConsent: self.conversation ? false : self.skipRequestConfirmation(), personalConsent: self.conversation ? self.personalConsent() : false) { send(); return }
             }
             guard presenter.presentedViewController == nil else { self.busy = false; completion(["error":"Закройте открытое окно и повторите запрос."]); return }
@@ -1575,6 +1605,7 @@ enum GoldgramPersonalChatRules {
         var memory: Memory?
         var customTitle: String?
         var pinned: Bool?
+        var webSearchEnabled: Bool?
         var turns: [Turn] = []
         var updated = Date()
         var title: String { customTitle ?? turns.first.map { String($0.question.prefix(80)) } ?? "Новый диалог" }
@@ -1585,6 +1616,8 @@ enum GoldgramPersonalChatRules {
         var threads: [Thread] = []
         // Missing on old histories means ask every time. Native-only explicit consent.
         var directSend: Bool?
+        // Separate explicit opt-in for provider web tools; old books ask every time.
+        var webDirectSend: Bool?
     }
     static func nonempty(_ value: String, max: Int) -> Bool {
         !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value.utf8.count <= max
