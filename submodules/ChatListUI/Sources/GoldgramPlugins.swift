@@ -4500,7 +4500,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         clearTransient(); transientQuestion = text
         if !replace { question.text = "" }
         question.resignFirstResponder()
-        statusText = "Контекст: "+String(request.pairs)+" из "+String(request.available)+" предыдущих пар. Память: "+String(request.memoryCount)+" заметок. "+(web ? Веб-поиск: "+(book?.webDirectSend == true ? "отправка…" : "требуется подтверждение.")+" Память не передаётся." : (documentConfirmation ? "Документ: требуется подтверждение." : (book?.directSend == true ? "Отправка…" : "Ожидание подтверждения.")))
+        statusText = "Контекст: "+String(request.pairs)+" из "+String(request.available)+" предыдущих пар. Память: "+String(request.memoryCount)+" заметок. "+(web ? "Веб-поиск: "+(book?.webDirectSend == true ? "отправка…" : "требуется подтверждение.")+" Память не передаётся." : (documentConfirmation ? "Документ: требуется подтверждение." : (book?.directSend == true ? "Отправка…" : "Ожидание подтверждения.")))
         let network = GoldgramPluginNetwork(config:credential,presenter:self,valid:{ [weak self] in self?.requestValid() == true },streamingOptions:{ [weak self] in
             var options = self?.currentRecord()?.streamingOptions ?? GoldgramStreamOptions()
             options.preview = false; options.reasoning = false

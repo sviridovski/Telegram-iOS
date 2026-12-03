@@ -1015,4 +1015,5 @@ assert "if web && Rules.Document.requiresConfirmation(request.body)" in screen
 assert "webSearchThreadID" not in screen and "thread.webSearchEnabled != true" in screen
 assert "return saved.webDirectSend == true && !documentConfirmation" in screen and "next.webDirectSend = webDirectSend" in screen
 assert "Подтверждать веб-поиск" in screen and "if webSearch && !partial && done" in s
+assert '(web ? "Веб-поиск: "+' in screen
 print("Personal AI native-only scope, consent and storage contracts passed")
