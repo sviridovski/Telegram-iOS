@@ -1017,3 +1017,34 @@ assert "return saved.webDirectSend == true && !documentConfirmation" in screen a
 assert "Подтверждать веб-поиск" in screen and "if webSearch && !partial && done" in s
 assert '(web ? "Веб-поиск: "+' in screen
 print("Personal AI native-only scope, consent and storage contracts passed")
+
+# OpenUncensored pure API contracts; no key, network, or provider spend.
+ou = s.split("// BEGIN GOLDGRAM_OU_V1\n",1)[1].split("// END GOLDGRAM_OU_V1",1)[0]
+ou_fixture = r'''
+precondition(GoldgramOUProtocol.validKey("ou-cus_fixture123"))
+precondition(!GoldgramOUProtocol.validKey("sk-fixture"))
+precondition(!GoldgramOUProtocol.validKey("ou-cus_\r\nx"))
+let catalogue = #"{"object":"list","data":[{"id":"text-1","modality":"text","available":true,"pricing":{"prompt":"0.000001","completion":"0.000002"}},{"id":"image-1","modality":"image"},{"id":"text-1","modality":"text"},{"id":"offline","modality":"text","available":false}]}"#
+let models = GoldgramOUProtocol.catalog(Data(catalogue.utf8))!
+precondition(models.count == 1 && models[0].id == "text-1")
+precondition(abs(GoldgramOUProtocol.listEstimate(models[0],usage:["prompt_tokens":10,"completion_tokens":20])! - 0.00005) < 0.0000001)
+precondition(GoldgramOUProtocol.listEstimate(models[0],usage:[:]) == nil)
+let balance = #"{"object":"credits","data":{"remaining_usd":4.18,"currency":"usd"}}"#
+precondition(GoldgramOUProtocol.credits(Data(balance.utf8)) == 4.18)
+precondition(GoldgramOUProtocol.credits(Data(balance.replacingOccurrences(of:"usd",with:"eur").utf8)) == nil)
+let body = GoldgramOUProtocol.payload(model:"text-1",history:[["role":"user","content":"q"],["role":"assistant","content":"a"]],question:"next")!
+let decoded = try! JSONSerialization.jsonObject(with:body) as! [String:Any]
+precondition(decoded["stream"] as? Bool == true && decoded["thinking"] == nil && decoded["tools"] == nil)
+precondition((decoded["messages"] as? [[String:String]])?.count == 3)
+precondition(GoldgramOUProtocol.payload(model:"text-1",history:[["role":"system","content":"bad"]],question:"next") == nil)
+print("OpenUncensored API fixtures passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"ou-test")],check=True,timeout=30)
+assert 'GoldgramAI.OpenUncensored.v1' in s and 'GoldgramAI.DeepSeek.v1' in s
+assert 'GoldgramOUProtocol.completionURL' in plugins and 'GoldgramOUProtocol.modelsURL,key:nil' in plugins
+assert 'GoldgramSSETransport(providerName:"OpenUncensored",update:' in plugins and 'GoldgramOUProtocol.creditsURL,key:key' in plugins
+assert 'GoldgramOUChatScreen' in plugins and 'self.credential.read() == key' in plugins

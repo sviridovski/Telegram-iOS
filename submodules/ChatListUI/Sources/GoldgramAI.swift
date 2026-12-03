@@ -393,6 +393,105 @@ final class GoldgramAINoRedirect: NSObject, URLSessionTaskDelegate, @unchecked S
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
+// BEGIN GOLDGRAM_OU_V1
+enum GoldgramOUProtocol {
+    static let modelsURL = "https://api.openuncensored.com/v1/models?available=true"
+    static let creditsURL = "https://api.openuncensored.com/v1/credits"
+    static let completionURL = "https://api.openuncensored.com/v1/chat/completions"
+    struct Model: Equatable {
+        let id: String
+        let input: Double?
+        let output: Double?
+    }
+    static func validKey(_ key: String) -> Bool {
+        key.hasPrefix("ou-cus_") && key.utf8.count > 7 && key.utf8.count <= 512 &&
+        key.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }
+    }
+    static func validID(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.count <= 160 && id.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45,46,95,58,47].contains($0) }
+    }
+    static func amount(_ value: Any?) -> Double? {
+        let number: Double?
+        if let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { number = n.doubleValue }
+        else if let s = value as? String, s.utf8.count <= 40 { number = Double(s) }
+        else { return nil }
+        guard let number, number.isFinite, number >= 0, number <= 1_000_000 else { return nil }
+        return number
+    }
+    static func catalog(_ data: Data) -> [Model]? {
+        guard data.count <= 2 * 1024 * 1024, let root = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              root["object"] as? String == "list", let rows = root["data"] as? [[String:Any]], rows.count <= 1024 else { return nil }
+        var result: [Model] = [], seen = Set<String>()
+        for row in rows {
+            guard row["modality"] as? String == "text", row["available"] as? Bool != false,
+                  let id = row["id"] as? String, validID(id), seen.insert(id).inserted else { continue }
+            let price = row["pricing"] as? [String:Any]
+            result.append(Model(id:id,input:amount(price?["prompt"]),output:amount(price?["completion"])))
+        }
+        return result.isEmpty ? nil : result.sorted { $0.id < $1.id }
+    }
+    static func credits(_ data: Data) -> Double? {
+        guard data.count <= 64 * 1024, let root = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              root["object"] as? String == "credits", let fields = root["data"] as? [String:Any],
+              (fields["currency"] as? String)?.lowercased() == "usd" else { return nil }
+        return amount(fields["remaining_usd"])
+    }
+    static func payload(model: String, history: [[String:String]], question: String) -> Data? {
+        guard validID(model), !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              question.utf8.count <= 8000, history.count <= 24, history.count % 2 == 0 else { return nil }
+        guard history.enumerated().allSatisfy({ index, row in
+            Set(row.keys) == Set(["role","content"]) && row["role"] == (index % 2 == 0 ? "user" : "assistant") &&
+            !(row["content"] ?? "").isEmpty
+        }) else { return nil }
+        var messages = history
+        messages.append(["role":"user","content":question])
+        while messages.reduce(0, { $0 + ($1["content"] ?? "").utf8.count }) > 28000 && messages.count > 1 { messages.removeFirst(2) }
+        let body: [String:Any] = ["model":model,"messages":messages,"stream":true,"stream_options":["include_usage":true],"max_tokens":2048,"routing":["allow_fallbacks":false]]
+        guard let data = try? JSONSerialization.data(withJSONObject:body), data.count <= 48000 else { return nil }
+        return data
+    }
+    // Catalogue prices are not the actual serving-provider bill, and cache discounts are not known here.
+    static func listEstimate(_ model: Model, usage: [String:Int]) -> Double? {
+        guard let input = model.input, let output = model.output,
+              let prompt = usage["prompt_tokens"], let completion = usage["completion_tokens"],
+              prompt >= 0, completion >= 0 else { return nil }
+        let estimate = Double(prompt)*input + Double(completion)*output
+        return estimate.isFinite ? estimate : nil
+    }
+}
+// END GOLDGRAM_OU_V1
+
+struct GoldgramOUCredential {
+    let account: String
+    private var query: [String:Any] {
+        [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"GoldgramAI.OpenUncensored.v1",kSecAttrAccount as String:account]
+    }
+    func read() -> String? {
+        var request = query
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(request as CFDictionary,&item) == errSecSuccess, let data = item as? Data,
+              let key = String(data:data,encoding:.utf8), GoldgramOUProtocol.validKey(key) else { return nil }
+        return key
+    }
+    func save(_ key: String) -> Bool {
+        guard GoldgramOUProtocol.validKey(key) else { return false }
+        let data = Data(key.utf8)
+        let result = SecItemUpdate(query as CFDictionary,[kSecValueData as String:data] as CFDictionary)
+        if result == errSecSuccess { return true }
+        guard result == errSecItemNotFound else { return false }
+        var request = query
+        request[kSecValueData as String] = data
+        request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        return SecItemAdd(request as CFDictionary,nil) == errSecSuccess
+    }
+    func remove() -> Bool {
+        let result = SecItemDelete(query as CFDictionary)
+        return result == errSecSuccess || result == errSecItemNotFound
+    }
+}
+
 private enum GoldgramAIProtocol {
     static func request(key: String, model: String, prompt: String, draft: String) -> URLRequest? {
         guard !model.isEmpty, model.utf8.count <= 100, !prompt.isEmpty, prompt.utf8.count <= 12000,
@@ -945,20 +1044,21 @@ struct GoldgramSSEParser {
 }
 
 // URLSession owns the delegate on a serial queue; UI receives bounded snapshots.
-private final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private var parser: GoldgramSSEParser
     private var finished = false
     private var lastUpdate = Date.distantPast
+    private let providerName: String
     private let update: (GoldgramSSEParser) -> Void
     private let result: (GoldgramSSEParser?, String?) -> Void
-    init(webSearch: Bool = false, update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
-        self.parser = GoldgramSSEParser(webSearch:webSearch); self.update = update; self.result = result; super.init()
+    init(webSearch: Bool = false, providerName: String = "DeepSeek", update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
+        self.providerName = providerName; self.parser = GoldgramSSEParser(webSearch:webSearch); self.update = update; self.result = result; super.init()
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType?.lowercased() == "text/event-stream" else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            finish(nil, "DeepSeek SSE HTTP " + String(status) + " / invalid content type")
+            finish(nil, providerName + " SSE HTTP " + String(status) + " / invalid content type")
             completionHandler(.cancel); return
         }
         completionHandler(.allow)
