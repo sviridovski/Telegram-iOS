@@ -398,7 +398,7 @@ enum GoldgramOUProtocol {
     static let modelsURL = "https://api.openuncensored.com/v1/models?available=true"
     static let creditsURL = "https://api.openuncensored.com/v1/credits"
     static let completionURL = "https://api.openuncensored.com/v1/chat/completions"
-    struct Model: Equatable {
+    struct Model: Codable, Equatable {
         let id: String
         let input: Double?
         let output: Double?
@@ -428,7 +428,8 @@ enum GoldgramOUProtocol {
             let price = row["pricing"] as? [String:Any]
             result.append(Model(id:id,input:amount(price?["prompt"]),output:amount(price?["completion"])))
         }
-        return result.isEmpty ? nil : result.sorted { $0.id < $1.id }
+        // An explicitly empty available catalogue is authoritative; malformed nonempty responses are not.
+        return rows.isEmpty ? [] : (result.isEmpty ? nil : result.sorted { $0.id < $1.id })
     }
     static func credits(_ data: Data) -> Double? {
         guard data.count <= 64 * 1024, let root = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
@@ -460,6 +461,107 @@ enum GoldgramOUProtocol {
     }
 }
 // END GOLDGRAM_OU_V1
+
+// BEGIN GOLDGRAM_OU_CORE_V2
+// Native provider state only; no key, prompt, history, Telegram data or permission grants.
+struct GoldgramOUCore: Codable, Equatable {
+    struct Catalogue: Codable, Equatable {
+        let models: [GoldgramOUProtocol.Model]
+        let updated: Double
+    }
+    struct Balance: Codable, Equatable {
+        let usd: Double
+        let updated: Double
+    }
+    static let intervals = [1,5,15,30,60]
+    static let maxBytes = 256 * 1024
+    var version = 1
+    var selectedModel: String?
+    var interval = 5
+    var autoBalance = true
+    var directSend = false
+    var catalogue: Catalogue?
+    var balance: Balance?
+    var balanceDirty = false
+    var catalogueAttempt: Double?
+    var balanceAttempt: Double?
+    private static func stamp(_ value: Double) -> Bool { value.isFinite && value > 0 }
+    var valid: Bool {
+        guard version == 1, Self.intervals.contains(interval),
+              selectedModel.map(GoldgramOUProtocol.validID) ?? true,
+              catalogueAttempt.map(Self.stamp) ?? true, balanceAttempt.map(Self.stamp) ?? true else { return false }
+        if let catalogue {
+            guard Self.stamp(catalogue.updated), catalogue.models.count <= 1024,
+                  Set(catalogue.models.map(\.id)).count == catalogue.models.count,
+                  catalogue.models.allSatisfy({ model in
+                      GoldgramOUProtocol.validID(model.id) &&
+                      (model.input.map { $0.isFinite && $0 >= 0 && $0 <= 1_000_000 } ?? true) &&
+                      (model.output.map { $0.isFinite && $0 >= 0 && $0 <= 1_000_000 } ?? true)
+                  }) else { return false }
+        }
+        if let balance {
+            guard Self.stamp(balance.updated), balance.usd.isFinite, (0...1_000_000).contains(balance.usd) else { return false }
+        }
+        return true
+    }
+    static func decode(_ data: Data?) -> Self? {
+        guard let data, data.count <= maxBytes, let state = try? JSONDecoder().decode(Self.self,from:data), state.valid else { return nil }
+        return state
+    }
+    func encode() -> Data? {
+        guard valid, let data = try? JSONEncoder().encode(self), data.count <= Self.maxBytes else { return nil }
+        return data
+    }
+    static func fresh(_ stamp: Double?, now: Double, seconds: Double) -> Bool {
+        guard let stamp, Self.stamp(stamp), now.isFinite, now >= stamp else { return false }
+        return now - stamp < seconds
+    }
+    var selectedAvailable: Bool {
+        guard let selectedModel else { return false }
+        return catalogue?.models.contains(where: { $0.id == selectedModel }) == true
+    }
+    func catalogueDue(now: Double) -> Bool {
+        !Self.fresh(catalogue?.updated,now:now,seconds:3600) && !Self.fresh(catalogueAttempt,now:now,seconds:60)
+    }
+    func balanceFresh(now: Double) -> Bool {
+        !balanceDirty && Self.fresh(balance?.updated,now:now,seconds:Double(interval)*60)
+    }
+    func balanceDue(now: Double) -> Bool {
+        autoBalance && !balanceFresh(now:now) && !Self.fresh(balanceAttempt,now:now,seconds:60)
+    }
+    mutating func acceptCatalogue(_ models: [GoldgramOUProtocol.Model], now: Double) -> Bool {
+        var next = self
+        next.catalogue = Catalogue(models:models,updated:now)
+        guard next.encode() != nil else { return false }
+        self = next
+        return true
+    }
+    mutating func acceptBalance(_ usd: Double, now: Double) -> Bool {
+        var next = self
+        next.balance = Balance(usd:usd,updated:now); next.balanceDirty = false
+        guard next.encode() != nil else { return false }
+        self = next
+        return true
+    }
+    mutating func resetCredentialScope() {
+        // Preserve the model preference, never reuse the previous key's balance or consent.
+        catalogue = nil; balance = nil; catalogueAttempt = nil; balanceAttempt = nil
+        balanceDirty = false; directSend = false
+    }
+    func maySkipConfirmation(document: Bool) -> Bool { directSend && !document }
+}
+// END GOLDGRAM_OU_CORE_V2
+
+struct GoldgramOUCoreStore {
+    let account: String
+    private var key: String { "GoldgramAI.OpenUncensored.core.v1." + account }
+    func read() -> GoldgramOUCore { GoldgramOUCore.decode(UserDefaults.standard.data(forKey:key)) ?? GoldgramOUCore() }
+    @discardableResult func write(_ value: GoldgramOUCore) -> Bool {
+        guard let data = value.encode() else { return false }
+        UserDefaults.standard.set(data,forKey:key)
+        return true
+    }
+}
 
 struct GoldgramOUCredential {
     let account: String

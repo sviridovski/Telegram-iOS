@@ -1059,3 +1059,47 @@ ou_deinit_code = "\n".join(line for line in ou_deinit.splitlines() if not line.l
 ou_cleanup_task = ou_deinit_code.split("Task { @MainActor in",1)[1].split("}",1)[0].strip()
 assert ou_cleanup_task == "GoldgramPluginRun.releaseUpdateLease(lease)"
 assert 'self.' not in ou_deinit_code
+
+# OU 2.0 core: exercise the exact Codable state and refresh policy.
+ou_core = s.split("// BEGIN GOLDGRAM_OU_CORE_V2\n",1)[1].split("// END GOLDGRAM_OU_CORE_V2",1)[0]
+ou_core_fixture = r'''
+var state = GoldgramOUCore()
+precondition(state.interval == 5 && state.autoBalance && !state.directSend)
+precondition(state.catalogueDue(now:1000) && state.balanceDue(now:1000))
+state.selectedModel = "model-a"
+let first = GoldgramOUProtocol.Model(id:"model-a",input:0.000001,output:0.000002)
+let second = GoldgramOUProtocol.Model(id:"model-b",input:nil,output:nil)
+precondition(state.acceptCatalogue([first,second],now:1000) && state.selectedAvailable)
+precondition(!state.catalogueDue(now:1001) && state.catalogueDue(now:4600))
+precondition(state.acceptBalance(4.5,now:1000) && state.balanceFresh(now:1299))
+precondition(!state.balanceFresh(now:1300) && state.balanceDue(now:1300))
+state.balanceAttempt = 1300
+precondition(!state.balanceDue(now:1301) && state.balanceDue(now:1360))
+state.balanceDirty = true
+precondition(!state.balanceFresh(now:1100) && state.balance?.usd == 4.5)
+state.directSend = true
+precondition(state.maySkipConfirmation(document:false) && !state.maySkipConfirmation(document:true))
+state.autoBalance = false
+precondition(!state.balanceDue(now:2000))
+let saved = state.encode()!
+precondition(GoldgramOUCore.decode(saved) == state)
+var restored = GoldgramOUCore.decode(saved)!
+precondition(restored.acceptCatalogue([],now:1999) && restored.selectedModel == "model-a" && !restored.selectedAvailable)
+precondition(GoldgramOUProtocol.catalog(Data(#"{"object":"list","data":[]}"#.utf8))?.isEmpty == true)
+precondition(restored.acceptCatalogue([second],now:2000) && restored.selectedModel == "model-a" && !restored.selectedAvailable)
+precondition(!restored.acceptCatalogue([second,second],now:2001) && restored.catalogue?.models.count == 1)
+precondition(!restored.acceptBalance(-1,now:2001) && restored.balance?.usd == 4.5)
+precondition(restored.acceptBalance(4.0,now:2001) && restored.selectedModel == "model-a")
+restored.resetCredentialScope()
+precondition(restored.selectedModel == "model-a" && restored.catalogue == nil && restored.balance == nil && !restored.directSend)
+restored.interval = 2
+precondition(restored.encode() == nil)
+precondition(GoldgramOUCore.decode(Data(repeating:65,count:GoldgramOUCore.maxBytes+1)) == nil)
+precondition(!GoldgramOUCore.fresh(2000,now:1000,seconds:300))
+print("OpenUncensored core v2 functional fixtures passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_core+ou_core_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-core-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"ou-core-test")],check=True,timeout=30)

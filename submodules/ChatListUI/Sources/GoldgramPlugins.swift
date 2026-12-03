@@ -3829,12 +3829,15 @@ private final class GoldgramOUChatScreen: UIViewController {
     private let expectedCode: String
     private let expectedGrants: [String]
     private let credential: GoldgramOUCredential
-    private var models: [GoldgramOUProtocol.Model] = []
-    private var selected: String?
+    private let coreStore: GoldgramOUCoreStore
+    private var core: GoldgramOUCore
+    private var models: [GoldgramOUProtocol.Model] { core.catalogue?.models ?? [] }
+    private var selected: String? { core.selectedModel }
+    private var metadataBusy = false
+    private var metadataFailure = ""
     private var history: [[String:String]] = []
     private var partial = ""
     private var pendingQuestion = ""
-    private var balanceText = "Баланс: не проверен"
     private var reportText = "Введите API-ключ"
     private var session: URLSession?
     private var token: UUID?
@@ -3845,6 +3848,9 @@ private final class GoldgramOUChatScreen: UIViewController {
     private let balanceButton = UIButton(type:.system)
     private let sendButton = UIButton(type:.system)
     private let clearButton = UIButton(type:.system)
+    private let balanceFormatter: DateFormatter = {
+        let formatter = DateFormatter(); formatter.dateStyle = .short; formatter.timeStyle = .short; return formatter
+    }()
     private let status = UILabel()
     private let transcript = UITextView()
     private let question = UITextView()
@@ -3852,7 +3858,10 @@ private final class GoldgramOUChatScreen: UIViewController {
         self.store = store; self.account = account; self.id = record.id
         self.expectedCode = record.code; self.expectedGrants = record.grants
         self.credential = GoldgramOUCredential(account:account+"."+record.id.uuidString)
+        let storage = GoldgramOUCoreStore(account:account+"."+record.id.uuidString)
+        self.coreStore = storage; self.core = storage.read()
         super.init(nibName:nil,bundle:nil)
+        if credential.read() != nil { reportText = "OpenUncensored готов к работе" }
     }
     required init?(coder: NSCoder) { return nil }
     private func currentRecord() -> GoldgramPluginRecord? {
@@ -3871,7 +3880,7 @@ private final class GoldgramOUChatScreen: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "OpenUncensored"; view.backgroundColor = .systemGroupedBackground
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title:"DeepSeek",style:.plain,target:self,action:#selector(switchProvider))
+        navigationItem.rightBarButtonItems = [UIBarButtonItem(title:"DeepSeek",style:.plain,target:self,action:#selector(switchProvider)), UIBarButtonItem(image:UIImage(systemName:"slider.horizontal.3"),style:.plain,target:self,action:#selector(openCoreSettings))]
         for button in [keyButton,modelButton,refreshButton,balanceButton,sendButton,clearButton] {
             button.titleLabel?.numberOfLines = 2; button.titleLabel?.font = .preferredFont(forTextStyle:.subheadline)
         }
@@ -3904,8 +3913,8 @@ private final class GoldgramOUChatScreen: UIViewController {
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if models.isEmpty && credential.read() != nil && token == nil { loadModels() }
-        else { render() }
+        if token == nil, currentRecord() != nil { core = coreStore.read() }
+        render(); refreshIfNeeded()
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
@@ -3924,21 +3933,23 @@ private final class GoldgramOUChatScreen: UIViewController {
     @objc private func backgrounded() { cancel() }
     @objc private func registryChanged(_ note: Notification) {
         guard note.object as? String == account else { return }
-        if currentRecord() == nil { cancel(); history = []; partial = ""; pendingQuestion = ""; question.text = ""; models = []; selected = nil; balanceText = "Баланс: недоступен"; reportText = "Плагин или аккаунт недоступен"; render() }
+        if currentRecord() == nil { cancel(); history = []; partial = ""; pendingQuestion = ""; question.text = ""; core = GoldgramOUCore(); reportText = "Плагин или аккаунт недоступен"; render() }
     }
     private func render() {
         guard isViewLoaded else { return }
-        let busy = token != nil, ready = currentRecord() != nil, hasKey = credential.read() != nil
+        let busy = token != nil && !metadataBusy, ready = currentRecord() != nil, hasKey = credential.read() != nil
         keyButton.setTitle(hasKey ? "API-ключ: сохранён · изменить" : "Добавить API-ключ OpenUncensored",for:.normal)
-        modelButton.setTitle("Модель: "+(selected ?? "выберите"),for:.normal)
+        modelButton.setTitle("Модель: "+(selected ?? "выберите")+(selected != nil && !core.selectedAvailable ? " · недоступна/не проверена" : ""),for:.normal)
         keyButton.isEnabled = ready && !busy; modelButton.isEnabled = ready && !busy && !models.isEmpty
-        refreshButton.isEnabled = ready && !busy && hasKey
-        balanceButton.isEnabled = ready && !busy && hasKey && expectedGrants.contains("gold.ai.balance")
+        refreshButton.isEnabled = ready && token == nil && hasKey
+        balanceButton.isEnabled = ready && token == nil && hasKey && expectedGrants.contains("gold.ai.balance")
+        balanceButton.setTitle(balanceLabel(allowed:ready && hasKey),for:.normal)
         clearButton.isEnabled = ready && !busy; question.isEditable = ready && !busy
-        sendButton.isEnabled = busy || (ready && hasKey && selected != nil)
+        sendButton.isEnabled = busy || (ready && hasKey && core.selectedAvailable)
         sendButton.setTitle(busy ? "Стоп" : "Отправить",for:.normal)
-        navigationItem.rightBarButtonItem?.isEnabled = ready && !busy
-        status.text = balanceText+"\n"+reportText+"\nОтдельный диалог в памяти; DeepSeek и Telegram не передаются."
+        navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = ready && !busy }
+        let catalogState = GoldgramOUCore.fresh(core.catalogue?.updated,now:Date().timeIntervalSince1970,seconds:3600) ? "" : " · каталог требует обновления"
+        status.text = reportText+catalogState+(metadataBusy ? "\nОбновление данных…" : "")+(metadataFailure.isEmpty ? "" : "\n"+metadataFailure)+"\nОтдельный диалог в памяти; DeepSeek и Telegram не передаются."
         var rows = history.map { ($0["role"] == "user" ? "Вы: " : "OpenUncensored: ")+($0["content"] ?? "") }
         if !pendingQuestion.isEmpty { rows.append("Вы: "+pendingQuestion) }
         if !partial.isEmpty { rows.append("OpenUncensored: "+partial) }
@@ -3950,45 +3961,60 @@ private final class GoldgramOUChatScreen: UIViewController {
         lease = acquired; let next = UUID(); token = next; return next
     }
     private func release() {
-        token = nil; session?.invalidateAndCancel(); session = nil
+        token = nil; metadataBusy = false; session?.invalidateAndCancel(); session = nil
         if let lease { GoldgramPluginRun.releaseUpdateLease(lease) }; lease = nil
     }
     private func cancel() {
         guard token != nil else { return }
-        if !pendingQuestion.isEmpty { question.text = pendingQuestion; balanceText = "Баланс: требуется обновление" }
+        if metadataBusy { release(); render(); return }
+        if !pendingQuestion.isEmpty { question.text = pendingQuestion; core.balanceDirty = true; saveCore() }
         partial = ""; pendingQuestion = ""; release(); reportText = "Остановлено. Частичный ответ не добавлен."; render()
     }
     @objc private func switchProvider() {
+        if metadataBusy { release() }
         guard token == nil, let record = currentRecord(), let nav = navigationController else { return }
         if nav.viewControllers.dropLast().last is GoldgramPersonalChatScreen { nav.popViewController(animated:true) }
         else { nav.setViewControllers(Array(nav.viewControllers.dropLast())+[GoldgramPersonalChatScreen(store:store,record:record,account:account)],animated:true) }
     }
     @objc private func editKey() {
+        if metadataBusy { release() }
         guard token == nil, valid() else { return }
         let alert = UIAlertController(title:"API-ключ OpenUncensored",message:"Формат ou-cus_. Ключ хранится только в Keychain этого устройства.",preferredStyle:.alert)
         alert.addTextField { field in field.placeholder = "ou-cus_…"; field.isSecureTextEntry = true; field.autocorrectionType = .no; field.autocapitalizationType = .none }
         alert.addAction(UIAlertAction(title:"Сохранить",style:.default) { [weak self,weak alert] _ in
             guard let self, self.valid(), let key = alert?.textFields?.first?.text?.trimmingCharacters(in:.whitespacesAndNewlines) else { return }
-            guard self.credential.save(key) else { self.reportText = "Неверный формат ключа или ошибка Keychain"; self.render(); return }
+            guard GoldgramOUProtocol.validKey(key) else { self.reportText = "Неверный формат ключа"; self.render(); return }
+            guard self.invalidateCredentialCache() else { return }
+            guard self.credential.save(key) else { self.reportText = "Ошибка Keychain"; self.render(); return }
             self.resetProvider(); self.reportText = "Ключ сохранён"; self.render(); self.loadModels()
         })
         if credential.read() != nil {
             alert.addAction(UIAlertAction(title:"Удалить ключ",style:.destructive) { [weak self] _ in
                 guard let self, self.valid() else { return }
+                guard self.invalidateCredentialCache() else { return }
                 if self.credential.remove() { self.resetProvider(); self.reportText = "Ключ удалён" }
                 else { self.reportText = "Не удалось удалить ключ" }; self.render()
             })
         }
         alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
     }
-    private func resetProvider() { models = []; selected = nil; history = []; partial = ""; pendingQuestion = ""; question.text = ""; balanceText = "Баланс: не проверен" }
-    @objc private func clearChat() { guard token == nil, valid() else { return }; history = []; partial = ""; question.text = ""; reportText = "Новый диалог"; render() }
+    private func invalidateCredentialCache() -> Bool {
+        var next = core; next.resetCredentialScope()
+        guard coreStore.write(next) else { reportText = "Не удалось очистить состояние прежнего ключа"; render(); return false }
+        core = next; return true
+    }
+    private func resetProvider() { core.resetCredentialScope(); saveCore(); history = []; partial = ""; pendingQuestion = ""; question.text = ""; metadataFailure = "" }
+    @objc private func clearChat() { if metadataBusy { release() }; guard token == nil, valid() else { return }; history = []; partial = ""; question.text = ""; reportText = "Новый диалог"; render() }
     @objc private func chooseModel() {
+        if metadataBusy { release() }
         guard token == nil, valid(), !models.isEmpty else { return }
-        let options: [[String:Any]] = models.map { ["value":$0.id,"title":$0.id] }
+        let options: [[String:Any]] = models.map { model in
+            let price = model.input.flatMap { input in model.output.map { output in String(format:" · $%.3f / $%.3f за 1M",input*1_000_000,output*1_000_000) } } ?? ""
+            return ["value":model.id,"title":model.id+price]
+        }
         navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Модели OpenUncensored",options:options,selected:selected) { [weak self] value in
             guard let self, self.valid(), let model = value as? String, self.models.contains(where: { $0.id == model }) else { return }
-            self.selected = model; self.reportText = "Модель выбрана"; self.render()
+            self.core.selectedModel = model; self.reportText = "Модель выбрана"; self.saveCore(); self.render()
         },animated:true)
     }
     private func config() -> URLSessionConfiguration {
@@ -4001,6 +4027,7 @@ private final class GoldgramOUChatScreen: UIViewController {
         var request = URLRequest(url:address,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:30)
         if let key { request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization") }
         let currentKey = credential.read()
+        metadataBusy = true
         let session = URLSession(configuration:config(),delegate:GoldgramAINoRedirect(),delegateQueue:nil); self.session = session
         render()
         session.dataTask(with:request) { [weak self] data,response,error in
@@ -4014,32 +4041,95 @@ private final class GoldgramOUChatScreen: UIViewController {
             }
         }.resume()
     }
+    private func saveCore() {
+        if !coreStore.write(core) { reportText = "Не удалось сохранить настройки OU" }
+    }
+    private func balanceLabel(allowed: Bool) -> String {
+        guard allowed, expectedGrants.contains("gold.ai.balance") else { return "Баланс недоступен" }
+        guard let balance = core.balance else { return "Проверить баланс" }
+        let date = Date(timeIntervalSince1970:balance.updated)
+        let stale = core.balanceFresh(now:Date().timeIntervalSince1970) ? "" : " · устарел"
+        return String(format:"$%.4f",balance.usd)+"\n"+balanceFormatter.string(from:date)+stale
+    }
+    private func refreshIfNeeded() {
+        guard token == nil, valid(), credential.read() != nil else { return }
+        let now = Date().timeIntervalSince1970
+        if core.catalogueDue(now:now) { loadModels() }
+        else if core.balanceDue(now:now) { loadBalance() }
+    }
     @objc private func loadModels() {
         guard token == nil, valid(), credential.read() != nil else { return }
-        reportText = "Загружаю доступные текстовые модели…"
+        core.catalogueAttempt = Date().timeIntervalSince1970; saveCore()
+        metadataFailure = ""
         get(GoldgramOUProtocol.modelsURL,key:nil) { [weak self] data in
             guard let self else { return }
-            guard let data, let models = GoldgramOUProtocol.catalog(data) else { self.reportText = "Каталог недоступен. Повторите обновление."; self.render(); return }
-            self.models = models
-            if !models.contains(where: { $0.id == self.selected }) { self.selected = nil }
-            self.reportText = "Моделей: "+String(models.count)+". Выберите модель."; self.render()
-            if self.expectedGrants.contains("gold.ai.balance") { self.loadBalance() }
+            if let data, let models = GoldgramOUProtocol.catalog(data), self.core.acceptCatalogue(models,now:Date().timeIntervalSince1970) {
+                self.reportText = self.selected == nil ? "Моделей: "+String(models.count)+". Выберите модель." : (self.core.selectedAvailable ? "Каталог обновлён" : "Выбранная модель недоступна. Выберите другую вручную.")
+                self.saveCore()
+            } else { self.metadataFailure = "Каталог не обновлён; сохранён последний известный." }
+            self.render()
+            if self.core.balanceDue(now:Date().timeIntervalSince1970) { self.loadBalance() }
         }
     }
     @objc private func loadBalance() {
         guard token == nil, valid(), expectedGrants.contains("gold.ai.balance"), let key = credential.read() else { return }
+        core.balanceAttempt = Date().timeIntervalSince1970; saveCore()
         get(GoldgramOUProtocol.creditsURL,key:key) { [weak self] data in
             guard let self else { return }
-            if let data, let amount = GoldgramOUProtocol.credits(data) { self.balanceText = String(format:"Баланс API: $%.4f",amount) }
-            else { self.balanceText = "Баланс: не удалось получить" }
+            if let data, let amount = GoldgramOUProtocol.credits(data), self.core.acceptBalance(amount,now:Date().timeIntervalSince1970) { self.metadataFailure = ""; self.saveCore() }
+            else { self.core.balanceDirty = true; self.saveCore(); self.metadataFailure = "Баланс не обновлён; последняя сумма может быть устаревшей." }
             self.render()
         }
     }
+    @objc private func openCoreSettings() {
+        if metadataBusy { release() }
+        guard token == nil, valid() else { return }
+        let alert = UIAlertController(title:"Настройки OpenUncensored",message:"Баланс: кэш "+String(core.interval)+" мин. Автообновление при открытии: "+(core.autoBalance ? "вкл." : "выкл.")+".\nПодтверждать личные запросы: "+(core.directSend ? "нет" : "да")+".",preferredStyle:.actionSheet)
+        alert.addAction(UIAlertAction(title:"Интервал кэша баланса",style:.default) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in self?.chooseInterval() }
+        })
+        alert.addAction(UIAlertAction(title:core.autoBalance ? "Выключить автообновление" : "Включить автообновление",style:.default) { [weak self] _ in
+            guard let self, self.valid(), self.token == nil else { return }
+            self.core.autoBalance.toggle(); self.saveCore(); self.render()
+        })
+        alert.addAction(UIAlertAction(title:core.directSend ? "Вернуть подтверждения" : "Отключить повторные подтверждения",style:.default) { [weak self] _ in
+            guard let self, self.valid(), self.token == nil else { return }
+            if self.core.directSend { self.core.directSend = false; self.saveCore(); self.render() }
+            else { DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in self?.confirmDirectSend() } }
+        })
+        alert.addAction(UIAlertAction(title:"Закрыть",style:.cancel))
+        if let popover = alert.popoverPresentationController { popover.barButtonItem = navigationItem.rightBarButtonItems?.last }
+        present(alert,animated:true)
+    }
+    private func chooseInterval() {
+        guard token == nil, valid(), presentedViewController == nil else { return }
+        let alert = UIAlertController(title:"Актуальность баланса",message:nil,preferredStyle:.alert)
+        for minutes in GoldgramOUCore.intervals {
+            alert.addAction(UIAlertAction(title:String(minutes)+" мин",style:.default) { [weak self] _ in
+                guard let self, self.valid(), self.token == nil else { return }
+                self.core.interval = minutes; self.saveCore(); self.render()
+            })
+        }
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
+    private func confirmDirectSend() {
+        guard token == nil, valid(), presentedViewController == nil, let key = credential.read() else { return }
+        let alert = UIAlertController(title:"Разрешить личные запросы без подтверждения?",message:"Только при ручном нажатии «Отправить» вопрос и ограниченный контекст этого личного диалога уйдут в OpenUncensored и обслуживающему модель провайдеру. Запрос платный. Это не разрешение на Telegram, документы или память. Настройку можно вернуть в любой момент.",preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in
+            guard let self, self.valid(), self.token == nil, self.credential.read() == key else { return }
+            self.core.directSend = true; self.saveCore(); self.render()
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
     @objc private func sendOrStop() {
-        if token != nil { cancel(); return }
-        guard valid(), let key = credential.read(), let selected, let model = models.first(where: { $0.id == selected }) else { return }
+        if metadataBusy { release() }
+        else if token != nil { cancel(); return }
+        guard valid(), let key = credential.read(), let selected, let model = models.first(where: { $0.id == selected }) else { render(); return }
         let text = question.text.trimmingCharacters(in:.whitespacesAndNewlines)
         guard let body = GoldgramOUProtocol.payload(model:selected,history:history,question:text) else { reportText = "Введите вопрос до 8000 байт или сократите диалог"; render(); return }
+        if let raw = String(data:body,encoding:.utf8), core.maySkipConfirmation(document:GoldgramPersonalChatRules.Document.requiresConfirmation(raw)) {
+            stream(key:key,model:model,body:body,text:text); return
+        }
         let alert = UIAlertController(title:"Отправить в OpenUncensored?",message:"Модель: "+selected+"\nВопрос и ограниченный контекст только этого диалога будут отправлены OpenUncensored и обслуживающему модель провайдеру. Запрос платный. Не передавайте конфиденциальные данные.",preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Отправить",style:.default) { [weak self] _ in
             guard let self, self.valid(), self.credential.read() == key, self.selected == selected else { return }
@@ -4049,6 +4139,7 @@ private final class GoldgramOUChatScreen: UIViewController {
     }
     private func stream(key: String, model: GoldgramOUProtocol.Model, body: Data, text: String) {
         guard let url = URL(string:GoldgramOUProtocol.completionURL), let op = start() else { return }
+        core.balanceDirty = true; saveCore()
         pendingQuestion = text; partial = ""; question.text = ""; question.resignFirstResponder(); reportText = "Ожидаю поток…"
         var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:90)
         request.httpMethod = "POST"; request.httpBody = body
@@ -4069,10 +4160,8 @@ private final class GoldgramOUChatScreen: UIViewController {
                 let tokens = usage["total_tokens"].map { String($0) } ?? "не сообщены"
                 let cost = GoldgramOUProtocol.listEstimate(model,usage:usage).map { String(format:"$%.6f (оценка по каталогу, без кэша)",$0) } ?? "неизвестна"
                 self.reportText = "Токены API (возможна оценка): "+tokens+". Стоимость: "+cost+"."
-                self.balanceText = "Баланс: требуется обновление"
             } else {
                 self.question.text = text; self.reportText = "Поток не завершён: "+(error ?? "пустой ответ")+". Повторите вручную."
-                self.balanceText = "Баланс: требуется обновление"
             }
             self.pendingQuestion = ""; self.partial = ""; self.render()
             if self.expectedGrants.contains("gold.ai.balance") { self.loadBalance() }
