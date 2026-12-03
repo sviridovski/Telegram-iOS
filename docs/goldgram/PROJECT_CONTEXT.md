@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## OU native persistent dialogues 2.2a — #342 candidate (2026-12-04)
+- Optional `ouDialogData` on existing protected account/plugin record, native-only Codable v1, 512 KiB / 40 dialogues / 80 completed pairs each; atomic lease + expected-data checks. Exact model/profile UUID/revision scope; mismatches read-only, scope changes detach active, no implicit cross-provider transfer. Stored active, local history management, bounded last 12 pairs for existing OU payload. Completed responses only; quota/error preserves previous records and unsaved response shown in RAM, no automatic retry/eviction. Existing consent/key/token guards retained. No new DB, timers or JS exposure. Full iOS compile/device performance pending.
+
 ## OU portable profiles and scoped approval 2.1b — #341 candidate (2026-12-03)
 - Optional profile revision UUID (legacy fallback to entry ID), changed when prompt/model changes; native core metadata map stores profile ID, revision, effective model only. Individual explicit paid-personal-request opt-in; credential scope reset clears approvals, general model change clears map, document marker never bypasses confirmation. No shared DS consent. Portable version-1 JSON title/prompt only, atomic import into existing account/plugin profile library, no destructive migration or inherited privileges. Files/text UI and temporary export file only on explicit action; protected file, completion cleanup. No new database or network route. Full CI and device validation pending.
 
