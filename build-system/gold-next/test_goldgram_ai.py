@@ -1171,3 +1171,59 @@ assert 'currentRecord()?.ouProfileData == expected' in ou_screen and 'credential
 assert 'UIDocumentPickerViewController(forOpeningContentTypes:[.json,.plainText],asCopy:true)' in ou_screen
 assert 'book.importing(items)' in ou_screen and 'read(upToCount:GoldgramOUProfiles.maxBytes+1)' in ou_screen
 assert 'share.completionWithItemsHandler' in ou_screen and 'profileApprovals = nil' in ou_screen
+
+# OU 2.2a: native independent dialogue book and exact context scope.
+ou_dialogs = s.split("// BEGIN GOLDGRAM_OU_DIALOGS_V1\n",1)[1].split("// END GOLDGRAM_OU_DIALOGS_V1",1)[0]
+ou_dialog_fixture = r'''
+let scope = GoldgramOUDialogs.Scope(model:"model-a",profile:nil,revision:nil)
+let other = GoldgramOUDialogs.Scope(model:"model-b",profile:nil,revision:nil)
+let now = Date(timeIntervalSince1970:1000)
+let empty = GoldgramOUDialogs.read(nil)!
+precondition(empty.current == nil && empty.valid)
+let first = empty.appending(scope:scope,question:"First",answer:"Answer",now:now)!
+precondition(first.current?.title == "First" && first.current?.messages.count == 2)
+precondition(GoldgramOUDialogs.read(first.encode()) == first)
+precondition(first.appending(scope:other,question:"wrong",answer:"wrong",now:now) == nil)
+let profile = UUID()
+let revised = GoldgramOUDialogs.Scope(model:"model-a",profile:profile,revision:UUID())
+precondition(first.appending(scope:revised,question:"wrong",answer:"wrong",now:now) == nil)
+precondition(!GoldgramOUDialogs.Scope(model:"model-a",profile:profile,revision:nil).valid)
+var more = first
+for i in 1...14 { more = more.appending(scope:scope,question:"Q"+String(i),answer:"A",now:now)! }
+precondition(more.current?.messages.count == 30 && more.current?.context.count == 24)
+more.active = nil
+let separate = more.appending(scope:other,question:"New",answer:"New answer",now:now)!
+precondition(separate.dialogs.count == 2 && separate.current?.scope == other)
+precondition(separate.dialogs.first?.turns.count == 15)
+var renamed = separate
+renamed.dialogs[0].title = "Renamed"; renamed.dialogs[0].pinned = true
+precondition(renamed.sorted.first?.title == "Renamed")
+let prior = renamed.dialogs[0].id
+renamed.remove(prior)
+precondition(renamed.dialogs.count == 1 && renamed.current?.scope == other)
+renamed.remove(renamed.current!.id)
+precondition(renamed.current == nil && renamed.dialogs.isEmpty)
+precondition(first.appending(scope:scope,question:"",answer:"A",now:now) == nil)
+precondition(first.appending(scope:scope,question:"Q",answer:String(repeating:"x",count:65537),now:now) == nil)
+precondition(GoldgramOUDialogs.read(Data(repeating:65,count:GoldgramOUDialogs.maxBytes+1)) == nil)
+var invalid = first; invalid.active = UUID()
+precondition(invalid.encode() == nil)
+var capped = first
+for _ in 1..<80 { capped = capped.appending(scope:scope,question:"Q",answer:"A",now:now)! }
+precondition(capped.appending(scope:scope,question:"Q",answer:"A",now:now) == nil)
+var full = empty
+for _ in 0..<40 { full.active = nil; full = full.appending(scope:scope,question:"Q",answer:"A",now:now)! }
+full.active = nil
+precondition(full.appending(scope:scope,question:"Q",answer:"A",now:now) == nil)
+print("OU dialogue persistence fixtures passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_dialogs+ou_dialog_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-dialog-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"ou-dialog-test")],check=True,timeout=30)
+assert "var ouDialogData: Data?" in plugins and 'input["ouDialogData"]' not in plugins
+assert "record.ouDialogData == dialogData" in ou_screen and "record.ouDialogData == expectedDialogData" in ou_screen
+assert "dialogs.current?.context ?? []" in ou_screen and "compatibleDialog" in ou_screen
+assert "self.persistDialogs(next)" in ou_screen and "guard detachDialog()" in ou_screen
+assert "history.append" not in ou_screen and "Ответ не сохранён" in ou_screen

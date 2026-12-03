@@ -667,6 +667,89 @@ struct GoldgramOUApproval: Codable, Equatable {
 }
 // END GOLDGRAM_OU_PROFILES_V1
 
+// BEGIN GOLDGRAM_OU_DIALOGS_V1
+struct GoldgramOUDialogs: Codable, Equatable {
+    struct Scope: Codable, Equatable {
+        let model: String
+        let profile: UUID?
+        let revision: UUID?
+        var valid: Bool { GoldgramOUProtocol.validID(model) && (profile == nil) == (revision == nil) }
+    }
+    struct Turn: Codable, Equatable {
+        let question: String
+        let answer: String
+        var valid: Bool {
+            !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && question.utf8.count <= 8000 &&
+            !answer.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && answer.utf8.count <= 64 * 1024
+        }
+    }
+    struct Dialog: Codable, Equatable {
+        var id = UUID()
+        let scope: Scope
+        var title: String
+        var pinned = false
+        var updated: Date
+        var turns: [Turn]
+        var valid: Bool {
+            scope.valid && !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty &&
+            title.utf8.count <= 320 && title.utf16.count <= 80 && updated.timeIntervalSince1970.isFinite &&
+            !turns.isEmpty && turns.count <= 80 && turns.allSatisfy(\.valid)
+        }
+        var messages: [[String:String]] {
+            turns.flatMap { [["role":"user","content":$0.question],["role":"assistant","content":$0.answer]] }
+        }
+        var context: [[String:String]] {
+            Array(turns.suffix(12)).flatMap { [["role":"user","content":$0.question],["role":"assistant","content":$0.answer]] }
+        }
+    }
+    static let maxBytes = 512 * 1024
+    static let maxDialogs = 40
+    var version = 1
+    var active: UUID?
+    var dialogs: [Dialog] = []
+    var current: Dialog? { dialogs.first { $0.id == active } }
+    var sorted: [Dialog] { dialogs.sorted {
+        if $0.pinned != $1.pinned { return $0.pinned }
+        if $0.updated != $1.updated { return $0.updated > $1.updated }
+        return $0.id.uuidString < $1.id.uuidString
+    } }
+    var valid: Bool {
+        version == 1 && dialogs.count <= Self.maxDialogs &&
+        Set(dialogs.map(\.id)).count == dialogs.count &&
+        dialogs.allSatisfy(\.valid) && (active == nil || current != nil)
+    }
+    static func read(_ data: Data?) -> Self? {
+        guard let data else { return Self() }
+        guard data.count <= maxBytes, let book = try? JSONDecoder().decode(Self.self,from:data), book.valid else { return nil }
+        return book
+    }
+    func encode() -> Data? {
+        guard valid, let data = try? JSONEncoder().encode(self), data.count <= Self.maxBytes else { return nil }
+        return data
+    }
+    func appending(scope: Scope, question: String, answer: String, now: Date) -> Self? {
+        let turn = Turn(question:question,answer:answer)
+        guard scope.valid, turn.valid else { return nil }
+        var next = self
+        if let active {
+            guard let index = next.dialogs.firstIndex(where:{ $0.id == active }), next.dialogs[index].scope == scope else { return nil }
+            next.dialogs[index].turns.append(turn); next.dialogs[index].updated = now
+        } else {
+            var title = String(question.trimmingCharacters(in:.whitespacesAndNewlines).prefix(60))
+            while title.utf16.count > 80 || title.utf8.count > 320 { title.removeLast() }
+            if title.isEmpty { title = "Диалог OU" }
+            let dialog = Dialog(scope:scope,title:title,updated:now,turns:[turn])
+            next.dialogs.append(dialog); next.active = dialog.id
+        }
+        return next.encode() == nil ? nil : next
+    }
+    mutating func remove(_ id: UUID) {
+        dialogs.removeAll { $0.id == id }
+        if active == id { active = nil }
+    }
+}
+// END GOLDGRAM_OU_DIALOGS_V1
+
 struct GoldgramOUCoreStore {
     let account: String
     private var key: String { "GoldgramAI.OpenUncensored.core.v1." + account }
