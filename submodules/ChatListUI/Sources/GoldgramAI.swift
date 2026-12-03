@@ -437,16 +437,18 @@ enum GoldgramOUProtocol {
               (fields["currency"] as? String)?.lowercased() == "usd" else { return nil }
         return amount(fields["remaining_usd"])
     }
-    static func payload(model: String, history: [[String:String]], question: String) -> Data? {
+    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil) -> Data? {
         guard validID(model), !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               question.utf8.count <= 8000, history.count <= 24, history.count % 2 == 0 else { return nil }
         guard history.enumerated().allSatisfy({ index, row in
             Set(row.keys) == Set(["role","content"]) && row["role"] == (index % 2 == 0 ? "user" : "assistant") &&
             !(row["content"] ?? "").isEmpty
         }) else { return nil }
+        if let prompt { guard !prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, prompt.utf8.count <= 3200 else { return nil } }
         var messages = history
         messages.append(["role":"user","content":question])
         while messages.reduce(0, { $0 + ($1["content"] ?? "").utf8.count }) > 28000 && messages.count > 1 { messages.removeFirst(2) }
+        if let prompt { messages.insert(["role":"system","content":prompt],at:0) }
         let body: [String:Any] = ["model":model,"messages":messages,"stream":true,"stream_options":["include_usage":true],"max_tokens":2048,"routing":["allow_fallbacks":false]]
         guard let data = try? JSONSerialization.data(withJSONObject:body), data.count <= 48000 else { return nil }
         return data
@@ -551,6 +553,70 @@ struct GoldgramOUCore: Codable, Equatable {
     func maySkipConfirmation(document: Bool) -> Bool { directSend && !document }
 }
 // END GOLDGRAM_OU_CORE_V2
+
+// BEGIN GOLDGRAM_OU_PROFILES_V1
+struct GoldgramOUProfiles: Codable, Equatable {
+    struct Entry: Codable, Equatable {
+        var id = UUID()
+        var title: String
+        var prompt: String
+        var model: String?
+        var favorite = false
+        var valid: Bool {
+            !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && title.utf16.count <= 80 && title.utf8.count <= 320 &&
+            !prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && prompt.utf16.count <= 1200 && prompt.utf8.count <= 3200 &&
+            (model.map(GoldgramOUProtocol.validID) ?? true)
+        }
+    }
+    static let maxBytes = 128 * 1024
+    static let maxEntries = 64
+    var version = 1
+    var active: UUID?
+    var entries: [Entry] = []
+    var current: Entry? { entries.first { $0.id == active } }
+    var sorted: [Entry] { entries.sorted { lhs,rhs in
+        if lhs.favorite != rhs.favorite { return lhs.favorite }
+        return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+    } }
+    var valid: Bool {
+        version == 1 && entries.count <= Self.maxEntries &&
+        Set(entries.map(\.id)).count == entries.count &&
+        Set(entries.map { $0.title.lowercased() }).count == entries.count &&
+        entries.allSatisfy(\.valid) && (active == nil || current != nil)
+    }
+    static func read(_ data: Data?) -> Self? {
+        guard let data else { return Self() }
+        guard data.count <= maxBytes, let book = try? JSONDecoder().decode(Self.self,from:data), book.valid else { return nil }
+        return book
+    }
+    func encode() -> Data? {
+        guard valid, let data = try? JSONEncoder().encode(self), data.count <= Self.maxBytes else { return nil }
+        return data
+    }
+    mutating func save(_ entry: Entry) -> Bool {
+        var next = self
+        if let index = next.entries.firstIndex(where:{ $0.id == entry.id }) { next.entries[index] = entry }
+        else { next.entries.append(entry) }
+        guard next.encode() != nil else { return false }
+        self = next; return true
+    }
+    mutating func remove(_ id: UUID) -> Bool {
+        guard entries.contains(where:{ $0.id == id }) else { return false }
+        entries.removeAll { $0.id == id }
+        if active == id { active = nil }
+        return true
+    }
+    mutating func copyPrompt(title: String, prompt: String) -> Bool {
+        let base = String(title.prefix(60))
+        var name = base, suffix = 2
+        while entries.contains(where:{ $0.title.lowercased() == name.lowercased() }) {
+            name = base + " (" + String(suffix) + ")"; suffix += 1
+        }
+        // Only title and prompt are transferred. New UUID; no model, consent, history, finance.
+        return save(Entry(title:name,prompt:prompt))
+    }
+}
+// END GOLDGRAM_OU_PROFILES_V1
 
 struct GoldgramOUCoreStore {
     let account: String

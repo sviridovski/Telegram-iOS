@@ -1103,3 +1103,34 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_core+ou_core_fixture)
     subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-core-test")],check=True,timeout=90)
     subprocess.run([str(path.parent/"ou-core-test")],check=True,timeout=30)
+
+# OU 2.1a: profile data validation, selection, duplication and prompt-only import.
+ou_profiles = s.split("// BEGIN GOLDGRAM_OU_PROFILES_V1\n",1)[1].split("// END GOLDGRAM_OU_PROFILES_V1",1)[0]
+ou_profiles_fixture = r'''
+var book = GoldgramOUProfiles.read(nil)!
+precondition(book.entries.isEmpty && book.current == nil)
+let profile = GoldgramOUProfiles.Entry(title:"Work",prompt:"Be concise",model:"model-a",favorite:true)
+precondition(book.save(profile))
+book.active = profile.id
+precondition(book.current == profile)
+precondition(GoldgramOUProfiles.read(book.encode()) == book)
+precondition(!book.save(.init(title:"work",prompt:"duplicate")))
+precondition(book.copyPrompt(title:"Work",prompt:"Be concise"))
+precondition(book.entries.count == 2 && book.entries.last?.title == "Work (2)")
+precondition(book.entries.last?.model == nil && book.entries.last?.favorite == false)
+precondition(book.current == profile && book.sorted.first == profile)
+precondition(!book.save(.init(title:"Too big",prompt:String(repeating:"x",count:1201))))
+precondition(book.remove(profile.id) && book.active == nil)
+precondition(GoldgramOUProfiles.read(Data(repeating:65,count:GoldgramOUProfiles.maxBytes+1)) == nil)
+let request = GoldgramOUProtocol.payload(model:"model-a",history:[],question:"Hello",prompt:"Be concise")!
+let decoded = try! JSONSerialization.jsonObject(with:request) as! [String:Any]
+let messages = decoded["messages"] as! [[String:String]]
+precondition(messages.count == 2 && messages[0] == ["role":"system","content":"Be concise"] && messages[1]["role"] == "user")
+precondition(GoldgramOUProtocol.payload(model:"model-a",history:[],question:"Hello",prompt:String(repeating:"x",count:3201)) == nil)
+print("OU profiles functional fixtures passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_profiles+ou_profiles_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-profile-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"ou-profile-test")],check=True,timeout=30)
