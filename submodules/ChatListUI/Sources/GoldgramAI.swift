@@ -487,11 +487,15 @@ struct GoldgramOUCore: Codable, Equatable {
     var balanceDirty = false
     var catalogueAttempt: Double?
     var balanceAttempt: Double?
+    var profileApprovals: [String:GoldgramOUApproval]?
     private static func stamp(_ value: Double) -> Bool { value.isFinite && value > 0 }
     var valid: Bool {
         guard version == 1, Self.intervals.contains(interval),
               selectedModel.map(GoldgramOUProtocol.validID) ?? true,
               catalogueAttempt.map(Self.stamp) ?? true, balanceAttempt.map(Self.stamp) ?? true else { return false }
+        if let approvals = profileApprovals {
+            guard approvals.count <= 64, approvals.allSatisfy({ UUID(uuidString:$0.key) != nil && $0.value.valid }) else { return false }
+        }
         if let catalogue {
             guard Self.stamp(catalogue.updated), catalogue.models.count <= 1024,
                   Set(catalogue.models.map(\.id)).count == catalogue.models.count,
@@ -548,7 +552,7 @@ struct GoldgramOUCore: Codable, Equatable {
     mutating func resetCredentialScope() {
         // Preserve the model preference, never reuse the previous key's balance or consent.
         catalogue = nil; balance = nil; catalogueAttempt = nil; balanceAttempt = nil
-        balanceDirty = false; directSend = false
+        balanceDirty = false; directSend = false; profileApprovals = nil
     }
     func maySkipConfirmation(document: Bool) -> Bool { directSend && !document }
 }
@@ -562,6 +566,8 @@ struct GoldgramOUProfiles: Codable, Equatable {
         var prompt: String
         var model: String?
         var favorite = false
+        var revision: UUID?
+        var approvalRevision: UUID { revision ?? id }
         var valid: Bool {
             !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && title.utf16.count <= 80 && title.utf8.count <= 320 &&
             !prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && prompt.utf16.count <= 1200 && prompt.utf8.count <= 3200 &&
@@ -595,8 +601,12 @@ struct GoldgramOUProfiles: Codable, Equatable {
     }
     mutating func save(_ entry: Entry) -> Bool {
         var next = self
-        if let index = next.entries.firstIndex(where:{ $0.id == entry.id }) { next.entries[index] = entry }
-        else { next.entries.append(entry) }
+        var value = entry
+        if let index = next.entries.firstIndex(where:{ $0.id == entry.id }) {
+            let old = next.entries[index]
+            value.revision = (old.prompt != value.prompt || old.model != value.model) ? UUID() : old.revision
+            next.entries[index] = value
+        } else { value.revision = nil; next.entries.append(value) }
         guard next.encode() != nil else { return false }
         self = next; return true
     }
@@ -614,6 +624,45 @@ struct GoldgramOUProfiles: Codable, Equatable {
         }
         // Only title and prompt are transferred. New UUID; no model, consent, history, finance.
         return save(Entry(title:name,prompt:prompt))
+    }
+    struct Portable: Codable {
+        struct Item: Codable {
+            let title: String
+            let prompt: String
+        }
+        var format = "goldgram-ou-profiles"
+        var version = 1
+        let profiles: [Item]
+    }
+    func exportPrompts() -> String? {
+        let value = Portable(profiles:sorted.map { .init(title:$0.title,prompt:$0.prompt) })
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
+        guard valid, let data = try? encoder.encode(value), data.count <= Self.maxBytes else { return nil }
+        return String(data:data,encoding:.utf8)
+    }
+    static func parseTransfer(_ text: String) -> [Portable.Item]? {
+        guard text.utf8.count <= maxBytes, let value = try? JSONDecoder().decode(Portable.self,from:Data(text.utf8)),
+              value.format == "goldgram-ou-profiles", value.version == 1,
+              !value.profiles.isEmpty, value.profiles.count <= maxEntries,
+              value.profiles.allSatisfy({ Entry(title:$0.title,prompt:$0.prompt).valid }) else { return nil }
+        return value.profiles
+    }
+    func importing(_ items: [Portable.Item]) -> Self? {
+        guard !items.isEmpty, items.count <= Self.maxEntries - entries.count else { return nil }
+        var next = self
+        for item in items {
+            guard Entry(title:item.title,prompt:item.prompt).valid,
+                  next.copyPrompt(title:item.title,prompt:item.prompt) else { return nil }
+        }
+        return next
+    }
+}
+struct GoldgramOUApproval: Codable, Equatable {
+    let revision: UUID
+    let model: String
+    var valid: Bool { GoldgramOUProtocol.validID(model) }
+    func matches(revision: UUID, model: String, document: Bool) -> Bool {
+        !document && self.revision == revision && self.model == model
     }
 }
 // END GOLDGRAM_OU_PROFILES_V1

@@ -4101,7 +4101,10 @@ private final class GoldgramOUChatScreen: UIViewController {
             if var book = self.profileBook, var entry = book.current {
                 entry.model = model
                 if book.save(entry) && self.persistProfiles(book) { self.reportText = "Модель профиля сохранена" }
-            } else { self.core.selectedModel = model; self.reportText = "Модель выбрана"; self.saveCore() }
+            } else {
+                if self.core.selectedModel != model { self.core.profileApprovals = nil }
+                self.core.selectedModel = model; self.reportText = "Модель выбрана"; self.saveCore()
+            }
             self.render()
         },animated:true)
     }
@@ -4148,19 +4151,27 @@ private final class GoldgramOUChatScreen: UIViewController {
     @objc private func manageProfiles() {
         if metadataBusy { release() }
         guard token == nil, valid(), let book = profileBook else { return }
-        let options: [[String:Any]] = [["value":"new","title":"＋ Создать профиль"],["value":"import","title":"Импорт промпта из DeepSeek"]] + book.sorted.map { ["value":$0.id.uuidString,"title":($0.favorite ? "★ " : "")+$0.title] }
+        let options: [[String:Any]] = [["value":"new","title":"＋ Создать профиль"],["value":"import","title":"Импорт промпта из DeepSeek"],["value":"importJSON","title":"Импорт JSON · файл или текст"],["value":"exportJSON","title":"Экспорт JSON · файл или текст"]] + book.sorted.map { ["value":$0.id.uuidString,"title":($0.favorite ? "★ " : "")+$0.title] }
         let expected = profileData
         navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Библиотека OU · "+String(book.entries.count),options:options,selected:book.active?.uuidString) { [weak self] value in
             guard let self, self.valid(), self.profileData == expected, let value = value as? String else { return }
             if value == "new" { self.editProfile(nil) }
             else if value == "import" { self.importProfile() }
+            else if value == "importJSON" { self.transferProfiles(export:false) }
+            else if value == "exportJSON" { self.transferProfiles(export:true) }
             else if let id = UUID(uuidString:value), let entry = self.profileBook?.entries.first(where:{ $0.id == id }) { self.profileActions(entry) }
         },animated:true)
     }
     private func profileActions(_ entry: GoldgramOUProfiles.Entry) {
         guard valid(), token == nil else { return }
         let expected = profileData
-        let alert = UIAlertController(title:entry.title,message:"Изменение активного профиля начинает новый контекст. Модель назначается через каталог после выбора профиля.",preferredStyle:.alert)
+        let approved = profileApproved(entry,model:entry.model ?? core.selectedModel,document:false)
+        let alert = UIAlertController(title:entry.title,message:"Изменение активного профиля начинает новый контекст. Модель назначается через каталог после выбора профиля.\nПодтверждения личных запросов: "+(approved ? "отключены" : "включены"),preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:approved ? "Вернуть подтверждения" : "Личные запросы без подтверждений",style:.default) { [weak self] _ in
+            guard let self, self.valid(), self.profileData == expected else { return }
+            if approved { self.setProfileApproval(entry,model:nil,key:nil,expected:expected) }
+            else { DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in self?.confirmProfileApproval(entry,expected:expected) } }
+        })
         alert.addAction(UIAlertAction(title:"Выбрать",style:.default) { [weak self] _ in
             guard let self, self.valid(), self.profileData == expected, var next = self.profileBook else { return }
             next.active = entry.id
@@ -4209,6 +4220,53 @@ private final class GoldgramOUChatScreen: UIViewController {
             if next.copyPrompt(title:entry.title,prompt:entry.prompt) && self.persistProfiles(next) { self.reportText = "Промпт скопирован; ключи, история и согласия не перенесены"; self.render() }
             else { self.reportText = "Не удалось импортировать профиль"; self.render() }
         },animated:true)
+    }
+    private func profileApproved(_ entry: GoldgramOUProfiles.Entry, model: String?, document: Bool) -> Bool {
+        guard let model else { return false }
+        return coreStore.read().profileApprovals?[entry.id.uuidString]?.matches(revision:entry.approvalRevision,model:model,document:document) == true
+    }
+    private func confirmProfileApproval(_ entry: GoldgramOUProfiles.Entry, expected: Data?) {
+        guard token == nil, valid(), presentedViewController == nil, profileData == expected,
+              let key = credential.read(), let model = entry.model ?? core.selectedModel,
+              models.contains(where:{ $0.id == model }) else { reportText = "Сначала выберите доступную модель и ключ"; render(); return }
+        let alert = UIAlertController(title:"Разрешить личные запросы?",message:"Профиль: "+entry.title+"\nМодель: "+model+"\nПри ручном нажатии «Отправить» промпт, вопрос и ограниченный контекст личного диалога уйдут в OpenUncensored и обслуживающему провайдеру. Запрос платный. Это не разрешение на Telegram, документы или память. Изменение промпта, модели или ключа отменяет разрешение.",preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in
+            self?.setProfileApproval(entry,model:model,key:key,expected:expected)
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
+    private func setProfileApproval(_ entry: GoldgramOUProfiles.Entry, model: String?, key: String?, expected: Data?) {
+        if metadataBusy { release() }
+        guard token == nil, valid(), profileData == expected, currentRecord()?.ouProfileData == expected,
+              let book = profileBook, book.entries.contains(entry),
+              let acquired = GoldgramPluginRun.reserve(account:account,id:id) else { return }
+        defer { GoldgramPluginRun.releaseUpdateLease(acquired) }
+        var next = coreStore.read()
+        var approvals = next.profileApprovals ?? [:]
+        let liveIDs = Set(book.entries.map { $0.id.uuidString })
+        approvals = approvals.filter { liveIDs.contains($0.key) }
+        if let model {
+            guard let key, credential.read() == key, (entry.model ?? next.selectedModel) == model,
+                  next.catalogue?.models.contains(where:{ $0.id == model }) == true else { return }
+            approvals[entry.id.uuidString] = GoldgramOUApproval(revision:entry.approvalRevision,model:model)
+        } else { approvals.removeValue(forKey:entry.id.uuidString) }
+        next.profileApprovals = approvals.isEmpty ? nil : approvals
+        guard coreStore.write(next) else { reportText = "Не удалось сохранить разрешение"; render(); return }
+        core = next; reportText = model == nil ? "Подтверждения возвращены" : "Разрешение сохранено для этого профиля"; render()
+    }
+    private func transferProfiles(export: Bool) {
+        guard valid(), token == nil, let book = profileBook else { return }
+        let expected = profileData
+        let text = export ? book.exportPrompts() : nil
+        if export && (text == nil || book.entries.isEmpty) { reportText = "Нет профилей для экспорта или превышен лимит JSON"; render(); return }
+        let screen = GoldgramOUProfileTransferScreen(exportText:text,book:book,valid:{ [weak self] in
+            guard let self, self.profileData == expected, let record = self.currentRecord() else { return false }
+            return record.ouProfileData == expected
+        },imported:{ [weak self] next in
+            guard let self, self.valid(), self.profileData == expected else { return }
+            if self.persistProfiles(next) { self.reportText = "Импортировано профилей: "+String(next.entries.count-book.entries.count); self.render() }
+        })
+        navigationController?.pushViewController(screen,animated:true)
     }
     private func config() -> URLSessionConfiguration {
         let cfg = URLSessionConfiguration.ephemeral
@@ -4320,7 +4378,9 @@ private final class GoldgramOUChatScreen: UIViewController {
         guard valid(), let book = profileBook, currentRecord()?.ouProfileData == profileData, let key = credential.read(), let selected, let model = models.first(where: { $0.id == selected }) else { render(); return }
         let text = question.text.trimmingCharacters(in:.whitespacesAndNewlines)
         guard let body = GoldgramOUProtocol.payload(model:selected,history:history,question:text,prompt:book.current?.prompt) else { reportText = "Введите вопрос до 8000 байт или сократите диалог"; render(); return }
-        if book.active == nil, let raw = String(data:body,encoding:.utf8), core.maySkipConfirmation(document:GoldgramPersonalChatRules.Document.requiresConfirmation(raw)) {
+        let document = String(data:body,encoding:.utf8).map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? true
+        let skip = book.current.map { profileApproved($0,model:selected,document:document) } ?? coreStore.read().maySkipConfirmation(document:document)
+        if skip && !document {
             stream(key:key,model:model,body:body,text:text); return
         }
         let expected = profileData
@@ -4402,6 +4462,91 @@ private final class GoldgramOUProfileEditor: UIViewController {
         let callback = save, snapshot = next
         nav.popViewController(animated:false)
         DispatchQueue.main.async { callback(snapshot) }
+    }
+}
+
+private final class GoldgramOUProfileTransferScreen: UIViewController, UIDocumentPickerDelegate {
+    private let exportText: String?
+    private let book: GoldgramOUProfiles
+    private let valid: () -> Bool
+    private let imported: (GoldgramOUProfiles) -> Void
+    private let editor = UITextView()
+    private let info = UILabel()
+    private let fileButton = UIButton(type:.system)
+    init(exportText: String?, book: GoldgramOUProfiles, valid: @escaping () -> Bool, imported: @escaping (GoldgramOUProfiles) -> Void) {
+        self.exportText = exportText; self.book = book; self.valid = valid; self.imported = imported
+        super.init(nibName:nil,bundle:nil)
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func viewDidLoad() {
+        super.viewDidLoad(); view.backgroundColor = .systemGroupedBackground
+        title = exportText == nil ? "Импорт профилей OU" : "Экспорт профилей OU"
+        info.numberOfLines = 0; info.font = .preferredFont(forTextStyle:.footnote)
+        info.text = exportText == nil ? "Вставьте JSON или выберите файл. Только названия и промпты, без ключей, моделей и разрешений. До 128 КиБ." : "Только названия и промпты. Проверьте текст перед передачей: промпты могут содержать личные данные."
+        editor.font = .preferredFont(forTextStyle:.body); editor.layer.cornerRadius = 12
+        editor.text = exportText ?? ""; editor.isEditable = exportText == nil
+        editor.autocorrectionType = .no; editor.autocapitalizationType = .none
+        editor.accessibilityLabel = "JSON профилей"
+        let action = UIButton(type:.system)
+        action.setTitle(exportText == nil ? "Проверить и импортировать" : "Копировать JSON",for:.normal)
+        action.addTarget(self,action:#selector(mainAction),for:.touchUpInside)
+        fileButton.setTitle(exportText == nil ? "Выбрать файл" : "Поделиться файлом JSON",for:.normal)
+        fileButton.addTarget(self,action:#selector(fileAction),for:.touchUpInside)
+        let stack = UIStackView(arrangedSubviews:[info,editor,fileButton,action]); stack.axis = .vertical; stack.spacing = 12; stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor,constant:12),
+                                     stack.leadingAnchor.constraint(equalTo:view.safeAreaLayoutGuide.leadingAnchor,constant:12),
+                                     stack.trailingAnchor.constraint(equalTo:view.safeAreaLayoutGuide.trailingAnchor,constant:-12)])
+        if #available(iOS 15.0, *) { stack.bottomAnchor.constraint(equalTo:view.keyboardLayoutGuide.topAnchor,constant:-12).isActive = true }
+        else { stack.bottomAnchor.constraint(equalTo:view.safeAreaLayoutGuide.bottomAnchor,constant:-12).isActive = true }
+    }
+    private func available() -> Bool {
+        UIApplication.shared.applicationState == .active && navigationController?.topViewController === self && valid()
+    }
+    @objc private func mainAction() {
+        guard available(), presentedViewController == nil else { return }
+        if let exportText { UIPasteboard.general.string = exportText; info.text = "JSON скопирован."; return }
+        guard let items = GoldgramOUProfiles.parseTransfer(editor.text ?? ""), let next = book.importing(items) else { info.text = "Неверный формат JSON, размер или лимит библиотеки. Ничего не изменено."; return }
+        editor.resignFirstResponder()
+        let names = next.entries.dropFirst(book.entries.count).prefix(10).map { $0.title }.joined(separator:"\n")
+        let alert = UIAlertController(title:"Добавить "+String(items.count)+" профилей?",message:names+(items.count > 10 ? "\n…" : "")+"\nСуществующие профили и активный профиль не изменятся. Повторяющиеся имена получают суффикс.",preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Импортировать",style:.default) { [weak self] _ in
+            guard let self, self.available(), let nav = self.navigationController else { return }
+            let callback = self.imported
+            nav.popViewController(animated:false)
+            DispatchQueue.main.async { callback(next) }
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
+    @objc private func fileAction() {
+        guard available(), presentedViewController == nil else { return }
+        editor.resignFirstResponder()
+        if let exportText {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Goldgram-OU-profiles-"+UUID().uuidString+".json")
+            do { try Data(exportText.utf8).write(to:url,options:[.atomic,.completeFileProtection]) }
+            catch { info.text = "Не удалось создать файл."; return }
+            let share = UIActivityViewController(activityItems:[url],applicationActivities:nil)
+            share.completionWithItemsHandler = { _,_,_,_ in try? FileManager.default.removeItem(at:url) }
+            if let popover = share.popoverPresentationController { popover.sourceView = fileButton; popover.sourceRect = fileButton.bounds }
+            present(share,animated:true)
+        } else {
+            if #available(iOS 14.0, *) {
+                let picker = UIDocumentPickerViewController(forOpeningContentTypes:[.json,.plainText],asCopy:true)
+                picker.delegate = self; picker.allowsMultipleSelection = false; present(picker,animated:true)
+            } else { info.text = "Вставьте JSON вручную." }
+        }
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard exportText == nil, available(), urls.count == 1, let url = urls.first else { return }
+        let granted = url.startAccessingSecurityScopedResource()
+        defer { if granted { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let handle = try FileHandle(forReadingFrom:url)
+            defer { try? handle.close() }
+            guard let data = try handle.read(upToCount:GoldgramOUProfiles.maxBytes+1), data.count <= GoldgramOUProfiles.maxBytes,
+                  let text = String(data:data,encoding:.utf8) else { info.text = "Файл слишком большой или не UTF-8."; return }
+            editor.text = text; info.text = "Файл прочитан. Проверьте и подтвердите импорт."
+        } catch { info.text = "Не удалось прочитать файл." }
     }
 }
 

@@ -1062,6 +1062,7 @@ assert 'self.' not in ou_deinit_code
 
 # OU 2.0 core: exercise the exact Codable state and refresh policy.
 ou_core = s.split("// BEGIN GOLDGRAM_OU_CORE_V2\n",1)[1].split("// END GOLDGRAM_OU_CORE_V2",1)[0]
+ou_profiles_for_core = s.split("// BEGIN GOLDGRAM_OU_PROFILES_V1\n",1)[1].split("// END GOLDGRAM_OU_PROFILES_V1",1)[0]
 ou_core_fixture = r'''
 var state = GoldgramOUCore()
 precondition(state.interval == 5 && state.autoBalance && !state.directSend)
@@ -1090,7 +1091,11 @@ precondition(restored.acceptCatalogue([second],now:2000) && restored.selectedMod
 precondition(!restored.acceptCatalogue([second,second],now:2001) && restored.catalogue?.models.count == 1)
 precondition(!restored.acceptBalance(-1,now:2001) && restored.balance?.usd == 4.5)
 precondition(restored.acceptBalance(4.0,now:2001) && restored.selectedModel == "model-a")
+let approvedID = UUID()
+restored.profileApprovals = [approvedID.uuidString:.init(revision:approvedID,model:"model-a")]
+precondition(GoldgramOUCore.decode(restored.encode()) == restored)
 restored.resetCredentialScope()
+precondition(restored.profileApprovals == nil)
 precondition(restored.selectedModel == "model-a" && restored.catalogue == nil && restored.balance == nil && !restored.directSend)
 restored.interval = 2
 precondition(restored.encode() == nil)
@@ -1100,7 +1105,7 @@ print("OpenUncensored core v2 functional fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp)/"main.swift"
-    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_core+ou_core_fixture)
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_core+ou_profiles_for_core+ou_core_fixture)
     subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-core-test")],check=True,timeout=90)
     subprocess.run([str(path.parent/"ou-core-test")],check=True,timeout=30)
 
@@ -1127,6 +1132,30 @@ let decoded = try! JSONSerialization.jsonObject(with:request) as! [String:Any]
 let messages = decoded["messages"] as! [[String:String]]
 precondition(messages.count == 2 && messages[0] == ["role":"system","content":"Be concise"] && messages[1]["role"] == "user")
 precondition(GoldgramOUProtocol.payload(model:"model-a",history:[],question:"Hello",prompt:String(repeating:"x",count:3201)) == nil)
+var transferBook = GoldgramOUProfiles()
+let original = GoldgramOUProfiles.Entry(title:"Work",prompt:"Be concise",model:"model-a",favorite:true)
+precondition(transferBook.save(original)); transferBook.active = original.id
+let approval = GoldgramOUApproval(revision:original.approvalRevision,model:"model-a")
+precondition(approval.matches(revision:original.approvalRevision,model:"model-a",document:false))
+precondition(!approval.matches(revision:original.approvalRevision,model:"model-a",document:true))
+precondition(!approval.matches(revision:original.approvalRevision,model:"model-b",document:false))
+var changed = original; changed.title = "Renamed"; precondition(transferBook.save(changed))
+precondition(transferBook.current?.approvalRevision == original.approvalRevision)
+changed.prompt = "New prompt"; precondition(transferBook.save(changed))
+precondition(transferBook.current?.approvalRevision != original.approvalRevision)
+precondition(!approval.matches(revision:transferBook.current!.approvalRevision,model:"model-a",document:false))
+let exported = transferBook.exportPrompts()!
+precondition(!exported.contains("model-a") && !exported.contains(original.id.uuidString) && !exported.contains("revision"))
+let items = GoldgramOUProfiles.parseTransfer(exported)!
+precondition(items.count == 1 && items[0].prompt == "New prompt")
+let imported = transferBook.importing(items)!
+precondition(imported.entries.count == 2 && imported.current == transferBook.current)
+precondition(imported.entries.last?.title == "Renamed (2)" && imported.entries.last?.model == nil && imported.entries.last?.id != original.id)
+precondition(GoldgramOUProfiles.parseTransfer(exported.replacingOccurrences(of:"goldgram-ou-profiles",with:"wrong")) == nil)
+precondition(GoldgramOUProfiles.parseTransfer(String(repeating:"x",count:GoldgramOUProfiles.maxBytes+1)) == nil)
+precondition(transferBook.importing([.init(title:"",prompt:"bad")]) == nil)
+precondition(transferBook.importing(Array(repeating:items[0],count:64)) == nil)
+precondition(GoldgramOUProfiles.read(imported.encode()) == imported)
 print("OU profiles functional fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1134,3 +1163,11 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_profiles+ou_profiles_fixture)
     subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-profile-test")],check=True,timeout=90)
     subprocess.run([str(path.parent/"ou-profile-test")],check=True,timeout=30)
+
+# OU 2.1b: separate local transfer and per-profile paid confirmation.
+assert 'profileApprovals = nil' in s and 'approvalRevision' in s
+assert 'coreStore.read().profileApprovals?' in ou_screen and 'if skip && !document' in ou_screen
+assert 'currentRecord()?.ouProfileData == expected' in ou_screen and 'credential.read() == key' in ou_screen
+assert 'UIDocumentPickerViewController(forOpeningContentTypes:[.json,.plainText],asCopy:true)' in ou_screen
+assert 'book.importing(items)' in ou_screen and 'read(upToCount:GoldgramOUProfiles.maxBytes+1)' in ou_screen
+assert 'share.completionWithItemsHandler' in ou_screen and 'profileApprovals = nil' in ou_screen
