@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## AI Commander Personal AI 5.2.1 — #335 candidate (2026-12-03)
+- Native optional per-thread webSearchEnabled (default off) and per-book webDirectSend (default confirmation; explicit independent opt-in, revocable). No destructive history migration. Flash-only, manually initiated; no stored memory or document fragments in web requests. Native web mode forces actual SSE, extracts bounded validated URL citations from terminal delta.annotations; no raw server tools or reasoning retained or re-injected. Ordinary SSE limits unchanged; web frame 512 KiB/total 2 MiB, answer 64 KiB. Existing finance, lease, cancellation, account, endpoint and history limits unchanged. CI/device pending. #334 superseded due status string syntax defect.
+
 ## AI Commander Personal AI 5.2 — #332 candidate (2026-12-03)
 - Native one-shot Flash-only web search + URL reading via existing chat/completions endpoint, non-streaming first stage, forced confirmation, local memory omitted and document marker denied. No arbitrary worker tools, no automatic Telegram context or silent model change. Optional bounded provider URL citations in history, no raw tool results, no tool metadata re-injection. Existing lease, quota, cancellation, finance and payload limits retained. Live search event rendering and Pro Responses API deferred; actual provider/device tests pending.
 
