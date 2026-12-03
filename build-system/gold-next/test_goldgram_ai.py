@@ -1048,3 +1048,10 @@ assert 'GoldgramAI.OpenUncensored.v1' in s and 'GoldgramAI.DeepSeek.v1' in s
 assert 'GoldgramOUProtocol.completionURL' in plugins and 'GoldgramOUProtocol.modelsURL,key:nil' in plugins
 assert 'GoldgramSSETransport(providerName:"OpenUncensored",update:' in plugins and 'GoldgramOUProtocol.creditsURL,key:key' in plugins
 assert 'GoldgramOUChatScreen' in plugins and 'self.credential.read() == key' in plugins
+
+# #337: UIKit deinit is nonisolated under Swift 6; release the residual lease on MainActor.
+ou_screen = plugins.split("private final class GoldgramOUChatScreen:",1)[1].split("private final class GoldgramPersonalChatScreen:",1)[0]
+ou_deinit = ou_screen.split("    deinit {",1)[1].split("    @objc private func backgrounded()",1)[0]
+assert 'Task { @MainActor in\n                GoldgramPluginRun.releaseUpdateLease(lease)' in ou_deinit
+assert 'session?.invalidateAndCancel()' in ou_deinit
+assert 'self.' not in ou_deinit

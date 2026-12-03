@@ -3911,7 +3911,16 @@ private final class GoldgramOUChatScreen: UIViewController {
         super.viewDidDisappear(animated)
         if navigationController?.topViewController !== self || isBeingDismissed || navigationController?.isBeingDismissed == true { cancel() }
     }
-    deinit { NotificationCenter.default.removeObserver(self); session?.invalidateAndCancel(); if let lease { GoldgramPluginRun.releaseUpdateLease(lease) } }
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        session?.invalidateAndCancel()
+        // UIViewController deinit is nonisolated. Capture only the remaining lease, not self.
+        if let lease {
+            Task { @MainActor in
+                GoldgramPluginRun.releaseUpdateLease(lease)
+            }
+        }
+    }
     @objc private func backgrounded() { cancel() }
     @objc private func registryChanged(_ note: Notification) {
         guard note.object as? String == account else { return }
