@@ -267,7 +267,8 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text("import Foundation\nimport CoreFoundation\n"+usage_policy+fixture)
     subprocess.run(["swift",str(path)],check=True)
 assert 'allowBalance: true, completion: diagnosticNetworkCallback(callback)' in plugins
-assert 'if route != .balance {' in s
+assert 'if route != .balance && !isWeb {' in s
+assert 'let isWeb = conversation && webSearch && route == .completion' in s
 assert 'usageStart = nil' in s and 'if route == .completion { self.beginUsage() }' in s
 
 # Finance V2: pure Foundation pricing/aggregation fixture.
