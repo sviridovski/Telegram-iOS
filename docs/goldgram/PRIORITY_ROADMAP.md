@@ -16,6 +16,10 @@ Stage A #322 accepted; Stage B #323 native chat implemented, CI/device pending. 
 
 **Historical engine priority (2026-11-25; superseded by SQLite P0).** Finish and stabilize a powerful, reusable plugin platform BEFORE resuming optional standalone plugin features or unrelated native Goldgram enhancements. AI Command Center 2.1.8 is the first reference/acceptance plugin, not the architecture's special case. Critical bug, security, privacy, compatibility and CI fixes remain permitted during this phase. Do not treat this roadmap as implemented functionality.
 
+## Current 03.12.2026 — OU 2.x integration (approved)
+- #338 SUCCESS, exact c310bb3ed39c83704e35ab510e7bf56fe412f794; #339 core 2.0a da7699ea6de26cb4e1e1e95dc8f969ddd8ea0eb5 CI in_progress. First safe increment only; see [OU_INTEGRATION_ROADMAP.md](./OU_INTEGRATION_ROADMAP.md) for matrix, scope and acceptance gates.
+- P0 absolute; Archive Reliability 2.0 foreground sync/inline refresh next after core validation before broad 2.1–2.5. OU stages: core adapter → profiles → Personal AI → Telegram → finance/UI → stability; each independently tested. No unapproved DeepSeek feature work.
+
 ## Stage A — engine first
 1. Verify #269 on iPhone with the unchanged imported original AI Commander: plugin-declared 57 settings, eight standard and three custom profiles, model selection, prompts, seven menu actions, draggable AI button, account-specific settings and actual DeepSeek request. Copy a news item/comment into the composer, tap AI, use the plugin-selected profile/model/prompt, preview and insert the answer in the original draft. Manual sending only.
 2. Build a reusable, versioned GGAPI compatibility layer and GoldAPI; inventory methods, signatures, capabilities and permissions, test real plugins, document supported and unsupported behavior. No fake grants, successful no-op claims, or unconditional promise of full Ghostgram compatibility.
