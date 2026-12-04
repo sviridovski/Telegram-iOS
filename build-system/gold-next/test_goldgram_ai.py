@@ -1360,6 +1360,32 @@ precondition(forkFull.fork(source:forkFull.current!.id,keeping:1,now:now) == nil
 var forkBig = GoldgramOUDialogs()
 for _ in 0..<5 { forkBig = forkBig.appending(scope:scope,question:"Q",answer:String(repeating:"a",count:65536),now:now)! }
 precondition(forkBig.fork(source:forkBig.current!.id,keeping:5,now:now) == nil)
+var curated = GoldgramOUMemory()
+precondition(curated.valid && curated.includedCount == 0 && curated.promptSuffix() == "")
+curated.notes = [.init(text:"LocalOnly"),.init(text:"SelectedFact",included:true)]
+precondition(curated.valid && curated.promptSuffix() == "")
+curated.enabled = true
+precondition(curated.includedCount == 1 && curated.promptSuffix()!.contains("SelectedFact") && !curated.promptSuffix()!.contains("LocalOnly"))
+let withMemory = first.settingMemory(curated,source:first.current!.id,now:now)!
+precondition(withMemory.current?.memory == curated && withMemory.current?.turns == first.current?.turns)
+precondition(GoldgramOUDialogs.read(withMemory.encode()) == withMemory && GoldgramOUDialogs.read(first.encode())?.current?.memory == nil)
+precondition(withMemory.appending(scope:scope,question:"Again",answer:"OK",now:now)?.current?.memory == curated)
+precondition(withMemory.fork(source:withMemory.current!.id,keeping:1,now:now)?.current?.memory == nil)
+precondition(withMemory.settingMemory(curated,source:UUID(),now:now) == nil)
+precondition(withMemory.settingMemory(GoldgramOUMemory(),source:withMemory.current!.id,now:now)?.current?.memory == nil)
+let memBody = GoldgramOUProtocol.payload(model:"model-a",history:[],question:"Q",memory:curated)!
+let memRows = (try! JSONSerialization.jsonObject(with:memBody) as! [String:Any])["messages"] as! [[String:String]]
+precondition(memRows.count == 2 && memRows.first?["role"] == "system" && memRows.first?["content"]?.contains("SelectedFact") == true && memRows.first?["content"]?.contains("LocalOnly") == false)
+precondition(GoldgramOUProtocol.payload(model:"model-a",history:[],question:"Q",task:"Telegram",memory:curated) == nil)
+curated.enabled = false
+let offBody = GoldgramOUProtocol.payload(model:"model-a",history:[],question:"Q",memory:curated)!
+precondition((try! JSONSerialization.jsonObject(with:offBody) as! [String:Any])["messages"] as! [[String:String]] == [["role":"user","content":"Q"]])
+curated.notes = [.init(text:String(repeating:"x",count:1001),included:true)]
+precondition(!curated.valid && GoldgramOUProtocol.payload(model:"model-a",history:[],question:"Q",memory:curated) == nil)
+curated.notes = Array(repeating:.init(text:String(repeating:"a",count:1000),included:true),count:6)
+precondition(!curated.valid)
+curated.notes = Array(repeating:.init(text:"a"),count:21)
+precondition(!curated.valid)
 print("OU dialogue persistence fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1418,3 +1444,14 @@ ou_fork_ui = ou_screen.split('    private func forkDialog(',1)[1].split('    pri
 assert 'localSnapshot(expected)' in ou_fork_ui and 'profileData == expectedProfile' in ou_fork_ui
 assert 'pendingQuestion.isEmpty, partial.isEmpty' in ou_fork_ui and 'persistDialogs(next)' in ou_fork_ui
 assert 'question.text = draft' in ou_fork_ui and 'sendOrStop' not in ou_fork_ui and 'stream(' not in ou_fork_ui
+
+# OU 2.2e: per-dialogue native notes; external inclusion always requires confirmation.
+assert 'struct GoldgramOUMemory: Codable, Equatable' in ou
+assert 'guard memory == nil || task == nil' in ou and 'notes.filter(\.included)' in ou
+assert 'var memory: GoldgramOUMemory?' in ou_dialogs and 'func settingMemory(' in ou_dialogs
+assert 'memory:memory)' in ou_screen and 'if skip && !document && !memoryIncluded' in ou_screen
+assert 'GoldgramPersonalMemoryScreen(memory:editorMemory,ouStyle:true' in ou_screen
+ou_mem_ui = ou_screen.split('    @objc private func openOUMemory()',1)[1].split('    @objc private func openCoreSettings()',1)[0]
+assert 'record.ouDialogData == expected' in ou_mem_ui and 'record.ouProfileData == expectedProfile' in ou_mem_ui
+assert 'GoldgramPluginRun.reserve' in ou_mem_ui and 'record.ouDialogData = data' in ou_mem_ui and 'self.store.put(record)' in ou_mem_ui
+assert 'stream(' not in ou_mem_ui and 'sendOrStop' not in ou_mem_ui

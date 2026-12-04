@@ -3919,6 +3919,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     }
     private let historyButton = UIButton(type:.system)
     private let chatHistoryButton = UIButton(type:.system)
+    private let memoryButton = UIButton(type:.system)
     private var partial = ""
     private var pendingQuestion = ""
     private var reportText = "Введите API-ключ"
@@ -4000,10 +4001,11 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         GoldgramOUAppearance.editor(question); question.accessibilityLabel = "Вопрос OpenUncensored"
         question.heightAnchor.constraint(equalToConstant:84).isActive = true
         let accent = GoldgramOUAppearance.accent
-        for button in [chatProfileButton,chatModelButton,contextButton,copyButton,templateButton,chatSettingsButton,chatHistoryButton,clearButton,sendButton] { GoldgramOUAppearance.button(button) }
+        for button in [chatProfileButton,chatModelButton,contextButton,copyButton,templateButton,chatSettingsButton,chatHistoryButton,memoryButton,clearButton,sendButton] { GoldgramOUAppearance.button(button) }
         chatProfileButton.addTarget(self,action:#selector(chooseProfile),for:.touchUpInside)
         chatModelButton.addTarget(self,action:#selector(chooseModel),for:.touchUpInside)
         contextButton.addTarget(self,action:#selector(chooseContext),for:.touchUpInside)
+        memoryButton.setTitle("Память",for:.normal); memoryButton.addTarget(self,action:#selector(openOUMemory),for:.touchUpInside)
         copyButton.setTitle("Копировать",for:.normal); copyButton.addTarget(self,action:#selector(copyLatest),for:.touchUpInside)
         templateButton.setTitle("Шаблоны",for:.normal); templateButton.addTarget(self,action:#selector(showTemplates),for:.touchUpInside)
         chatSettingsButton.setTitle("Настройки",for:.normal); chatSettingsButton.addTarget(self,action:#selector(openCoreSettings),for:.touchUpInside)
@@ -4070,7 +4072,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         let composer = UIStackView(arrangedSubviews:[question,sendButton]); composer.spacing = 8; composer.alignment = .center
         sendButton.setContentHuggingPriority(.required,for:.horizontal)
         chatPanel.axis = .vertical; chatPanel.spacing = 8
-        let dialogActions = UIStackView(arrangedSubviews:[clearButton,chatHistoryButton]); dialogActions.distribution = .fillEqually
+        let dialogActions = UIStackView(arrangedSubviews:[clearButton,chatHistoryButton,memoryButton]); dialogActions.distribution = .fillEqually
         let chatHeader = UIStackView(arrangedSubviews:[chatProfileButton,chatModelButton,contextButton])
         chatHeader.axis = .vertical; chatHeader.spacing = 0
         chatHeader.backgroundColor = GoldgramOUAppearance.panel; chatHeader.layer.cornerRadius = 12
@@ -4147,6 +4149,9 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         clearButton.isEnabled = ready && !busy && dialogBook != nil
         historyButton.isEnabled = ready && !busy && dialogBook != nil
         chatHistoryButton.isEnabled = historyButton.isEnabled
+        let memory = dialogBook?.current?.memory
+        memoryButton.setTitle("Память"+(memory.map { " · "+String($0.notes.count) } ?? ""),for:.normal)
+        memoryButton.isEnabled = ready && !busy && compatibleDialog && dialogBook?.current != nil
         question.isEditable = ready && !busy && compatibleDialog
         sendButton.isEnabled = busy || (ready && hasKey && selectedAvailable && profileBook != nil && compatibleDialog)
         sendButton.setTitle(busy ? "Стоп" : "Отправить",for:.normal)
@@ -4732,6 +4737,43 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         }
         navigationController?.pushViewController(screen,animated:true)
     }
+    @objc private func openOUMemory() {
+        if metadataBusy { release() }
+        guard token == nil, compatibleDialog, localSnapshot(dialogData), let dialog = dialogBook?.current else { return }
+        let expected = dialogData, expectedProfile = profileData, expectedModel = coreStore.read().selectedModel
+        let saved = dialog.memory ?? GoldgramOUMemory()
+        let editorMemory = GoldgramPersonalChatRules.Memory(enabled:saved.enabled,notes:saved.notes.map {
+            .init(text:$0.text,included:$0.included)
+        })
+        let valid: () -> Bool = { [weak self] in
+            guard let self, UIApplication.shared.applicationState == .active, self.token == nil,
+                  self.navigationController?.topViewController is GoldgramPersonalMemoryScreen,
+                  self.dialogData == expected, self.profileData == expectedProfile,
+                  self.dialogBook?.active == dialog.id, self.scope == dialog.scope,
+                  self.coreStore.read().selectedModel == expectedModel,
+                  let record = self.currentRecord() else { return false }
+            return record.ouDialogData == expected && record.ouProfileData == expectedProfile
+        }
+        let screen = GoldgramPersonalMemoryScreen(memory:editorMemory,ouStyle:true,valid:valid) { [weak self] edited in
+            guard let self, valid(), edited.valid,
+                  let acquired = GoldgramPluginRun.reserve(account:self.account,id:self.id) else { return false }
+            defer { GoldgramPluginRun.releaseUpdateLease(acquired) }
+            let memory = GoldgramOUMemory(enabled:edited.enabled,notes:edited.notes.map {
+                .init(text:$0.text,included:$0.included)
+            })
+            guard valid(), var record = self.currentRecord(), record.ouDialogData == expected,
+                  record.ouProfileData == expectedProfile,
+                  let next = self.dialogBook?.settingMemory(memory,source:dialog.id,now:Date()),
+                  let data = next.encode() else { return false }
+            record.ouDialogData = data
+            guard self.store.put(record) else { return false }
+            self.dialogBook = next; self.dialogData = data
+            self.reportText = "Память этого диалога OU сохранена."
+            self.render()
+            return true
+        }
+        navigationController?.pushViewController(screen,animated:true)
+    }
     @objc private func openCoreSettings() {
         if metadataBusy { release() }
         guard token == nil, valid() else { return }
@@ -4805,15 +4847,17 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         core = coreStore.read()
         guard compatibleDialog, self.scope == scope else { render(); return }
         let text = question.text.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard let body = GoldgramOUProtocol.payload(model:selected,history:dialogs.current?.context(limit:core.contextLimit) ?? [],question:text,prompt:book.current?.prompt,style:core.responseStyle) else { reportText = "Введите вопрос до 8000 байт или сократите диалог"; render(); return }
+        let memory = dialogs.current?.memory
+        let memoryIncluded = (memory?.includedCount ?? 0) > 0
+        guard let body = GoldgramOUProtocol.payload(model:selected,history:dialogs.current?.context(limit:core.contextLimit) ?? [],question:text,prompt:book.current?.prompt,style:core.responseStyle,memory:memory) else { reportText = "Введите вопрос до 8000 байт или сократите диалог"; render(); return }
         guard dialogs.appending(scope:scope,question:text,answer:"…",now:Date()) != nil else { reportText = "Лимит истории OU. Удалите ненужный диалог или начните новый."; render(); return }
         let document = String(data:body,encoding:.utf8).map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? true
         let skip = book.current.map { profileApproved($0,model:selected,document:document) } ?? coreStore.read().maySkipConfirmation(document:document)
-        if skip && !document {
+        if skip && !document && !memoryIncluded {
             stream(key:key,model:model,body:body,text:text); return
         }
         let expected = profileData, expectedDialogs = dialogData, expectedStyle = core.responseStyle, expectedContext = core.contextLimit
-        let alert = UIAlertController(title:"Отправить в OpenUncensored?",message:"Модель: "+selected+"\nПрофиль: "+profileName+"\nМакс. токенов: "+String(core.style.maxTokens)+"\nПромпт профиля, настройки стиля (если сохранены), вопрос и до "+String(core.contextLimit)+" пар только этого диалога (в пределах 28 КБ текста) будут отправлены OpenUncensored и обслуживающему модель провайдеру. Запрос платный. Не передавайте конфиденциальные данные.",preferredStyle:.alert)
+        let alert = UIAlertController(title:"Отправить в OpenUncensored?",message:"Модель: "+selected+"\nПрофиль: "+profileName+"\nМакс. токенов: "+String(core.style.maxTokens)+"\nПромпт профиля, настройки стиля (если сохранены), вопрос и до "+String(core.contextLimit)+" пар только этого диалога (в пределах 28 КБ текста) будут отправлены OpenUncensored и обслуживающему модель провайдеру. Запрос платный. Не передавайте конфиденциальные данные."+(memoryIncluded ? "\n\nДополнительно будут переданы выбранные заметки памяти (\(memory?.includedCount ?? 0)). Для памяти подтверждение обязательно каждый раз." : ""),preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Отправить",style:.default) { [weak self] _ in
             guard let self, self.valid(), self.credential.read() == key, self.selected == selected, self.profileData == expected, self.dialogData == expectedDialogs,
                   self.scope == scope, self.coreStore.read().responseStyle == expectedStyle, self.coreStore.read().contextLimit == expectedContext, let current = self.currentRecord(), current.ouProfileData == expected, current.ouDialogData == expectedDialogs else { return }
@@ -6320,16 +6364,18 @@ private final class GoldgramPersonalHistoryScreen: UITableViewController, UISear
 private final class GoldgramPersonalMemoryScreen: UITableViewController {
     private typealias Rules = GoldgramPersonalChatRules
     private var memory: Rules.Memory
+    private let ouStyle: Bool
     private let valid: () -> Bool
     private let onSave: (Rules.Memory) -> Bool
 
-    init(memory: GoldgramPersonalChatRules.Memory, valid: @escaping () -> Bool, onSave: @escaping (GoldgramPersonalChatRules.Memory) -> Bool) {
-        self.memory = memory; self.valid = valid; self.onSave = onSave
+    init(memory: GoldgramPersonalChatRules.Memory, ouStyle: Bool = false, valid: @escaping () -> Bool, onSave: @escaping (GoldgramPersonalChatRules.Memory) -> Bool) {
+        self.memory = memory; self.ouStyle = ouStyle; self.valid = valid; self.onSave = onSave
         super.init(style:.insetGrouped)
     }
     required init?(coder: NSCoder) { return nil }
     override func viewDidLoad() {
-        super.viewDidLoad(); title = "Память диалога"
+        super.viewDidLoad(); title = ouStyle ? "Память OU" : "Память диалога"
+        if ouStyle { view.tintColor = GoldgramOUAppearance.accent; tableView.backgroundColor = GoldgramOUAppearance.canvas }
         tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 70
         navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Сохранить",style:.done,target:self,action:#selector(saveMemory))
         NotificationCenter.default.addObserver(self,selector:#selector(checkScope),name:UIApplication.didBecomeActiveNotification,object:nil)
@@ -6360,17 +6406,20 @@ private final class GoldgramPersonalMemoryScreen: UITableViewController {
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         if section == 0 {
+            if ouStyle { return "Память принадлежит только этому диалогу OU. Новые заметки локальные. Выберите заметки и включите передачу; каждый платный запрос с памятью требует отдельного подтверждения, даже при 0 пар истории. Ветки не наследуют заметки. Назад — отмена." }
             return "Память принадлежит только этому диалогу. Без включения передачи заметки остаются локальными. При включении выбранные заметки добавляются в каждый ручной запрос, даже при 0 предыдущих пар. Если повторные подтверждения выключены, отдельного окна не будет. Сохраните изменения; назад — отмена."
         }
+        if ouStyle { return "До 20 заметок, 1000 байт на заметку и 6000 байт текста в JSON. Нажмите для редактирования, выбора передачи или удаления. Не добавляйте ключи и секреты. Удаление не отзывает данные у OpenUncensored и обслуживающего провайдера." }
         return "До 20 заметок, 1000 байт на заметку и 6000 байт текста в JSON. Нажмите заметку для редактирования, выбора передачи или удаления. Не добавляйте пароли и секреты. Удаление не отзывает данные у DeepSeek."
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style:.subtitle,reuseIdentifier:nil)
+        if ouStyle { cell.backgroundColor = GoldgramOUAppearance.panel }
         cell.textLabel?.numberOfLines = 0; cell.detailTextLabel?.numberOfLines = 0
         if indexPath.section == 0 {
             switch indexPath.row {
             case 0:
-                cell.textLabel?.text = "Использовать память в DeepSeek"
+                cell.textLabel?.text = ouStyle ? "Использовать память в OU" : "Использовать память в DeepSeek"
                 cell.detailTextLabel?.text = memory.enabled ? "Включено · \(memory.includedCount) заметок" : "Выключено · только локально"
                 cell.accessoryType = memory.enabled ? .checkmark : .none
             case 1:
@@ -6393,7 +6442,7 @@ private final class GoldgramPersonalMemoryScreen: UITableViewController {
             switch indexPath.row {
             case 0:
                 if memory.enabled { memory.enabled = false; tableView.reloadData(); return }
-                let alert = UIAlertController(title:"Разрешить передачу памяти?",message:"Выбранные заметки этого диалога будут добавляться к ручным запросам и повторной генерации DeepSeek. Это относится и к режиму без повторных подтверждений. Отключение остановит дальнейшую передачу, но не удалит данные у провайдера.",preferredStyle:.alert)
+                let alert = UIAlertController(title:"Разрешить передачу памяти?",message:ouStyle ? "Выбранные заметки этого диалога могут передаваться OpenUncensored и обслуживающему модель провайдеру только после отдельного подтверждения каждого запроса. Отключение остановит дальнейшую передачу, но не удалит уже переданные данные." : "Выбранные заметки этого диалога будут добавляться к ручным запросам и повторной генерации DeepSeek. Это относится и к режиму без повторных подтверждений. Отключение остановит дальнейшую передачу, но не удалит данные у провайдера.",preferredStyle:.alert)
                 alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in
                     guard let self, self.valid() else { return }
                     self.memory.enabled = true; self.tableView.reloadData()
@@ -6442,6 +6491,7 @@ private final class GoldgramPersonalMemoryScreen: UITableViewController {
             if let index {
                 guard next.notes.indices.contains(index) else { return }
                 next.notes[index].text = text
+                if self.ouStyle { next.notes[index].included = false }
             } else {
                 // A new note is local-only until individually selected.
                 next.notes.append(.init(text:text,included:false))
