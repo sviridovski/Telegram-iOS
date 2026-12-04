@@ -860,6 +860,22 @@ struct GoldgramOUDialogs: Codable, Equatable {
         }
         return next.encode() == nil ? nil : next
     }
+    // Copy only completed pairs from the active OU dialogue; never mutate the original.
+    func fork(source: UUID, keeping count: Int, now: Date) -> Self? {
+        guard valid, let original = current, original.id == source,
+              count >= 0, count <= original.turns.count, dialogs.count < Self.maxDialogs,
+              now.timeIntervalSince1970.isFinite else { return nil }
+        var next = self
+        if count == 0 {
+            next.active = nil
+        } else {
+            var title = "Ветка · " + original.title
+            while title.utf16.count > 80 || title.utf8.count > 320 { title.removeLast() }
+            let branch = Dialog(scope:original.scope,title:title,updated:now,turns:Array(original.turns.prefix(count)))
+            next.dialogs.append(branch); next.active = branch.id
+        }
+        return next.encode() == nil ? nil : next
+    }
     mutating func remove(_ id: UUID) {
         dialogs.removeAll { $0.id == id }
         if active == id { active = nil }

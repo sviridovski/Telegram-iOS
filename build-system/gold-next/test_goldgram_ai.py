@@ -1340,6 +1340,26 @@ let trimmedRows = (try! JSONSerialization.jsonObject(with:trimmed) as! [String:A
 precondition(trimmed.count <= 48000 && trimmedRows.count < 122 && trimmedRows.count % 2 == 0)
 precondition(trimmedRows.first?["role"] == "system" && trimmedRows.last?["content"] == "Last")
 precondition(GoldgramOUProtocol.payload(model:"model-a",history:oversized+[["role":"user","content":"x"],["role":"assistant","content":"y"]],question:"Last") == nil)
+let forkSource = first.appending(scope:scope,question:"Second",answer:"Another",now:now)!
+let forkID = forkSource.current!.id
+let forked = forkSource.fork(source:forkID,keeping:1,now:now)!
+precondition(forked.current?.id != forkID && forked.dialogs.count == 2)
+precondition(forked.current?.scope == scope && forked.current?.turns == first.current?.turns)
+precondition(forked.dialogs.first == forkSource.current && forkSource.dialogs.count == 1)
+precondition(forked.current?.pinned == false && forked.current?.title.hasPrefix("Ветка · ") == true)
+precondition(GoldgramOUDialogs.read(forked.encode()) == forked)
+let redo = forkSource.fork(source:forkID,keeping:0,now:now)!
+precondition(redo.active == nil && redo.dialogs == forkSource.dialogs)
+let repeated = redo.appending(scope:scope,question:"Edited",answer:"New",now:now)!
+precondition(repeated.dialogs.count == 2 && repeated.dialogs.first == forkSource.current)
+precondition(forkSource.fork(source:UUID(),keeping:1,now:now) == nil)
+precondition(forkSource.fork(source:forkID,keeping:-1,now:now) == nil)
+precondition(forkSource.fork(source:forkID,keeping:3,now:now) == nil)
+var forkFull = full; forkFull.active = forkFull.dialogs.first?.id
+precondition(forkFull.fork(source:forkFull.current!.id,keeping:1,now:now) == nil)
+var forkBig = GoldgramOUDialogs()
+for _ in 0..<5 { forkBig = forkBig.appending(scope:scope,question:"Q",answer:String(repeating:"a",count:65536),now:now)! }
+precondition(forkBig.fork(source:forkBig.current!.id,keeping:5,now:now) == nil)
 print("OU dialogue persistence fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1389,3 +1409,12 @@ assert 'GoldgramOUTelegramOptions.eligibleExpiry(expiresAt' in s and 'forcePrevi
 assert 'GoldgramOUJSONTransport' in s and 'GoldgramOUJSONTransport(result:' in plugins
 assert 'if native && mediaOnly { return nil }' in plugins and 'if policy.skip && !forcePreview' in s
 assert 'GoldgramOUTelegramRun' in plugins and 'GoldgramSSETransport(providerName:"OpenUncensored"' in plugins
+
+# OU 2.2d: explicit local dialogue branches and editable retry; never send automatically.
+assert 'func fork(source: UUID, keeping count: Int, now: Date)' in ou_dialogs
+assert 'Array(original.turns.prefix(count))' in ou_dialogs and 'next.active = nil' in ou_dialogs
+assert 'row.saved, token == nil, compatibleDialog' in ou_screen and 'forkDialog(source:source' in ou_screen
+ou_fork_ui = ou_screen.split('    private func forkDialog(',1)[1].split('    private func start()',1)[0]
+assert 'localSnapshot(expected)' in ou_fork_ui and 'profileData == expectedProfile' in ou_fork_ui
+assert 'pendingQuestion.isEmpty, partial.isEmpty' in ou_fork_ui and 'persistDialogs(next)' in ou_fork_ui
+assert 'question.text = draft' in ou_fork_ui and 'sendOrStop' not in ou_fork_ui and 'stream(' not in ou_fork_ui

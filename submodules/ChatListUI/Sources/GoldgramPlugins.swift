@@ -4243,6 +4243,14 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         alert.addAction(UIAlertAction(title:"Копировать исходный текст",style:.default) { [weak self] _ in
             guard let self, self.localSnapshot(expected) else { return }; UIPasteboard.general.string = row.text
         })
+        if row.saved, token == nil, compatibleDialog, let dialog = dialogBook?.current,
+           indexPath.row < dialog.turns.count * 2 {
+            let turnIndex = indexPath.row / 2, source = dialog.id, expectedProfile = profileData
+            let actionTitle = row.user ? "Изменить и повторить в новой ветке" : "Продолжить в новой ветке"
+            alert.addAction(UIAlertAction(title:actionTitle,style:.default) { [weak self] _ in
+                self?.forkDialog(source:source,turnIndex:turnIndex,editQuestion:row.user,expected:expected,expectedProfile:expectedProfile)
+            })
+        }
         if row.user && token == nil && compatibleDialog {
             alert.addAction(UIAlertAction(title:"Вставить в поле вопроса",style:.default) { [weak self] _ in
                 guard let self, self.localSnapshot(expected), self.token == nil, self.compatibleDialog else { return }
@@ -4259,6 +4267,26 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             }
         }
         alert.addAction(UIAlertAction(title:"Закрыть",style:.cancel)); present(alert,animated:true)
+    }
+    private func forkDialog(source: UUID, turnIndex: Int, editQuestion: Bool, expected: Data?, expectedProfile: Data?) {
+        guard token == nil, localSnapshot(expected), profileData == expectedProfile,
+              compatibleDialog, let book = dialogBook, let original = book.current,
+              original.id == source, original.scope == scope,
+              coreStore.read().selectedModel == core.selectedModel,
+              original.turns.indices.contains(turnIndex) else { return }
+        guard (question.text ?? "").isEmpty, pendingQuestion.isEmpty, partial.isEmpty else {
+            reportText = "Сначала сохраните или очистите текущий черновик/несохранённый ответ. Ветка не создана."; render(); return
+        }
+        let count = editQuestion ? turnIndex : turnIndex + 1
+        let draft = editQuestion ? original.turns[turnIndex].question : ""
+        guard let next = book.fork(source:source,keeping:count,now:Date()) else {
+            reportText = "Не удалось создать ветку: лимит истории OU (512 КиБ / 40 диалогов). Исходный диалог сохранён."; render(); return
+        }
+        guard persistDialogs(next) else { render(); return }
+        question.text = draft
+        reportText = editQuestion ? "Исходный диалог сохранён. Измените вопрос и отправьте вручную." : "Ветка создана. Исходный диалог сохранён."
+        render()
+        if editQuestion { question.becomeFirstResponder() }
     }
     private func start() -> UUID? {
         guard token == nil, valid(), let acquired = GoldgramPluginRun.reserve(account:account,id:id) else { reportText = "AI Commander занят или недоступен"; render(); return nil }
