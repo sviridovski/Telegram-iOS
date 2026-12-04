@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## OU per-chat bindings 2.3b — #350 candidate (2026-12-04)
+- Existing native Telegram options gain optional bounded account/plugin-scoped chatBindings (128 keys); explicit local long-press selection of inherited provider, DeepSeek, OU active or pinned profile. Same eligible cloud peer/thread scope for labels and execution; identifiers not sent externally. Missing pinned model/profile fails closed, individual OU requests always confirmed; original manual draft safeguards unchanged. No new DB or protected data access. Local tests passed; CI/device pending.
+
 ## OU balance diagnostics 2.5a — #349 candidate (2026-12-04)
 - Existing provider-scoped core Balance stores optional settled and pending fields, backward-compatible; authoritative signed available balance validated from documented GET /v1/credits, no locally fabricated debits. Explicit stale/safe failure UI, foreground-only one-shot delayed settlement refresh, existing key/account/lease checks and no redirect/no cache policy. No new DB, no periodic background jobs, no changes to Telegram routes or DeepSeek. Local subset checks passed; CI/device and actual balance root cause pending.
 
