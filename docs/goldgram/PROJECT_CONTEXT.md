@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## OU context and native rich interface 2.2b — #343 candidate (2026-12-04)
+- OU protocol and local history extraction share maxContextPairs=60; optional core setting 0...60, legacy read upgrades to 60 and revokes older consent, raising limit revokes again. Existing 28,000 content/48,000 JSON-byte caps, newest complete pairs retained, no storage quota change. Native reusable message cells use DeepSeek's existing rich renderer, bounded cache, copy/reuse locally; OU-only palette and opt-in choice screens preserve default DeepSeek behavior. No additional DB, network routes, timers, provider mixing or automatic sends. iOS/device verification pending.
+
 ## OU native persistent dialogues 2.2a — #342 candidate (2026-12-04)
 - Optional `ouDialogData` on existing protected account/plugin record, native-only Codable v1, 512 KiB / 40 dialogues / 80 completed pairs each; atomic lease + expected-data checks. Exact model/profile UUID/revision scope; mismatches read-only, scope changes detach active, no implicit cross-provider transfer. Stored active, local history management, bounded last 12 pairs for existing OU payload. Completed responses only; quota/error preserves previous records and unsaved response shown in RAM, no automatic retry/eviction. Existing consent/key/token guards retained. No new DB, timers or JS exposure. Full iOS compile/device performance pending.
 
