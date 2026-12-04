@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## OU response preferences and local tools 2.2c — #344 candidate (2026-12-04)
+- Optional native OU-only `responseStyle` in existing account/plugin core. Legacy requests unchanged before Save. Fixed bounded style instructions augment original profile prompt; max_tokens validated and sent; context unchanged 0...60, no unsupported provider parameters. Request expansion/style changes invalidate approvals; explicit paid opt-in exact style/context/key and lease. Native grouped preferences, partial display preference, draft-only templates, local full-text dialogue matching with scope-checked picker. No new DB, network routes, timers, JS exposure, DeepSeek state or automatic sends. Full iOS/device/provider validation pending.
+
 ## OU context and native rich interface 2.2b — #343 candidate (2026-12-04)
 - OU protocol and local history extraction share maxContextPairs=60; optional core setting 0...60, legacy read upgrades to 60 and revokes older consent, raising limit revokes again. Existing 28,000 content/48,000 JSON-byte caps, newest complete pairs retained, no storage quota change. Native reusable message cells use DeepSeek's existing rich renderer, bounded cache, copy/reuse locally; OU-only palette and opt-in choice screens preserve default DeepSeek behavior. No additional DB, network routes, timers, provider mixing or automatic sends. iOS/device verification pending.
 
