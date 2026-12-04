@@ -8117,7 +8117,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     private func goldgramInstallAI() {
         guard self.goldgramAIEnabled, self.goldgramAIButton == nil, self.goldgramPluginIdentity() != nil else { return }
         let account = String(self.context.account.peerId.id._internalGetInt64Value())
-        let button = GoldgramAIButtonGroup(account: account, presenter: self, snapshot: { [weak self = self] in
+        let routePeer = self.chatLocation.peerId.map { String(describing:$0)+":"+String(describing:self.chatLocation.threadId) }
+        let button = GoldgramAIButtonGroup(account: account, presenter: self, routePeer:routePeer, snapshot: { [weak self = self] in
             guard let self, let identity = self.goldgramPluginIdentity() else { return nil }
             let writable = self.goldgramAIIdentity() != nil
             return GoldgramAIDraft(identity: identity, text: writable ? self.presentationInterfaceState.interfaceState.effectiveInputState.inputText.string : "", writable: writable)
@@ -8186,7 +8187,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         let textOnly = self.goldgramPluginSelectedText(message._asMessage())
         let mediaOnly = !textOnly
         guard textOnly || self.goldgramPluginMediaKind(message._asMessage()) != nil else { return [] }
-        return GoldgramAIButtonGroup.pluginMenu(account: String(self.context.account.peerId.id._internalGetInt64Value()), mediaOnly: mediaOnly)
+        return GoldgramAIButtonGroup.pluginMenu(account: String(self.context.account.peerId.id._internalGetInt64Value()), mediaOnly: mediaOnly, routePeer:String(describing:peer)+":"+String(describing:self.chatLocation.threadId))
     }
     func goldgramInvokePluginMessageAction(_ key: String, message: EngineMessage) {
         guard self.goldgramPluginMessageMenu(message).contains(where: { $0["id"] == key }) else { return }
@@ -8211,7 +8212,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }
         let snapshot = selected
         if selected["_goldOUTimedUntil"] != nil &&
-            !GoldgramAIButtonGroup.skipTimedTextPrompt(account: String(self.context.account.peerId.id._internalGetInt64Value()), actionKey: key) {
+            !GoldgramAIButtonGroup.skipTimedTextPrompt(account: String(self.context.account.peerId.id._internalGetInt64Value()), actionKey: key,routePeer:self.chatLocation.peerId.map { String(describing:$0)+":"+String(describing:self.chatLocation.threadId) }) {
             guard let identity = self.goldgramPluginIdentity() else { return }
             // Context menu is dismissed before the confirmation. Revalidate at both taps.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self = self] in

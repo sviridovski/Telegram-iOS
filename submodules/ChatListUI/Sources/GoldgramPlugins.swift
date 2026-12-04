@@ -6774,14 +6774,20 @@ private enum GoldgramOUTelegramRoute {
         record.enabled && GoldgramPluginStore.profileEngine(record) &&
         ["gold.ai","network.fetch","storage","chat.read","chat.write","messages.read","ui.mutate","ui.read"].allSatisfy { record.grants.contains($0) }
     }
-    static func enabled(account: String, record: GoldgramPluginRecord) -> Bool {
-        allowed(record) && GoldgramOUCoreStore(account:account+"."+record.id.uuidString).read().telegram.provider == "ou"
+    static func enabled(account: String, record: GoldgramPluginRecord, peer: String? = nil) -> Bool {
+        allowed(record) && GoldgramOUCoreStore(account:account+"."+record.id.uuidString).read().telegram.effectiveProvider(peer) == "ou"
     }
-    static func scope(core: GoldgramOUCore,record: GoldgramPluginRecord) -> GoldgramOUTelegramOptions.Approval? {
-        guard let book = GoldgramOUProfiles.read(record.ouProfileData),
-              let model = book.current?.model ?? core.selectedModel,
+    static func profile(core: GoldgramOUCore,book: GoldgramOUProfiles,peer: String?) -> GoldgramOUProfiles.Entry? {
+        if let id = core.telegram.binding(peer)?.profile { return book.entries.first { $0.id == id } }
+        return book.current
+    }
+    static func scope(core: GoldgramOUCore,record: GoldgramPluginRecord,peer: String? = nil) -> GoldgramOUTelegramOptions.Approval? {
+        guard let book = GoldgramOUProfiles.read(record.ouProfileData) else { return nil }
+        let profile = profile(core:core,book:book,peer:peer)
+        if let pinned = core.telegram.binding(peer)?.profile, profile?.id != pinned { return nil }
+        guard let model = profile?.model ?? core.selectedModel,
               core.catalogue?.models.contains(where:{ $0.id == model }) == true else { return nil }
-        return .init(model:model,profile:book.current?.id,revision:book.current?.approvalRevision,style:core.responseStyle)
+        return .init(model:model,profile:profile?.id,revision:profile?.approvalRevision,style:core.responseStyle)
     }
 }
 
@@ -6884,13 +6890,13 @@ private final class GoldgramOUTelegramRun: NSObject {
 final class GoldgramPluginChatRun {
     private var run: GoldgramPluginRun?
     private var ouRun: GoldgramOUTelegramRun?
-    static func registrations(account: String) -> [GoldgramPluginRegistration] {
+    static func registrations(account: String, routePeer: String? = nil) -> [GoldgramPluginRegistration] {
         let store = GoldgramPluginStore(account: account, isCurrent: { true })
         guard store.failure == nil, !store.state.safe else { return [] }
         return store.state.plugins.compactMap { p in
             guard p.enabled, p.grants.contains("ui.mutate"), p.manifest.required.isSubset(of: Set(p.grants)), Set(p.grants).isSubset(of: GoldgramPluginManifest.supported) else { return nil }
             let ui = p.uiOptions ?? GoldgramPluginUIOptions()
-            let title = p.chatButtonHidden == true || p.floatingTitle == nil ? nil : (GoldgramOUTelegramRoute.enabled(account:account,record:p) ? "OU" : (ui.buttonTitle ?? p.floatingTitle))
+            let title = p.chatButtonHidden == true || p.floatingTitle == nil ? nil : (GoldgramOUTelegramRoute.enabled(account:account,record:p,peer:routePeer) ? "OU" : (ui.buttonTitle ?? p.floatingTitle))
             let actions = p.grants.contains("messages.read") ? ui.visibleActions(validateActions(p.contextActions)) : []
             guard title != nil || !actions.isEmpty else { return nil }
             return GoldgramPluginRegistration(id: p.id, name: p.manifest.name, title: title, actions: actions, code: p.code, grants: p.grants)
@@ -6915,19 +6921,19 @@ final class GoldgramPluginChatRun {
               current.grants.contains("chat.write"), registrations(account: account).contains(where: { $0.id == id }) else { return (false, false) }
         return (true, GoldgramPluginConfirmationPolicy.skipDraft(current.confirmationPolicy, grants: current.grants))
     }
-    static func skipTimedTextPrompt(account: String, actionKey: String) -> Bool {
+    static func skipTimedTextPrompt(account: String, actionKey: String,routePeer: String? = nil) -> Bool {
         guard let (id, local) = GoldgramPluginRouting.splitAction(actionKey) else { return false }
         let store = GoldgramPluginStore(account: account, isCurrent: { true })
         guard store.failure == nil, !store.state.safe, let current = store.record(id), current.enabled,
               registrations(account: account).contains(where: { $0.id == id && $0.actions.contains(where: { $0["id"] == local }) }) else { return false }
-        if GoldgramOUTelegramRoute.enabled(account:account,record:current), GoldgramOUTelegramOptions.tool(event:"context.tap",key:local) != nil { return false }
+        if GoldgramOUTelegramRoute.enabled(account:account,record:current,peer:routePeer), GoldgramOUTelegramOptions.tool(event:"context.tap",key:local) != nil { return false }
         return GoldgramPluginConfirmationPolicy.skipTimedText(current.confirmationPolicy, grants: current.grants)
     }
-    static func menu(account: String, mediaOnly: Bool = false) -> [[String: String]] {
-        let entries = registrations(account: account).filter { !mediaOnly || ($0.grants.contains("media.read") && $0.grants.contains("chat.read")) }
+    static func menu(account: String, mediaOnly: Bool = false, routePeer: String? = nil) -> [[String: String]] {
+        let entries = registrations(account: account,routePeer:routePeer).filter { !mediaOnly || ($0.grants.contains("media.read") && $0.grants.contains("chat.read")) }
         let store = GoldgramPluginStore(account:account,isCurrent:{ true })
         return entries.flatMap { p in
-            let ou = store.record(p.id).map { GoldgramOUTelegramRoute.enabled(account:account,record:$0) } ?? false
+            let ou = store.record(p.id).map { GoldgramOUTelegramRoute.enabled(account:account,record:$0,peer:routePeer) } ?? false
             return p.actions.compactMap { action -> [String: String]? in
                 guard let id = action["id"], let title = action["title"] else { return nil }
                 let native = ou && GoldgramOUTelegramOptions.tool(event:"context.tap",key:id) != nil
@@ -6936,6 +6942,52 @@ final class GoldgramPluginChatRun {
                 return ["id": GoldgramPluginRouting.actionKey(p.id, id), "title": entries.count == 1 ? label : p.name + " · " + label]
             }
         }
+    }
+    // Explicit local chat preference. No message content, contact name or request is sent.
+    static func configureOUChat(account: String,id: UUID,peer: String,presenter: UIViewController,valid: @escaping ()->Bool) {
+        guard valid(), UIApplication.shared.applicationState == .active, presenter.presentedViewController == nil,
+              GoldgramOUTelegramOptions.validChatKey(peer) else { return }
+        let store = GoldgramPluginStore(account:account,isCurrent:valid)
+        guard store.failure == nil, !store.state.safe, let record = store.record(id),
+              GoldgramOUTelegramRoute.allowed(record), let book = GoldgramOUProfiles.read(record.ouProfileData) else { return }
+        let storage = GoldgramOUCoreStore(account:account+"."+id.uuidString)
+        let credential = GoldgramOUCredential(account:account+"."+id.uuidString)
+        let initial = storage.read(), expectedKey = credential.read()
+        let current = initial.telegram.binding(peer)
+        let label = current.map { $0.provider == "deepseek" ? "DeepSeek" : ($0.profile.flatMap { id in book.entries.first { $0.id == id }?.title } ?? ($0.profile == nil ? "OU · активный профиль" : "OU · профиль удалён")) } ?? "По умолчанию"
+        let alert = UIAlertController(title:"AI для этого чата",message:"Сейчас: "+label+"\nНастройка действует только в этом чате/ветке. Запросы OU с индивидуальной настройкой всегда требуют подтверждения.",preferredStyle:.alert)
+        let save: (GoldgramOUTelegramOptions.ChatBinding?) -> Void = { binding in
+            guard valid(), UIApplication.shared.applicationState == .active,
+                  let acquired = GoldgramPluginRun.reserve(account:account,id:id) else { return }
+            defer { GoldgramPluginRun.releaseUpdateLease(acquired) }
+            let latest = GoldgramPluginStore(account:account,isCurrent:valid)
+            guard latest.failure == nil, !latest.state.safe, let current = latest.record(id),
+                  GoldgramOUTelegramRoute.allowed(current), current.code == record.code, current.grants == record.grants,
+                  current.ouProfileData == record.ouProfileData, credential.read() == expectedKey else { return }
+            var next = storage.read()
+            guard next.telegram == initial.telegram, next.selectedModel == initial.selectedModel else { return }
+            var options = next.telegram
+            guard options.setBinding(binding,peer:peer) else { return }
+            next.telegramOptions = options
+            if binding?.provider == "ou" {
+                guard expectedKey != nil, GoldgramOUTelegramRoute.scope(core:next,record:current,peer:peer) != nil else { return }
+            }
+            guard storage.write(next) else { return }
+            DispatchQueue.main.async { NotificationCenter.default.post(name:.goldgramPluginsChanged,object:account) }
+        }
+        alert.addAction(UIAlertAction(title:"По умолчанию",style:.default) { _ in save(nil) })
+        alert.addAction(UIAlertAction(title:"DeepSeek",style:.default) { _ in save(.init(provider:"deepseek",profile:nil)) })
+        let available = initial.catalogue?.models ?? []
+        if expectedKey != nil {
+            if let model = book.current?.model ?? initial.selectedModel, available.contains(where:{ $0.id == model }) {
+                alert.addAction(UIAlertAction(title:"OU · активный профиль",style:.default) { _ in save(.init(provider:"ou",profile:nil)) })
+            }
+            for profile in book.sorted {
+                guard let model = profile.model ?? initial.selectedModel, available.contains(where:{ $0.id == model }) else { continue }
+                alert.addAction(UIAlertAction(title:"OU · "+profile.title,style:.default) { _ in save(.init(provider:"ou",profile:profile.id)) })
+            }
+        }
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); presenter.present(alert,animated:true)
     }
     func stopStream() -> Bool {
         if let ouRun { ouRun.cancel(); return true }
@@ -6958,7 +7010,8 @@ final class GoldgramPluginChatRun {
             return current.enabled && current.code == p.code && current.grants == p.grants &&
                 ((event == "floating.tap" && current.floatingTitle != nil && current.chatButtonHidden != true) || (event == "context.tap" && Self.visibleActions(current).contains(where: { $0["id"] == key })))
         }
-        if GoldgramOUTelegramRoute.enabled(account:account,record:p),
+        let routePeer = context["peerId"] as? String
+        if GoldgramOUTelegramRoute.enabled(account:account,record:p,peer:routePeer),
            let tool = GoldgramOUTelegramOptions.tool(event:event,key:key) {
             let storage = GoldgramOUCoreStore(account:account+"."+id.uuidString)
             let credential = GoldgramOUCredential(account:account+"."+id.uuidString)
@@ -6969,9 +7022,9 @@ final class GoldgramPluginChatRun {
             guard ["user","group","channel"].contains(context["type"] as? String ?? ""),
                   selected?["_goldOUTimedUntil"] == nil || expiry != nil,
                   GoldgramOUTelegramOptions.eligibleExpiry(expiry,now:Date().timeIntervalSince1970),
-                  let apiKey = credential.read(), let scope = GoldgramOUTelegramRoute.scope(core:core,record:p),
+                  let apiKey = credential.read(), let scope = GoldgramOUTelegramRoute.scope(core:core,record:p,peer:routePeer),
                   let book = GoldgramOUProfiles.read(p.ouProfileData),
-                  let body = GoldgramOUProtocol.telegramPayload(model:scope.model,text:text,prompt:book.current?.prompt,style:core.responseStyle,tool:tool,streaming:core.telegram.streaming) else {
+                  let body = GoldgramOUProtocol.telegramPayload(model:scope.model,text:text,prompt:GoldgramOUTelegramRoute.profile(core:core,book:book,peer:routePeer)?.prompt,style:core.responseStyle,tool:tool,streaming:core.telegram.streaming) else {
                 GoldgramPluginRun.releaseUpdateLease(lease)
                 completion(nil,"OU: проверьте ключ, модель и выбранный текст (до 8000 байт). Для пустого черновика выберите сообщение. Переход на DeepSeek не выполняется."); return
             }
@@ -6981,10 +7034,10 @@ final class GoldgramPluginChatRun {
                 let latest = GoldgramPluginStore(account:account,isCurrent:valid)
                 guard let record = latest.record(id), GoldgramOUTelegramRoute.allowed(record), record.ouProfileData == p.ouProfileData else { return false }
                 let current = storage.read()
-                return current.telegram == core.telegram && GoldgramOUTelegramRoute.scope(core:current,record:record) == scope
+                return current.telegram == core.telegram && GoldgramOUTelegramRoute.scope(core:current,record:record,peer:routePeer) == scope
             }
             let document = String(data:body,encoding:.utf8).map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? true
-            let skip = core.telegram.maySkip(scope,timed:expiry != nil,document:document)
+            let skip = core.telegram.binding(routePeer) == nil && core.telegram.maySkip(scope,timed:expiry != nil,document:document)
             let runner = GoldgramOUTelegramRun(lease:lease,presenter:presenter,tool:tool,writable:context["draftWritable"] as? Bool == true,
                                                expiresAt:expiry,valid:nativeValid) { [weak self] output,error in
                 guard let self else { return }; self.ouRun = nil
@@ -6992,7 +7045,7 @@ final class GoldgramPluginChatRun {
                 completion(output,error)
             }
             ouRun = runner
-            runner.begin(key:apiKey,body:body,source:text,model:scope.model,profile:book.current?.title ?? "Без профиля",
+            runner.begin(key:apiKey,body:body,source:text,model:scope.model,profile:GoldgramOUTelegramRoute.profile(core:core,book:book,peer:routePeer)?.title ?? "Без профиля",
                          streaming:core.telegram.streaming,preview:core.style.partial,skip:skip,markBalanceDirty:{
                 guard nativeValid() else { return false }
                 var current = storage.read(); current.balanceDirty = true; return storage.write(current)

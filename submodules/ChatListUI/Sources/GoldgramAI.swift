@@ -430,7 +430,35 @@ struct GoldgramOUTelegramOptions: Codable, Equatable {
     var provider = "deepseek"
     var streaming = true
     var approval: Approval?
-    var valid: Bool { ["deepseek","ou"].contains(provider) && (approval?.valid ?? true) }
+    struct ChatBinding: Codable, Equatable {
+        let provider: String
+        let profile: UUID?
+        var valid: Bool { ["deepseek","ou"].contains(provider) && (provider == "ou" || profile == nil) }
+    }
+    // Local account/plugin scoped keys. Never part of an OU request body.
+    static let maxChatBindings = 128
+    static func validChatKey(_ key: String) -> Bool {
+        !key.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && key.utf8.count <= 160 &&
+        key.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) }
+    }
+    var chatBindings: [String:ChatBinding]?
+    func binding(_ peer: String?) -> ChatBinding? {
+        guard let peer, Self.validChatKey(peer) else { return nil }
+        return chatBindings?[peer]
+    }
+    func effectiveProvider(_ peer: String?) -> String { binding(peer)?.provider ?? provider }
+    mutating func setBinding(_ binding: ChatBinding?, peer: String) -> Bool {
+        guard Self.validChatKey(peer), binding?.valid ?? true else { return false }
+        var next = chatBindings ?? [:]
+        next[peer] = binding
+        guard next.count <= Self.maxChatBindings else { return false }
+        chatBindings = next.isEmpty ? nil : next
+        return true
+    }
+    var valid: Bool {
+        ["deepseek","ou"].contains(provider) && (approval?.valid ?? true) &&
+        (chatBindings.map { $0.count <= Self.maxChatBindings && $0.allSatisfy { Self.validChatKey($0.key) && $0.value.valid } } ?? true)
+    }
     func maySkip(_ scope: Approval, timed: Bool, document: Bool) -> Bool {
         provider == "ou" && !timed && !document && approval == scope && scope.valid
     }
@@ -1143,6 +1171,7 @@ public final class GoldgramAIButton: UIButton {
     private let pluginContext: (() -> [String: Any])?
     private let idleTitle: String
     private let registration: GoldgramPluginRegistration?
+    private let routePeer: String?
     private var pendingAlert: UIAlertController?
     fileprivate var moveGroup: ((UIPanGestureRecognizer) -> Void)?
     fileprivate var isBusy: Bool { task != nil || pluginRun != nil || pendingAlert != nil }
@@ -1151,9 +1180,10 @@ public final class GoldgramAIButton: UIButton {
     public static func isEnabled(account: String) -> Bool {
         goldgramAIAllowed(account: account) && (!GoldgramPluginChatRun.registrations(account: account).isEmpty || GoldgramAIConfig(account: account).enabled)
     }
-    fileprivate init(account: String, registration: GoldgramPluginRegistration?, presenter: UIViewController, snapshot: @escaping () -> GoldgramAIDraft?, pluginContext: (() -> [String: Any])? = nil, insert: @escaping (GoldgramAIDraft, String) -> Bool) {
+    fileprivate init(account: String, registration: GoldgramPluginRegistration?, presenter: UIViewController, routePeer: String? = nil, snapshot: @escaping () -> GoldgramAIDraft?, pluginContext: (() -> [String: Any])? = nil, insert: @escaping (GoldgramAIDraft, String) -> Bool) {
         self.pluginContext = pluginContext
         self.registration = registration
+        self.routePeer = routePeer
         self.idleTitle = registration?.title ?? "AI"
         config = GoldgramAIConfig(account: account); self.presenter = presenter; self.snapshot = snapshot; self.insert = insert
         super.init(frame: CGRect(x: 0, y: 0, width: 46, height: 38))
@@ -1162,6 +1192,9 @@ public final class GoldgramAIButton: UIButton {
         accessibilityLabel = registration?.name ?? "Goldgram AI"; accessibilityHint = "Сгенерировать ответ на текст черновика"
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(drag(_:))))
+        if routePeer != nil, registration != nil {
+            addGestureRecognizer(UILongPressGestureRecognizer(target:self,action:#selector(configureOUChat(_:))))
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(background), name: UIApplication.didEnterBackgroundNotification, object: nil)
     }
     required init?(coder: NSCoder) { return nil }
@@ -1200,6 +1233,15 @@ public final class GoldgramAIButton: UIButton {
         if gesture.state == .ended || gesture.state == .cancelled {
             config.horizontal = Double((x - rect.minX) / rect.width); config.vertical = Double((y - rect.minY) / rect.height)
         }
+    }
+    @objc private func configureOUChat(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, !isBusy, activeAlert == nil, authorized(),
+              let routePeer, let registration, let presenter, let draft = snapshot(),
+              presenter.presentedViewController == nil else { return }
+        GoldgramPluginChatRun.configureOUChat(account:config.account,id:registration.id,peer:routePeer,presenter:presenter,valid:{ [weak self] in
+            guard let self else { return false }
+            return self.snapshot() == draft && self.authorized() && !self.isBusy
+        })
     }
     private func presentAlert(_ alert: UIAlertController) {
         guard let presenter, presenter.viewIfLoaded?.window != nil else { return }
@@ -1326,10 +1368,11 @@ public final class GoldgramAIButtonGroup: UIView {
     private var dragOrigin = CGPoint.zero
     private var dragAnchor: CGPoint?
     public static func isEnabled(account: String) -> Bool { GoldgramAIButton.isEnabled(account: account) }
-    public static func skipTimedTextPrompt(account: String, actionKey: String) -> Bool { GoldgramPluginChatRun.skipTimedTextPrompt(account: account, actionKey: actionKey) }
-    public static func pluginMenu(account: String, mediaOnly: Bool = false) -> [[String: String]] { GoldgramPluginChatRun.menu(account: account, mediaOnly: mediaOnly) }
-    public init(account: String, presenter: UIViewController, snapshot: @escaping () -> GoldgramAIDraft?, pluginContext: (() -> [String: Any])? = nil, insert: @escaping (GoldgramAIDraft, String) -> Bool) {
-        self.account = account; self.presenter = presenter; self.snapshot = snapshot; self.pluginContext = pluginContext; self.insert = insert
+    public static func skipTimedTextPrompt(account: String, actionKey: String, routePeer: String? = nil) -> Bool { GoldgramPluginChatRun.skipTimedTextPrompt(account: account, actionKey: actionKey,routePeer:routePeer) }
+    public static func pluginMenu(account: String, mediaOnly: Bool = false, routePeer: String? = nil) -> [[String: String]] { GoldgramPluginChatRun.menu(account: account, mediaOnly: mediaOnly,routePeer:routePeer) }
+    private let routePeer: String?
+    public init(account: String, presenter: UIViewController, routePeer: String? = nil, snapshot: @escaping () -> GoldgramAIDraft?, pluginContext: (() -> [String: Any])? = nil, insert: @escaping (GoldgramAIDraft, String) -> Bool) {
+        self.account = account; self.presenter = presenter; self.routePeer = routePeer; self.snapshot = snapshot; self.pluginContext = pluginContext; self.insert = insert
         super.init(frame: .zero)
         backgroundColor = .clear
         overflow.backgroundColor = .systemBlue; overflow.tintColor = .white; overflow.layer.cornerRadius = 19
@@ -1346,12 +1389,12 @@ public final class GoldgramAIButtonGroup: UIView {
     }
     private func make(_ registration: GoldgramPluginRegistration?) -> GoldgramAIButton? {
         guard let presenter else { return nil }
-        let button = GoldgramAIButton(account: account, registration: registration, presenter: presenter, snapshot: snapshot, pluginContext: pluginContext, insert: insert)
+        let button = GoldgramAIButton(account: account, registration: registration, presenter: presenter, routePeer:routePeer, snapshot: snapshot, pluginContext: pluginContext, insert: insert)
         button.moveGroup = { [weak self] gesture in self?.drag(gesture) }
         addSubview(button); return button
     }
     private func sync() {
-        let next = GoldgramPluginChatRun.registrations(account: account)
+        let next = GoldgramPluginChatRun.registrations(account: account,routePeer:routePeer)
         for old in registrations {
             if !next.contains(old) { if let button = buttons.removeValue(forKey: old.id) { button.cancel(); button.removeFromSuperview() } }
         }

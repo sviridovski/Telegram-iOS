@@ -1089,6 +1089,26 @@ for tool in tools {
         precondition(telegram["peerId"] == nil && telegram["history"] == nil && telegram["tools"] == nil)
     }
 }
+var chatOptions = GoldgramOUTelegramOptions()
+let pinnedProfile = UUID()
+let peerA = "cloud:1:nil", peerB = "cloud:2:Optional(7)"
+precondition(chatOptions.effectiveProvider(peerA) == "deepseek" && chatOptions.binding(peerA) == nil)
+precondition(chatOptions.setBinding(.init(provider:"ou",profile:pinnedProfile),peer:peerA))
+precondition(chatOptions.effectiveProvider(peerA) == "ou" && chatOptions.binding(peerA)?.profile == pinnedProfile)
+precondition(chatOptions.effectiveProvider(peerB) == "deepseek" && chatOptions.valid)
+chatOptions.provider = "ou"
+precondition(chatOptions.setBinding(.init(provider:"deepseek",profile:nil),peer:peerB))
+precondition(chatOptions.effectiveProvider(peerB) == "deepseek" && chatOptions.effectiveProvider(nil) == "ou")
+precondition((try! JSONDecoder().decode(GoldgramOUTelegramOptions.self,from:JSONEncoder().encode(chatOptions))) == chatOptions)
+precondition(chatOptions.setBinding(nil,peer:peerB) && chatOptions.effectiveProvider(peerB) == "ou")
+precondition(!chatOptions.setBinding(.init(provider:"deepseek",profile:pinnedProfile),peer:peerB))
+precondition(!chatOptions.setBinding(.init(provider:"ou",profile:nil),peer:"\n"))
+var cappedBindings = GoldgramOUTelegramOptions()
+for index in 0..<128 { precondition(cappedBindings.setBinding(.init(provider:"ou",profile:nil),peer:"peer-"+String(index))) }
+precondition(!cappedBindings.setBinding(.init(provider:"ou",profile:nil),peer:"overflow") && cappedBindings.valid)
+precondition(cappedBindings.setBinding(nil,peer:"peer-0") && cappedBindings.setBinding(.init(provider:"deepseek",profile:nil),peer:"overflow"))
+let legacyRoute = try! JSONDecoder().decode(GoldgramOUTelegramOptions.self,from:Data(#"{"provider":"ou","streaming":true}"#.utf8))
+precondition(legacyRoute.chatBindings == nil && legacyRoute.effectiveProvider(peerA) == "ou")
 precondition(GoldgramOUTelegramOptions.tool(event:"floating.tap",key:nil) == .reply)
 precondition(GoldgramOUTelegramOptions.tool(event:"context.tap",key:"aicc_ctx_panel") == nil)
 precondition(GoldgramOUTelegramOptions.tool(event:"context.tap",key:"aicc_ctx_profile") == nil)
@@ -1453,7 +1473,7 @@ assert 'if streaming { body["stream_options"]' in ou and 'static func completion
 assert 'telegramOptions?.approval = nil' in ou_core and 'telegram.valid' in ou_core
 assert 'GoldgramOUTelegramSettingsScreen' in ou_screen and 'next.telegramOptions = options' in ou_screen
 assert 'private enum GoldgramOUTelegramRoute' in plugins and 'GoldgramPluginStore.profileEngine(record)' in plugins
-native_route = plugins.split('        if GoldgramOUTelegramRoute.enabled(account:account,record:p),',1)[1].split('        var input = context',1)[0]
+native_route = plugins.split('        if GoldgramOUTelegramRoute.enabled(account:account,record:p,peer:routePeer),',1)[1].split('        var input = context',1)[0]
 assert 'GoldgramOUProtocol.telegramPayload' in native_route and 'credential.read() == apiKey' in native_route
 assert 'selected?["text"]' in native_route and 'context["draft"]' in native_route
 assert 'context["messages"]' not in native_route and 'context["peerId"]' not in native_route and 'personalChatData' not in native_route
@@ -1505,3 +1525,13 @@ assert 'no-cache, no-store, max-age=0' in ou_screen and 'String(http.statusCode)
 assert 'if metadataBusy { release() }\n        requestBalance()' in ou_screen
 assert 'deadline:.now()+35' in ou_screen and 'self.balanceRefreshEpoch == epoch' in ou_screen
 assert 'self.refreshAfterPayment(key:key)' in ou_screen and 'self.coreStore.read().autoBalance' in ou_screen
+
+# OU 2.3b: native local chat binding, no implicit consent or external peer identifiers.
+assert 'var chatBindings: [String:ChatBinding]?' in ou and 'static let maxChatBindings = 128' in ou
+assert 'core.telegram.binding(routePeer) == nil && core.telegram.maySkip' in native_route
+assert 'GoldgramOUTelegramRoute.profile(core:core,book:book,peer:routePeer)?.prompt' in native_route
+assert 'profile?.id != pinned { return nil }' in plugins
+assert 'func configureOUChat(account:' in plugins and 'options.setBinding(binding,peer:peer)' in plugins
+assert 'UILongPressGestureRecognizer(target:self,action:#selector(configureOUChat(_:)))' in s
+assert 'routePeer:routePeer' in s and 'routePeer:routePeer' in chat
+assert 'current.telegram == core.telegram' in native_route and 'context["peerId"]' not in native_route
