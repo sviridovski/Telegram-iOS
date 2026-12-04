@@ -3906,6 +3906,9 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private let telegramButton = UIButton(type:.system)
     private var metadataBusy = false
     private var metadataFailure = ""
+    private var balanceFailure = ""
+    private var balanceRefreshEpoch = UUID()
+    private let balanceDetail = UILabel()
     private var dialogBook: GoldgramOUDialogs?
     private var dialogData: Data?
     private var scope: GoldgramOUDialogs.Scope? {
@@ -4052,8 +4055,10 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         tile(keyButton,"API-ключ","key")
         let subtitle = UILabel(); subtitle.text = "Goldgram · Personal AI"; subtitle.textColor = .secondaryLabel
         subtitle.font = .preferredFont(forTextStyle:.subheadline); subtitle.adjustsFontForContentSizeCategory = true
-        let balanceHeading = UILabel(); balanceHeading.text = "Баланс · нажмите для обновления"; balanceHeading.font = .preferredFont(forTextStyle:.footnote); balanceHeading.textColor = .secondaryLabel; balanceHeading.numberOfLines = 0
-        let balanceCard = UIStackView(arrangedSubviews:[balanceHeading,balanceButton]); balanceCard.axis = .vertical
+        let balanceHeading = UILabel(); balanceHeading.text = "Доступно · нажмите для обновления"; balanceHeading.font = .preferredFont(forTextStyle:.footnote); balanceHeading.textColor = .secondaryLabel; balanceHeading.numberOfLines = 0
+        balanceDetail.font = .preferredFont(forTextStyle:.footnote); balanceDetail.textColor = .secondaryLabel
+        balanceDetail.numberOfLines = 0; balanceDetail.adjustsFontForContentSizeCategory = true
+        let balanceCard = UIStackView(arrangedSubviews:[balanceHeading,balanceButton,balanceDetail]); balanceCard.axis = .vertical
         balanceCard.backgroundColor = GoldgramOUAppearance.panel; balanceCard.layer.cornerRadius = 16
         balanceCard.isLayoutMarginsRelativeArrangement = true; balanceCard.layoutMargins = UIEdgeInsets(top:12,left:12,bottom:12,right:12)
         balanceButton.tintColor = .systemGreen; balanceButton.titleLabel?.font = .preferredFont(forTextStyle:.title2)
@@ -4113,6 +4118,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        balanceRefreshEpoch = UUID()
         if navigationController?.topViewController !== self || isBeingDismissed || navigationController?.isBeingDismissed == true { cancel() }
     }
     deinit {
@@ -4125,7 +4131,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             }
         }
     }
-    @objc private func backgrounded() { invalidateOUFile(); cancel(); render() }
+    @objc private func backgrounded() { balanceRefreshEpoch = UUID(); invalidateOUFile(); cancel(); render() }
     @objc private func registryChanged(_ note: Notification) {
         guard note.object as? String == account else { return }
         if let record = currentRecord() {
@@ -4159,8 +4165,10 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         chatModelButton.isEnabled = ready && !busy && !models.isEmpty
         keyButton.isEnabled = ready && !busy; modelButton.isEnabled = ready && !busy && !models.isEmpty
         refreshButton.isEnabled = ready && !importing && token == nil && hasKey
-        balanceButton.isEnabled = ready && !importing && token == nil && hasKey && expectedGrants.contains("gold.ai.balance")
+        balanceButton.isEnabled = ready && !importing && (token == nil || metadataBusy) && hasKey && expectedGrants.contains("gold.ai.balance")
         balanceButton.setTitle(balanceLabel(allowed:ready && hasKey),for:.normal)
+        balanceButton.tintColor = core.balance.map { $0.usd <= 0 ? UIColor.systemRed : (core.balanceFresh(now:Date().timeIntervalSince1970) ? UIColor.systemGreen : UIColor.systemOrange) } ?? .secondaryLabel
+        balanceDetail.text = balanceDetails(allowed:ready && hasKey)
         clearButton.isEnabled = ready && !busy && dialogBook != nil
         historyButton.isEnabled = ready && !busy && dialogBook != nil
         chatHistoryButton.isEnabled = historyButton.isEnabled
@@ -4357,7 +4365,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         guard coreStore.write(next) else { reportText = "Не удалось очистить состояние прежнего ключа"; render(); return false }
         core = next; return true
     }
-    private func resetProvider() { core.resetCredentialScope(); saveCore(); partial = ""; pendingQuestion = ""; question.text = ""; metadataFailure = "" }
+    private func resetProvider() { core.resetCredentialScope(); saveCore(); partial = ""; pendingQuestion = ""; question.text = ""; metadataFailure = ""; balanceFailure = ""; balanceRefreshEpoch = UUID() }
     @objc private func clearChat() {
         if metadataBusy { release() }
         guard token == nil, valid(), dialogBook != nil, detachDialog() else { render(); return }
@@ -4667,9 +4675,12 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         cfg.httpShouldSetCookies = false; cfg.httpCookieStorage = nil; cfg.urlCache = nil; cfg.urlCredentialStorage = nil
         cfg.timeoutIntervalForRequest = 90; cfg.timeoutIntervalForResource = 240; return cfg
     }
-    private func get(_ url: String, key: String?, done: @escaping (Data?) -> Void) {
-        guard let address = URL(string:url), let op = start() else { return }
+    private func get(_ url: String, key: String?, done: @escaping (Data?, String?) -> Void) {
+        guard let address = URL(string:url), let op = start() else { done(nil,"Запрос не запущен: AI Commander занят или недоступен."); return }
         var request = URLRequest(url:address,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:30)
+        request.setValue("no-cache, no-store, max-age=0",forHTTPHeaderField:"Cache-Control")
+        request.setValue("no-cache",forHTTPHeaderField:"Pragma")
+        request.setValue("application/json",forHTTPHeaderField:"Accept")
         if let key { request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization") }
         let currentKey = credential.read()
         metadataBusy = true
@@ -4681,8 +4692,11 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                 let allowed = self.valid() && self.credential.read() == currentKey
                 self.release()
                 guard allowed else { self.reportText = "Запрос отменён"; self.render(); return }
-                let ok = error == nil && (response as? HTTPURLResponse)?.statusCode == 200 && (data?.count ?? 0) <= 2*1024*1024
-                done(ok ? data : nil)
+                if let error { done(nil,"Ошибка сети (код "+String((error as NSError).code)+")."); return }
+                guard let http = response as? HTTPURLResponse else { done(nil,"Нет HTTP-ответа."); return }
+                guard http.statusCode == 200 else { done(nil,"HTTP "+String(http.statusCode)+"."); return }
+                guard let data, !data.isEmpty, data.count <= (key == nil ? 2*1024*1024 : 64*1024) else { done(nil,"Пустой или слишком большой ответ."); return }
+                done(data,nil)
             }
         }.resume()
     }
@@ -4694,36 +4708,73 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         guard let balance = core.balance else { return "Проверить баланс" }
         let date = Date(timeIntervalSince1970:balance.updated)
         let stale = core.balanceFresh(now:Date().timeIntervalSince1970) ? "" : " · устарел"
-        return String(format:"$%.4f",balance.usd)+"\n"+balanceFormatter.string(from:date)+stale
+        return String(format:"$%.6f",balance.usd)+"\n"+balanceFormatter.string(from:date)+stale
+    }
+    private func balanceDetails(allowed: Bool) -> String {
+        guard allowed, expectedGrants.contains("gold.ai.balance") else { return "Нужны сохранённый ключ и разрешение проверки баланса." }
+        var lines: [String] = []
+        if let balance = core.balance {
+            if let settled = balance.settledUSD { lines.append(String(format:"Учтённый баланс: $%.6f",settled)) }
+            if let pending = balance.pendingUSD { lines.append(String(format:"Ожидает списания: $%.6f",pending)) }
+        }
+        if let attempt = core.balanceAttempt { lines.append("Последняя попытка: "+balanceFormatter.string(from:Date(timeIntervalSince1970:attempt))) }
+        if !balanceFailure.isEmpty { lines.append(balanceFailure) }
+        lines.append("Списание может занимать до 30 секунд. Суммы — данные OU, не локальный расчёт.")
+        return lines.joined(separator:"\n")
     }
     private func refreshIfNeeded() {
         guard token == nil, fileSelection == nil, !fileReading, valid(), credential.read() != nil else { return }
         let now = Date().timeIntervalSince1970
         if core.catalogueDue(now:now) { loadModels() }
-        else if core.balanceDue(now:now) { loadBalance() }
+        else if core.balanceDue(now:now) { requestBalance() }
     }
     @objc private func loadModels() {
         guard token == nil, valid(), credential.read() != nil else { return }
         core.catalogueAttempt = Date().timeIntervalSince1970; saveCore()
         metadataFailure = ""
-        get(GoldgramOUProtocol.modelsURL,key:nil) { [weak self] data in
+        get(GoldgramOUProtocol.modelsURL,key:nil) { [weak self] data,_ in
             guard let self else { return }
             if let data, let models = GoldgramOUProtocol.catalog(data), self.core.acceptCatalogue(models,now:Date().timeIntervalSince1970) {
                 self.reportText = self.selected == nil ? "Моделей: "+String(models.count)+". Выберите модель." : (self.selectedAvailable ? "Каталог обновлён" : "Выбранная модель недоступна. Выберите другую вручную.")
                 self.saveCore()
             } else { self.metadataFailure = "Каталог не обновлён; сохранён последний известный." }
             self.render()
-            if self.core.balanceDue(now:Date().timeIntervalSince1970) { self.loadBalance() }
+            if self.core.balanceDue(now:Date().timeIntervalSince1970) { self.requestBalance() }
         }
     }
     @objc private func loadBalance() {
-        guard token == nil, valid(), expectedGrants.contains("gold.ai.balance"), let key = credential.read() else { return }
+        if metadataBusy { release() }
+        requestBalance()
+    }
+    private func requestBalance() {
+        guard token == nil, fileSelection == nil, !fileReading, valid(), expectedGrants.contains("gold.ai.balance"), let key = credential.read() else { return }
+        core = coreStore.read()
         core.balanceAttempt = Date().timeIntervalSince1970; saveCore()
-        get(GoldgramOUProtocol.creditsURL,key:key) { [weak self] data in
-            guard let self else { return }
-            if let data, let amount = GoldgramOUProtocol.credits(data), self.core.acceptBalance(amount,now:Date().timeIntervalSince1970) { self.metadataFailure = ""; self.saveCore() }
-            else { self.core.balanceDirty = true; self.saveCore(); self.metadataFailure = "Баланс не обновлён; последняя сумма может быть устаревшей." }
+        balanceFailure = "Проверяю баланс…"
+        get(GoldgramOUProtocol.creditsURL,key:key) { [weak self] data,error in
+            guard let self, self.credential.read() == key else { return }
+            self.core = self.coreStore.read()
+            if let data, let snapshot = GoldgramOUProtocol.creditSnapshot(data), self.core.acceptBalance(snapshot,now:Date().timeIntervalSince1970) {
+                if self.coreStore.write(self.core) { self.balanceFailure = "" }
+                else { self.core = self.coreStore.read(); self.core.balanceDirty = true; self.balanceFailure = "Ответ получен, но не удалось сохранить баланс." }
+            } else {
+                self.core.balanceDirty = true; self.saveCore()
+                self.balanceFailure = "Баланс не обновлён: "+(error ?? "API вернул неподдерживаемый формат credits.")+" Сохранена последняя известная сумма."
+            }
             self.render()
+        }
+    }
+    private func refreshAfterPayment(key: String) {
+        guard coreStore.read().autoBalance, expectedGrants.contains("gold.ai.balance") else { return }
+        balanceRefreshEpoch = UUID()
+        let epoch = balanceRefreshEpoch
+        requestBalance()
+        // One foreground follow-up after the documented settlement window, no repeating timer.
+        DispatchQueue.main.asyncAfter(deadline:.now()+35) { [weak self] in
+            guard let self, self.balanceRefreshEpoch == epoch, self.valid(), self.token == nil,
+                  self.fileSelection == nil, !self.fileReading, self.credential.read() == key,
+                  self.coreStore.read().autoBalance else { return }
+            self.requestBalance()
         }
     }
     @objc private func openTelegramSettings() {
@@ -4950,6 +5001,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private func stream(key: String, model: GoldgramOUProtocol.Model, body: Data, text: String) {
         guard let scope, compatibleDialog, let url = URL(string:GoldgramOUProtocol.completionURL), let op = start() else { return }
         let expectedProfileData = profileData, expectedDialogData = dialogData
+        balanceRefreshEpoch = UUID()
         core.balanceDirty = true; saveCore()
         pendingQuestion = text; partial = ""; question.text = ""; question.resignFirstResponder(); reportText = "Ожидаю поток…"
         var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:90)
@@ -4981,7 +5033,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                 self.reportText += "\nОтвет не сохранён (лимит или ошибка записи). Скопируйте его из чата; повторный запрос будет платным."
             } else { self.pendingQuestion = ""; self.partial = "" }
             self.render()
-            if self.expectedGrants.contains("gold.ai.balance") { self.loadBalance() }
+            self.refreshAfterPayment(key:key)
         })
         let session = URLSession(configuration:config(),delegate:transport,delegateQueue:nil); self.session = session
         render(); session.dataTask(with:request).resume()

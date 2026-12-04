@@ -525,12 +525,36 @@ enum GoldgramOUProtocol {
         // An explicitly empty available catalogue is authoritative; malformed nonempty responses are not.
         return rows.isEmpty ? [] : (result.isEmpty ? nil : result.sorted { $0.id < $1.id })
     }
-    static func credits(_ data: Data) -> Double? {
+    struct CreditSnapshot: Equatable {
+        let remaining: Double
+        let settled: Double?
+        let pending: Double?
+        var valid: Bool {
+            remaining.isFinite && (-1_000_000...1_000_000).contains(remaining) &&
+            (settled.map { $0.isFinite && (-1_000_000...1_000_000).contains($0) } ?? true) &&
+            (pending.map { $0.isFinite && (0...1_000_000).contains($0) } ?? true)
+        }
+    }
+    private static func signedCredit(_ value: Any?) -> Double? {
+        let number: Double?
+        if let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { number = n.doubleValue }
+        else if let s = value as? String, s.utf8.count <= 40 { number = Double(s) }
+        else { return nil }
+        guard let number, number.isFinite, (-1_000_000...1_000_000).contains(number) else { return nil }
+        return number
+    }
+    static func creditSnapshot(_ data: Data) -> CreditSnapshot? {
         guard data.count <= 64 * 1024, let root = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
               root["object"] as? String == "credits", let fields = root["data"] as? [String:Any],
-              (fields["currency"] as? String)?.lowercased() == "usd" else { return nil }
-        return amount(fields["remaining_usd"])
+              (fields["currency"] as? String)?.lowercased() == "usd",
+              let remaining = signedCredit(fields["remaining_usd"]) else { return nil }
+        let settled = signedCredit(fields["balance_usd"]), pending = amount(fields["pending_usage_usd"])
+        guard fields["balance_usd"] == nil || settled != nil,
+              fields["pending_usage_usd"] == nil || pending != nil else { return nil }
+        let result = CreditSnapshot(remaining:remaining,settled:settled,pending:pending)
+        return result.valid ? result : nil
     }
+    static func credits(_ data: Data) -> Double? { creditSnapshot(data)?.remaining }
     static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil) -> Data? {
         guard validID(model), !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               question.utf8.count <= 8000, history.count <= maxContextPairs * 2, history.count % 2 == 0 else { return nil }
@@ -600,6 +624,9 @@ struct GoldgramOUCore: Codable, Equatable {
     struct Balance: Codable, Equatable {
         let usd: Double
         let updated: Double
+        var settledUSD: Double?
+        var pendingUSD: Double?
+        var snapshot: GoldgramOUProtocol.CreditSnapshot { .init(remaining:usd,settled:settledUSD,pending:pendingUSD) }
     }
     static let intervals = [1,5,15,30,60]
     static let maxBytes = 256 * 1024
@@ -657,7 +684,7 @@ struct GoldgramOUCore: Codable, Equatable {
                   }) else { return false }
         }
         if let balance {
-            guard Self.stamp(balance.updated), balance.usd.isFinite, (0...1_000_000).contains(balance.usd) else { return false }
+            guard Self.stamp(balance.updated), balance.snapshot.valid else { return false }
         }
         return true
     }
@@ -694,8 +721,13 @@ struct GoldgramOUCore: Codable, Equatable {
         return true
     }
     mutating func acceptBalance(_ usd: Double, now: Double) -> Bool {
+        acceptBalance(.init(remaining:usd,settled:nil,pending:nil),now:now)
+    }
+    mutating func acceptBalance(_ snapshot: GoldgramOUProtocol.CreditSnapshot, now: Double) -> Bool {
+        guard snapshot.valid else { return false }
         var next = self
-        next.balance = Balance(usd:usd,updated:now); next.balanceDirty = false
+        next.balance = Balance(usd:snapshot.remaining,updated:now,settledUSD:snapshot.settled,pendingUSD:snapshot.pending)
+        next.balanceDirty = false
         guard next.encode() != nil else { return false }
         self = next
         return true

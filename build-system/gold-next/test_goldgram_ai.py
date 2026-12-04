@@ -1032,6 +1032,16 @@ precondition(GoldgramOUProtocol.listEstimate(models[0],usage:[:]) == nil)
 let balance = #"{"object":"credits","data":{"remaining_usd":4.18,"currency":"usd"}}"#
 precondition(GoldgramOUProtocol.credits(Data(balance.utf8)) == 4.18)
 precondition(GoldgramOUProtocol.credits(Data(balance.replacingOccurrences(of:"usd",with:"eur").utf8)) == nil)
+let fullCredit = #"{"object":"credits","data":{"remaining_usd":4.18,"balance_usd":4.2,"pending_usage_usd":0.02,"currency":"usd"}}"#
+let detailedCredit = GoldgramOUProtocol.creditSnapshot(Data(fullCredit.utf8))!
+precondition(detailedCredit.remaining == 4.18 && detailedCredit.settled == 4.2 && detailedCredit.pending == 0.02)
+let debt = #"{"object":"credits","data":{"remaining_usd":"-0.01","balance_usd":0,"pending_usage_usd":"0.01","currency":"USD"}}"#
+precondition(GoldgramOUProtocol.credits(Data(debt.utf8)) == -0.01)
+precondition(GoldgramOUProtocol.creditSnapshot(Data(fullCredit.replacingOccurrences(of:"0.02",with:"-0.02").utf8)) == nil)
+precondition(GoldgramOUProtocol.creditSnapshot(Data(fullCredit.replacingOccurrences(of:"4.18",with:"true").utf8)) == nil)
+precondition(GoldgramOUProtocol.creditSnapshot(Data(fullCredit.replacingOccurrences(of:"4.2",with:"null").utf8)) == nil)
+precondition(GoldgramOUProtocol.creditSnapshot(Data(balance.utf8))?.pending == nil)
+
 let body = GoldgramOUProtocol.payload(model:"text-1",history:[["role":"user","content":"q"],["role":"assistant","content":"a"]],question:"next")!
 let decoded = try! JSONSerialization.jsonObject(with:body) as! [String:Any]
 precondition(decoded["stream"] as? Bool == true && decoded["thinking"] == nil && decoded["tools"] == nil)
@@ -1157,7 +1167,12 @@ precondition(restored.acceptCatalogue([],now:1999) && restored.selectedModel == 
 precondition(GoldgramOUProtocol.catalog(Data(#"{"object":"list","data":[]}"#.utf8))?.isEmpty == true)
 precondition(restored.acceptCatalogue([second],now:2000) && restored.selectedModel == "model-a" && !restored.selectedAvailable)
 precondition(!restored.acceptCatalogue([second,second],now:2001) && restored.catalogue?.models.count == 1)
-precondition(!restored.acceptBalance(-1,now:2001) && restored.balance?.usd == 4.5)
+precondition(!restored.acceptBalance(-1_000_001,now:2001) && restored.balance?.usd == 4.5)
+precondition(restored.acceptBalance(-0.01,now:2001) && restored.balance?.usd == -0.01)
+precondition(restored.acceptBalance(.init(remaining:4.18,settled:4.2,pending:0.02),now:2001))
+precondition(GoldgramOUCore.decode(restored.encode())?.balance?.pendingUSD == 0.02)
+precondition(GoldgramOUCore.decode(saved)?.balance?.settledUSD == nil)
+precondition(!restored.acceptBalance(.init(remaining:4.18,settled:4.2,pending:-1),now:2001))
 precondition(restored.acceptBalance(4.0,now:2001) && restored.selectedModel == "model-a")
 let approvedID = UUID()
 restored.profileApprovals = [approvedID.uuidString:.init(revision:approvedID,model:"model-a")]
@@ -1481,3 +1496,12 @@ assert 'stream(' not in ou_file and 'sendOrStop' not in ou_file and 'URLSession'
 assert 'if skip && !document && !memoryIncluded' in ou_screen and 'В запросе есть фрагмент документа' in ou_screen
 assert 'guard fileSelection == nil, !fileReading' in ou_screen
 assert 'ouStyle: Bool = false' in document_screen and 'OpenUncensored и обслуживающий модель провайдер' in document_screen
+
+# OU 2.5a: authoritative credit breakdown, safe errors and one foreground settlement refresh.
+assert 'struct CreditSnapshot: Equatable' in ou and 'pending_usage_usd' in ou and 'balance_usd' in ou
+assert 'balance.snapshot.valid' in ou_core and 'var pendingUSD: Double?' in ou_core
+assert 'self.core.acceptBalance(snapshot' in ou_screen and 'balanceDetails(allowed:' in ou_screen
+assert 'no-cache, no-store, max-age=0' in ou_screen and 'String(http.statusCode)' in ou_screen
+assert 'if metadataBusy { release() }\n        requestBalance()' in ou_screen
+assert 'deadline:.now()+35' in ou_screen and 'self.balanceRefreshEpoch == epoch' in ou_screen
+assert 'self.refreshAfterPayment(key:key)' in ou_screen and 'self.coreStore.read().autoBalance' in ou_screen
