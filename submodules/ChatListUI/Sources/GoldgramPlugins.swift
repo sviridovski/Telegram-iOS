@@ -3881,7 +3881,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
 // This screen has no Telegram chat context, draft, history bridge or automatic send capability.
 @MainActor
 // Native second-provider chat. No JS bridge, Telegram content, or DeepSeek data transfer.
-private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSource, UITableViewDelegate {
+private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate {
     private let store: GoldgramPluginStore
     private let account: String
     private let id: UUID
@@ -3920,6 +3920,18 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private let historyButton = UIButton(type:.system)
     private let chatHistoryButton = UIButton(type:.system)
     private let memoryButton = UIButton(type:.system)
+    private let fileButton = UIButton(type:.system)
+    private struct FileSelection {
+        let epoch: UUID
+        let dialogue: Data?
+        let profile: Data?
+        let scope: GoldgramOUDialogs.Scope
+        let generalModel: String?
+        let draft: String
+    }
+    private var fileEpoch = UUID()
+    private var fileSelection: FileSelection?
+    private var fileReading = false
     private var partial = ""
     private var pendingQuestion = ""
     private var reportText = "Введите API-ключ"
@@ -4001,11 +4013,12 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         GoldgramOUAppearance.editor(question); question.accessibilityLabel = "Вопрос OpenUncensored"
         question.heightAnchor.constraint(equalToConstant:84).isActive = true
         let accent = GoldgramOUAppearance.accent
-        for button in [chatProfileButton,chatModelButton,contextButton,copyButton,templateButton,chatSettingsButton,chatHistoryButton,memoryButton,clearButton,sendButton] { GoldgramOUAppearance.button(button) }
+        for button in [chatProfileButton,chatModelButton,contextButton,copyButton,templateButton,chatSettingsButton,chatHistoryButton,memoryButton,fileButton,clearButton,sendButton] { GoldgramOUAppearance.button(button) }
         chatProfileButton.addTarget(self,action:#selector(chooseProfile),for:.touchUpInside)
         chatModelButton.addTarget(self,action:#selector(chooseModel),for:.touchUpInside)
         contextButton.addTarget(self,action:#selector(chooseContext),for:.touchUpInside)
         memoryButton.setTitle("Память",for:.normal); memoryButton.addTarget(self,action:#selector(openOUMemory),for:.touchUpInside)
+        fileButton.setTitle("Файл",for:.normal); fileButton.addTarget(self,action:#selector(pickOUFile),for:.touchUpInside)
         copyButton.setTitle("Копировать",for:.normal); copyButton.addTarget(self,action:#selector(copyLatest),for:.touchUpInside)
         templateButton.setTitle("Шаблоны",for:.normal); templateButton.addTarget(self,action:#selector(showTemplates),for:.touchUpInside)
         chatSettingsButton.setTitle("Настройки",for:.normal); chatSettingsButton.addTarget(self,action:#selector(openCoreSettings),for:.touchUpInside)
@@ -4078,7 +4091,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         chatHeader.backgroundColor = GoldgramOUAppearance.panel; chatHeader.layer.cornerRadius = 12
         chatHeader.isLayoutMarginsRelativeArrangement = true; chatHeader.layoutMargins = UIEdgeInsets(top:2,left:10,bottom:2,right:10)
         chatPanel.addArrangedSubview(chatHeader); chatPanel.addArrangedSubview(dialogActions); chatPanel.addArrangedSubview(table)
-        let tools = UIStackView(arrangedSubviews:[copyButton,templateButton,chatSettingsButton]); tools.distribution = .fillEqually; tools.spacing = 4
+        let tools = UIStackView(arrangedSubviews:[copyButton,templateButton,fileButton,chatSettingsButton]); tools.distribution = .fillEqually; tools.spacing = 4
         chatPanel.addArrangedSubview(tools); chatPanel.addArrangedSubview(composer)
         chatPanel.isHidden = true
         let stack = UIStackView(arrangedSubviews:[status,dashboardScroll,chatPanel])
@@ -4112,16 +4125,18 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             }
         }
     }
-    @objc private func backgrounded() { cancel() }
+    @objc private func backgrounded() { invalidateOUFile(); cancel(); render() }
     @objc private func registryChanged(_ note: Notification) {
         guard note.object as? String == account else { return }
         if let record = currentRecord() {
-            if record.ouProfileData != profileData || record.ouDialogData != dialogData { cancel(); refreshProfiles(record); refreshDialogs(record); render() }
-        } else { cancel(); dialogBook = nil; partial = ""; pendingQuestion = ""; question.text = ""; core = GoldgramOUCore(); profileBook = nil; reportText = "Плагин или аккаунт недоступен"; render() }
+            if record.ouProfileData != profileData || record.ouDialogData != dialogData { invalidateOUFile(); cancel(); refreshProfiles(record); refreshDialogs(record); render() }
+        } else { invalidateOUFile(); cancel(); dialogBook = nil; partial = ""; pendingQuestion = ""; question.text = ""; core = GoldgramOUCore(); profileBook = nil; reportText = "Плагин или аккаунт недоступен"; render() }
     }
     private func render() {
         guard isViewLoaded else { return }
-        let busy = token != nil && !metadataBusy, ready = currentRecord() != nil, hasKey = credential.read() != nil
+        let generating = token != nil && !metadataBusy
+        let importing = fileSelection != nil || fileReading
+        let busy = generating || importing, ready = currentRecord() != nil, hasKey = credential.read() != nil
         let keyTitle = hasKey ? "API-ключ · сохранён" : "Добавить API-ключ"
         if #available(iOS 15.0, *), var config = keyButton.configuration { config.title = keyTitle; keyButton.configuration = config }
         else { keyButton.setTitle(keyTitle,for:.normal) }
@@ -4143,8 +4158,8 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         chatModelButton.setTitle("Модель: "+(selected ?? "выберите")+inherited+(selected != nil && !selectedAvailable ? " · недоступна" : ""),for:.normal)
         chatModelButton.isEnabled = ready && !busy && !models.isEmpty
         keyButton.isEnabled = ready && !busy; modelButton.isEnabled = ready && !busy && !models.isEmpty
-        refreshButton.isEnabled = ready && token == nil && hasKey
-        balanceButton.isEnabled = ready && token == nil && hasKey && expectedGrants.contains("gold.ai.balance")
+        refreshButton.isEnabled = ready && !importing && token == nil && hasKey
+        balanceButton.isEnabled = ready && !importing && token == nil && hasKey && expectedGrants.contains("gold.ai.balance")
         balanceButton.setTitle(balanceLabel(allowed:ready && hasKey),for:.normal)
         clearButton.isEnabled = ready && !busy && dialogBook != nil
         historyButton.isEnabled = ready && !busy && dialogBook != nil
@@ -4153,8 +4168,9 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         memoryButton.setTitle("Память"+(memory.map { " · "+String($0.notes.count) } ?? ""),for:.normal)
         memoryButton.isEnabled = ready && !busy && compatibleDialog && dialogBook?.current != nil
         question.isEditable = ready && !busy && compatibleDialog
-        sendButton.isEnabled = busy || (ready && hasKey && selectedAvailable && profileBook != nil && compatibleDialog)
-        sendButton.setTitle(busy ? "Стоп" : "Отправить",for:.normal)
+        fileButton.isEnabled = ready && !busy && compatibleDialog
+        sendButton.isEnabled = !importing && (generating || (ready && hasKey && selectedAvailable && profileBook != nil && compatibleDialog))
+        sendButton.setTitle(generating ? "Стоп" : "Отправить",for:.normal)
         navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = ready && !busy }
         let catalogState = GoldgramOUCore.fresh(core.catalogue?.updated,now:Date().timeIntervalSince1970,seconds:3600) ? "" : " · каталог требует обновления"
         status.text = reportText+catalogState+(metadataBusy ? "\nОбновление данных…" : "")+(metadataFailure.isEmpty ? "" : "\n"+metadataFailure)+(profileBook == nil ? "\nБиблиотека OU повреждена; не перезаписана." : "")
@@ -4166,7 +4182,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         }
         var next = history.map { ChatRow(user:$0["role"] == "user",text:$0["content"] ?? "",saved:true) }
         if !pendingQuestion.isEmpty { next.append(ChatRow(user:true,text:pendingQuestion,saved:false)) }
-        if !partial.isEmpty && (!busy || core.style.partial) { next.append(ChatRow(user:false,text:partial,saved:false)) }
+        if !partial.isEmpty && (!generating || core.style.partial) { next.append(ChatRow(user:false,text:partial,saved:false)) }
         copyButton.isEnabled = ready && next.contains(where:{ !$0.user })
         if rows != next {
             let atBottom = table.contentSize.height <= table.bounds.height + table.contentOffset.y + 120
@@ -4681,7 +4697,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         return String(format:"$%.4f",balance.usd)+"\n"+balanceFormatter.string(from:date)+stale
     }
     private func refreshIfNeeded() {
-        guard token == nil, valid(), credential.read() != nil else { return }
+        guard token == nil, fileSelection == nil, !fileReading, valid(), credential.read() != nil else { return }
         let now = Date().timeIntervalSince1970
         if core.catalogueDue(now:now) { loadModels() }
         else if core.balanceDue(now:now) { loadBalance() }
@@ -4736,6 +4752,71 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             return true
         }
         navigationController?.pushViewController(screen,animated:true)
+    }
+    private func invalidateOUFile() {
+        fileEpoch = UUID(); fileSelection = nil
+    }
+    private func fileSnapshotValid(_ selection: FileSelection) -> Bool {
+        guard UIApplication.shared.applicationState == .active, token == nil, fileEpoch == selection.epoch,
+              dialogData == selection.dialogue, profileData == selection.profile, scope == selection.scope,
+              compatibleDialog, coreStore.read().selectedModel == selection.generalModel,
+              (question.text ?? "") == selection.draft,
+              let record = currentRecord() else { return false }
+        return record.ouDialogData == selection.dialogue && record.ouProfileData == selection.profile
+    }
+    @objc private func pickOUFile() {
+        if metadataBusy { release() }
+        guard token == nil, fileSelection == nil, !fileReading, compatibleDialog, let scope,
+              localSnapshot(dialogData), presentedViewController == nil else { return }
+        question.resignFirstResponder()
+        fileEpoch = UUID()
+        fileSelection = FileSelection(epoch:fileEpoch,dialogue:dialogData,profile:profileData,scope:scope,
+                                      generalModel:coreStore.read().selectedModel,draft:question.text ?? "")
+        let types = [UTType.pdf, .plainText, .json] + GoldgramPersonalChatRules.Document.textExtensions.sorted().compactMap { UTType(filenameExtension:$0) }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes:types,asCopy:true)
+        picker.delegate = self; picker.allowsMultipleSelection = false; picker.modalPresentationStyle = .formSheet
+        render(); present(picker,animated:true)
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        invalidateOUFile(); render()
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard !fileReading, let selection = fileSelection, let url = urls.first, valid(), fileSnapshotValid(selection) else {
+            invalidateOUFile(); render(); return
+        }
+        let epoch = selection.epoch
+        fileReading = true; reportText = "Читаю выбранный файл локально…"; render()
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result = GoldgramPersonalFileReader.read(url)
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { [weak self] in
+                guard let self else { return }
+                self.fileReading = false
+                guard let selection = self.fileSelection, selection.epoch == epoch,
+                      self.valid(), self.fileSnapshotValid(selection), self.presentedViewController == nil else {
+                    self.invalidateOUFile(); self.reportText = "Импорт отменён: диалог или окно изменились."; self.render(); return
+                }
+                self.fileSelection = nil
+                switch result {
+                case let .failure(error):
+                    self.reportText = error.message; self.render()
+                case let .success(document):
+                    self.reportText = "Файл прочитан локально. Не отправлен."; self.render()
+                    let valid: () -> Bool = { [weak self] in
+                        guard let self, self.navigationController?.topViewController is GoldgramPersonalDocumentScreen else { return false }
+                        return self.fileSnapshotValid(selection)
+                    }
+                    let screen = GoldgramPersonalDocumentScreen(document:document,ouStyle:true,valid:valid) { [weak self] name,part,total,text in
+                        guard let self, valid(),
+                              let combined = GoldgramPersonalChatRules.Document.makeQuestion(selection.draft,name:name,part:part,parts:total,text:text) else { return false }
+                        self.question.text = combined
+                        self.invalidateOUFile()
+                        self.reportText = "Фрагмент добавлен в вопрос. Проверьте текст и отправьте вручную."
+                        self.render(); return true
+                    }
+                    self.navigationController?.pushViewController(screen,animated:true)
+                }
+            }
+        }
     }
     @objc private func openOUMemory() {
         if metadataBusy { release() }
@@ -4839,6 +4920,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
     }
     @objc private func sendOrStop() {
+        guard fileSelection == nil, !fileReading else { return }
         if metadataBusy { release() }
         else if token != nil { cancel(); return }
         guard valid(), compatibleDialog, let book = profileBook, let dialogs = dialogBook, let scope,
@@ -4857,7 +4939,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             stream(key:key,model:model,body:body,text:text); return
         }
         let expected = profileData, expectedDialogs = dialogData, expectedStyle = core.responseStyle, expectedContext = core.contextLimit
-        let alert = UIAlertController(title:"Отправить в OpenUncensored?",message:"Модель: "+selected+"\nПрофиль: "+profileName+"\nМакс. токенов: "+String(core.style.maxTokens)+"\nПромпт профиля, настройки стиля (если сохранены), вопрос и до "+String(core.contextLimit)+" пар только этого диалога (в пределах 28 КБ текста) будут отправлены OpenUncensored и обслуживающему модель провайдеру. Запрос платный. Не передавайте конфиденциальные данные."+(memoryIncluded ? "\n\nДополнительно будут переданы выбранные заметки памяти (\(memory?.includedCount ?? 0)). Для памяти подтверждение обязательно каждый раз." : ""),preferredStyle:.alert)
+        let alert = UIAlertController(title:"Отправить в OpenUncensored?",message:"Модель: "+selected+"\nПрофиль: "+profileName+"\nМакс. токенов: "+String(core.style.maxTokens)+"\nПромпт профиля, настройки стиля (если сохранены), вопрос и до "+String(core.contextLimit)+" пар только этого диалога (в пределах 28 КБ текста) будут отправлены OpenUncensored и обслуживающему модель провайдеру. Запрос платный. Не передавайте конфиденциальные данные."+(document ? "\n\nВ запросе есть фрагмент документа из вопроса или истории. Его текст и имя файла будут переданы провайдеру. Подтверждение обязательно." : "")+(memoryIncluded ? "\n\nДополнительно будут переданы выбранные заметки памяти (\(memory?.includedCount ?? 0)). Для памяти подтверждение обязательно каждый раз." : ""),preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Отправить",style:.default) { [weak self] _ in
             guard let self, self.valid(), self.credential.read() == key, self.selected == selected, self.profileData == expected, self.dialogData == expectedDialogs,
                   self.scope == scope, self.coreStore.read().responseStyle == expectedStyle, self.coreStore.read().contextLimit == expectedContext, let current = self.currentRecord(), current.ouProfileData == expected, current.ouDialogData == expectedDialogs else { return }
@@ -6168,6 +6250,7 @@ private enum GoldgramPersonalFileReader {
 @MainActor
 private final class GoldgramPersonalDocumentScreen: UIViewController {
     private var document: GoldgramPersonalDocument?
+    private let ouStyle: Bool
     private let valid: () -> Bool
     private let insert: (String, Int, Int, String) -> Bool
     private var part = 0
@@ -6176,17 +6259,18 @@ private final class GoldgramPersonalDocumentScreen: UIViewController {
     private let previous = UIButton(type:.system)
     private let nextButton = UIButton(type:.system)
     private var closing = false
-    init(document: GoldgramPersonalDocument, valid: @escaping () -> Bool, insert: @escaping (String, Int, Int, String) -> Bool) {
-        self.document = document; self.valid = valid; self.insert = insert
+    init(document: GoldgramPersonalDocument, ouStyle: Bool = false, valid: @escaping () -> Bool, insert: @escaping (String, Int, Int, String) -> Bool) {
+        self.document = document; self.ouStyle = ouStyle; self.valid = valid; self.insert = insert
         super.init(nibName:nil,bundle:nil)
     }
     required init?(coder: NSCoder) { return nil }
     override func viewDidLoad() {
-        super.viewDidLoad(); title = "Предпросмотр файла"; view.backgroundColor = .systemGroupedBackground
+        super.viewDidLoad(); title = ouStyle ? "Предпросмотр OU" : "Предпросмотр файла"; view.backgroundColor = ouStyle ? GoldgramOUAppearance.canvas : .systemGroupedBackground
+        if ouStyle { view.tintColor = GoldgramOUAppearance.accent }
         navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Вставить",style:.done,target:self,action:#selector(insertPart))
         info.numberOfLines = 0; info.font = .preferredFont(forTextStyle:.footnote); info.textColor = .secondaryLabel
         preview.isEditable = false; preview.isSelectable = true; preview.font = .preferredFont(forTextStyle:.body)
-        preview.backgroundColor = .secondarySystemGroupedBackground; preview.layer.cornerRadius = 10
+        preview.backgroundColor = ouStyle ? GoldgramOUAppearance.panel : .secondarySystemGroupedBackground; preview.layer.cornerRadius = 10
         previous.setTitle("‹ Назад",for:.normal); nextButton.setTitle("Далее ›",for:.normal)
         previous.addTarget(self,action:#selector(previousPart),for:.touchUpInside)
         nextButton.addTarget(self,action:#selector(nextPart),for:.touchUpInside)
@@ -6211,7 +6295,7 @@ private final class GoldgramPersonalDocumentScreen: UIViewController {
     }
     private func refresh() {
         guard valid(), let document, document.chunks.indices.contains(part) else { checkScope(); return }
-        info.text = document.name + "\n" + document.detail + "\nФрагмент \(part+1) из \(document.chunks.count) · \(document.chunks[part].utf8.count) байт.\nВставляется только выбранный текст. После ручной отправки он может остаться в истории и контексте. DeepSeek получит его только после подтверждения."
+        info.text = document.name + "\n" + document.detail + "\nФрагмент \(part+1) из \(document.chunks.count) · \(document.chunks[part].utf8.count) байт.\nВставляется только выбранный текст. После ручной отправки он может остаться в истории и контексте. " + (ouStyle ? "OpenUncensored и обслуживающий модель провайдер получат текст и имя файла только после подтверждения." : "DeepSeek получит его только после подтверждения.")
         preview.text = document.chunks[part]; preview.setContentOffset(.zero,animated:false)
         previous.isEnabled = part > 0; nextButton.isEnabled = part+1 < document.chunks.count
     }

@@ -1386,6 +1386,20 @@ curated.notes = Array(repeating:.init(text:String(repeating:"a",count:1000),incl
 precondition(!curated.valid)
 curated.notes = Array(repeating:.init(text:"a"),count:21)
 precondition(!curated.valid)
+let docMarker = "GOLDGRAM_DOCUMENT_V1"
+let docQuestion = "Analyze\n\n"+docMarker+"\n{\"name\":\"example.log\",\"part\":1,\"parts\":2,\"text\":\"selected fragment\"}"
+let docBody = GoldgramOUProtocol.payload(model:"model-a",history:[],question:docQuestion)!
+let docRows = (try! JSONSerialization.jsonObject(with:docBody) as! [String:Any])["messages"] as! [[String:String]]
+precondition(docRows.count == 1 && docRows[0]["content"] == docQuestion)
+precondition(String(data:docBody,encoding:.utf8)!.contains(docMarker))
+let docHistory = first.appending(scope:scope,question:docQuestion,answer:"Result",now:now)!
+let withDocHistory = GoldgramOUProtocol.payload(model:"model-a",history:docHistory.current!.context(),question:"Continue")!
+precondition(String(data:withDocHistory,encoding:.utf8)!.contains(docMarker))
+let noDocHistory = GoldgramOUProtocol.payload(model:"model-a",history:docHistory.current!.context(limit:0),question:"Continue")!
+precondition(!String(data:noDocHistory,encoding:.utf8)!.contains(docMarker))
+let docMemory = GoldgramOUMemory(enabled:true,notes:[.init(text:"Relevant note",included:true)])
+let docMemBody = GoldgramOUProtocol.payload(model:"model-a",history:[],question:docQuestion,memory:docMemory)!
+precondition(String(data:docMemBody,encoding:.utf8)!.contains(docMarker) && String(data:docMemBody,encoding:.utf8)!.contains("Relevant note"))
 print("OU dialogue persistence fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1455,3 +1469,15 @@ ou_mem_ui = ou_screen.split('    @objc private func openOUMemory()',1)[1].split(
 assert 'record.ouDialogData == expected' in ou_mem_ui and 'record.ouProfileData == expectedProfile' in ou_mem_ui
 assert 'GoldgramPluginRun.reserve' in ou_mem_ui and 'record.ouDialogData = data' in ou_mem_ui and 'self.store.put(record)' in ou_mem_ui
 assert 'stream(' not in ou_mem_ui and 'sendOrStop' not in ou_mem_ui
+
+# OU 2.2f: bounded local file extraction, preview and manual insertion; no raw upload.
+assert 'UIDocumentPickerDelegate' in ou_screen and 'picker.allowsMultipleSelection = false' in ou_screen
+ou_file = ou_screen.split('    private func invalidateOUFile()',1)[1].split('    @objc private func openOUMemory()',1)[0]
+assert 'GoldgramPersonalFileReader.read(url)' in ou_file and 'GoldgramPersonalDocumentScreen(document:document,ouStyle:true' in ou_file
+assert 'record.ouDialogData == selection.dialogue' in ou_file and 'record.ouProfileData == selection.profile' in ou_file
+assert '(question.text ?? "") == selection.draft' in ou_file and 'fileEpoch == selection.epoch' in ou_file
+assert 'GoldgramPersonalChatRules.Document.makeQuestion(selection.draft' in ou_file and 'self.question.text = combined' in ou_file
+assert 'stream(' not in ou_file and 'sendOrStop' not in ou_file and 'URLSession' not in ou_file
+assert 'if skip && !document && !memoryIncluded' in ou_screen and 'В запросе есть фрагмент документа' in ou_screen
+assert 'guard fileSelection == nil, !fileReading' in ou_screen
+assert 'ouStyle: Bool = false' in document_screen and 'OpenUncensored и обслуживающий модель провайдер' in document_screen
