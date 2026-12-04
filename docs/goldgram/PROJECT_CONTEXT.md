@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## OU balance diagnostics 2.5a — #349 candidate (2026-12-04)
+- Existing provider-scoped core Balance stores optional settled and pending fields, backward-compatible; authoritative signed available balance validated from documented GET /v1/credits, no locally fabricated debits. Explicit stale/safe failure UI, foreground-only one-shot delayed settlement refresh, existing key/account/lease checks and no redirect/no cache policy. No new DB, no periodic background jobs, no changes to Telegram routes or DeepSeek. Local subset checks passed; CI/device and actual balance root cause pending.
+
 ## OU document analysis 2.2f — #348 candidate (2026-12-04)
 - Reuses bounded local personal file extraction and preview; OU-specific native picker, scope snapshot, explicit draft insertion and confirmation on marked outgoing payload, including historical marked fragments. No raw upload, new DB, OCR or automatic send; no changes to DeepSeek reader/defaults. Scope checks on background/account/profile/dialog changes. Local helper fixtures passed; CI/device pending.
 
