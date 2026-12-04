@@ -394,6 +394,28 @@ final class GoldgramAINoRedirect: NSObject, URLSessionTaskDelegate, @unchecked S
 }
 
 // BEGIN GOLDGRAM_OU_V1
+// Independent OU preferences; only supported request fields are emitted.
+struct GoldgramOUResponseStyle: Codable, Equatable {
+    static let tokenLimits = [512,1024,1536,2048]
+    var creativity = 6
+    var liveliness = 5
+    var emotion = 5
+    var length = "medium"
+    var emoji = false
+    var maxTokens = 2048
+    var partial = true
+    var valid: Bool {
+        (0...10).contains(creativity) && (1...10).contains(liveliness) && (1...10).contains(emotion) &&
+        ["short","medium","long"].contains(length) && Self.tokenLimits.contains(maxTokens)
+    }
+    var instruction: String {
+        let creative = creativity <= 3 ? "Предпочитай точные, консервативные формулировки." : creativity >= 8 ? "Предлагай оригинальные варианты, не выдумывай факты." : "Допускай умеренную креативность."
+        let tone = liveliness <= 3 ? "Сдержанный тон." : liveliness >= 8 ? "Живой, тёплый тон." : "Естественный тон."
+        let feeling = emotion <= 3 ? "Минимум эмоций." : emotion >= 8 ? "Выраженная эмоциональность, когда уместно." : "Умеренная эмоциональность."
+        let size = length == "short" ? "Отвечай кратко." : length == "long" ? "Отвечай развёрнуто, с полезными подробностями." : "Средняя длина ответа."
+        return ["Стиль ответа, если совместим с задачей и промптом профиля:", "Креативность \(creativity)/10.",creative,"Живость \(liveliness)/10.",tone,"Эмоциональность \(emotion)/10.",feeling,size,emoji ? "Уместные эмодзи разрешены." : "Без эмодзи."].joined(separator:" ")
+    }
+}
 enum GoldgramOUProtocol {
     static let maxContextPairs = 60
     static let modelsURL = "https://api.openuncensored.com/v1/models?available=true"
@@ -438,7 +460,7 @@ enum GoldgramOUProtocol {
               (fields["currency"] as? String)?.lowercased() == "usd" else { return nil }
         return amount(fields["remaining_usd"])
     }
-    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil) -> Data? {
+    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil) -> Data? {
         guard validID(model), !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               question.utf8.count <= 8000, history.count <= maxContextPairs * 2, history.count % 2 == 0 else { return nil }
         guard history.enumerated().allSatisfy({ index, row in
@@ -446,14 +468,17 @@ enum GoldgramOUProtocol {
             !(row["content"] ?? "").isEmpty
         }) else { return nil }
         if let prompt { guard !prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, prompt.utf8.count <= 3200 else { return nil } }
+        if let style { guard style.valid else { return nil } }
+        let system = [prompt,style?.instruction].compactMap { $0 }.joined(separator:"\n\n")
+        guard system.utf8.count <= 4096 else { return nil }
         var messages = history
         messages.append(["role":"user","content":question])
         while messages.reduce(0, { $0 + ($1["content"] ?? "").utf8.count }) > 28000 && messages.count > 1 { messages.removeFirst(2) }
         // Preserve the newest complete pairs even when JSON escaping expands the request.
         while true {
             var outgoing = messages
-            if let prompt { outgoing.insert(["role":"system","content":prompt],at:0) }
-            let body: [String:Any] = ["model":model,"messages":outgoing,"stream":true,"stream_options":["include_usage":true],"max_tokens":2048,"routing":["allow_fallbacks":false]]
+            if !system.isEmpty { outgoing.insert(["role":"system","content":system],at:0) }
+            let body: [String:Any] = ["model":model,"messages":outgoing,"stream":true,"stream_options":["include_usage":true],"max_tokens":style?.maxTokens ?? 2048,"routing":["allow_fallbacks":false]]
             guard let data = try? JSONSerialization.data(withJSONObject:body) else { return nil }
             if data.count <= 48000 { return data }
             guard messages.count > 1 else { return nil }
@@ -497,6 +522,16 @@ struct GoldgramOUCore: Codable, Equatable {
     var profileApprovals: [String:GoldgramOUApproval]?
     // nil denotes legacy 12-pair consent. Re-confirm once for the wider context.
     var contextPairs: Int?
+    var responseStyle: GoldgramOUResponseStyle?
+    var style: GoldgramOUResponseStyle { responseStyle ?? GoldgramOUResponseStyle() }
+    // Changes in display-only partial setting do not expand request permission.
+    mutating func setStyle(_ value: GoldgramOUResponseStyle) -> Bool {
+        guard value.valid else { return false }
+        if responseStyle == nil || value.instruction != style.instruction || value.maxTokens > style.maxTokens {
+            directSend = false; profileApprovals = nil
+        }
+        responseStyle = value; return true
+    }
     var contextLimit: Int { contextPairs ?? 12 }
     mutating func upgradeContext() {
         guard contextPairs == nil else { return }
@@ -510,7 +545,7 @@ struct GoldgramOUCore: Codable, Equatable {
     private static func stamp(_ value: Double) -> Bool { value.isFinite && value > 0 }
     var valid: Bool {
         guard version == 1, Self.intervals.contains(interval),
-              (0...GoldgramOUProtocol.maxContextPairs).contains(contextLimit),
+              (0...GoldgramOUProtocol.maxContextPairs).contains(contextLimit), style.valid,
               selectedModel.map(GoldgramOUProtocol.validID) ?? true,
               catalogueAttempt.map(Self.stamp) ?? true, balanceAttempt.map(Self.stamp) ?? true else { return false }
         if let approvals = profileApprovals {

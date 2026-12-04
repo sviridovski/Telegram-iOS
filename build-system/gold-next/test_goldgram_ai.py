@@ -1037,6 +1037,34 @@ let decoded = try! JSONSerialization.jsonObject(with:body) as! [String:Any]
 precondition(decoded["stream"] as? Bool == true && decoded["thinking"] == nil && decoded["tools"] == nil)
 precondition((decoded["messages"] as? [[String:String]])?.count == 3)
 precondition(GoldgramOUProtocol.payload(model:"text-1",history:[["role":"system","content":"bad"]],question:"next") == nil)
+var style = GoldgramOUResponseStyle()
+style.creativity = 9; style.liveliness = 8; style.emotion = 9; style.length = "long"; style.maxTokens = 1024
+let styledBody = GoldgramOUProtocol.payload(model:"text-1",history:[],question:"next",prompt:"Keep my profile",style:style)!
+let styled = try! JSONSerialization.jsonObject(with:styledBody) as! [String:Any]
+let styledMessages = styled["messages"] as! [[String:String]]
+precondition(styled["max_tokens"] as? Int == 1024 && styled["temperature"] == nil && styled["stream"] as? Bool == true)
+precondition(styledMessages.count == 2 && styledMessages[0]["role"] == "system")
+precondition(styledMessages[0]["content"]!.hasPrefix("Keep my profile\n\n"))
+precondition(styledMessages[0]["content"]!.contains("Креативность 9/10.") && styledMessages[0]["content"]!.contains("Без эмодзи."))
+precondition(styledMessages[1]["content"] == "next")
+let noProfile = GoldgramOUProtocol.payload(model:"text-1",history:[],question:"next",style:style)!
+precondition((try! JSONSerialization.jsonObject(with:noProfile) as! [String:Any])["max_tokens"] as? Int == 1024)
+let oldInstruction = style.instruction
+style.creativity = 10
+precondition(style.instruction != oldInstruction)
+style.emoji = true
+precondition(style.instruction.contains("Уместные эмодзи разрешены."))
+for c in [0,6,10] {
+    for l in [1,5,10] {
+        for e in [1,5,10] {
+            var maxStyle = style
+            maxStyle.creativity = c; maxStyle.liveliness = l; maxStyle.emotion = e
+            precondition(GoldgramOUProtocol.payload(model:"text-1",history:[],question:"next",prompt:String(repeating:"x",count:3200),style:maxStyle) != nil)
+        }
+    }
+}
+style.maxTokens = 9999
+precondition(GoldgramOUProtocol.payload(model:"text-1",history:[],question:"next",style:style) == nil)
 print("OpenUncensored API fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1112,6 +1140,27 @@ precondition(legacyContext.setContext(24) && legacyContext.directSend)
 precondition(legacyContext.setContext(60) && !legacyContext.directSend)
 precondition(!legacyContext.setContext(61) && legacyContext.contextLimit == 60)
 precondition(GoldgramOUCore.decode(legacyContext.encode()) == legacyContext)
+var styleCore = GoldgramOUCore()
+styleCore.upgradeContext()
+styleCore.directSend = true
+styleCore.profileApprovals = [approvedID.uuidString:.init(revision:approvedID,model:"model-a")]
+var settings = GoldgramOUResponseStyle()
+precondition(styleCore.responseStyle == nil && styleCore.style == settings)
+precondition(styleCore.setStyle(settings) && !styleCore.directSend && styleCore.profileApprovals == nil)
+styleCore.directSend = true
+settings.partial = false
+precondition(styleCore.setStyle(settings) && styleCore.directSend)
+settings.maxTokens = 1024
+precondition(styleCore.setStyle(settings) && styleCore.directSend)
+settings.maxTokens = 2048
+precondition(styleCore.setStyle(settings) && !styleCore.directSend)
+styleCore.directSend = true
+settings.liveliness = 6
+precondition(styleCore.setStyle(settings) && !styleCore.directSend)
+precondition(GoldgramOUCore.decode(styleCore.encode()) == styleCore)
+let beforeStyle = styleCore
+settings.creativity = 11
+precondition(!styleCore.setStyle(settings) && styleCore == beforeStyle)
 print("OpenUncensored core v2 functional fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1260,3 +1309,14 @@ assert "GoldgramPersonalRichText.render(row.text)" in ou_screen and "UITableView
 assert "ouStyle:true" in ou_screen and "GoldgramOUAppearance.editor" in ou_screen
 assert "UIPasteboard.general.string = blocks.map" in ou_screen and "private let transcript = UITextView()" not in ou_screen
 assert "contextButton" in ou_screen and "if skip && !document" in ou_screen
+
+# OU 2.2c: separate grouped preferences, explicit style and search/templates.
+assert "struct GoldgramOUResponseStyle" in ou and "style?.maxTokens ?? 2048" in ou
+assert "func setStyle(" in ou_core and "responseStyle == nil" in ou_core
+assert "style:core.responseStyle" in ou_screen and "core.style.partial" in ou_screen
+assert "private final class GoldgramOUPreferencesScreen:" in ou_screen and "GoldgramOUPreferencesScreen(core:initial" in ou_screen
+assert "next.setContext(count), next.setStyle(style)" in ou_screen and "self.credential.read() == expectedKey" in ou_screen
+assert "approvedStyle == style && approvedCount == count" in ou_screen
+assert "scopeValid:" in ou_screen and '"searchText":dialog.turns.map' in ou_screen
+assert "Шаблон вставлен. Отправьте вручную." in ou_screen and "self.question.text = text" in ou_screen
+assert 'input["responseStyle"]' not in plugins and 'input["ouDialogData"]' not in plugins
