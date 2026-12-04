@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## OU document analysis 2.2f — #348 candidate (2026-12-04)
+- Reuses bounded local personal file extraction and preview; OU-specific native picker, scope snapshot, explicit draft insertion and confirmation on marked outgoing payload, including historical marked fragments. No raw upload, new DB, OCR or automatic send; no changes to DeepSeek reader/defaults. Scope checks on background/account/profile/dialog changes. Local helper fixtures passed; CI/device pending.
+
 ## OU curated memory 2.2e — #347 candidate (2026-12-04)
 - Native optional memory on existing OU dialogue only, 20 notes/1000 bytes each/6000 encoded text bytes, shared editor with separate OU data/policy. Explicit selection and enabled toggle, per-request consent whenever notes included, no Telegram/DeepSeek transfer or fork inheritance; existing atomic record write and lease, context and book caps. No new DB or provider call on editing. Local fixtures passed, full CI/device pending.
 
