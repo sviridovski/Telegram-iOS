@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## OU Telegram Integration 2.3a — #345 candidate (2026-12-04)
+- Optional native OU-only telegramOptions in existing account/plugin core; default DeepSeek, explicit selection and scope-bound independent consent. Exact trusted workspace only, existing grants and chat/message eligibility; nine mapped actions and floating nonempty draft. Native fixed OU URL with Keychain credential, no JS secret/peer data/history or automatic sends. Bounded SSE/JSON response transport, shared native progress/stop, explicit draft preview always. Existing allowed ordinary long-lived cloud timed text requires one-off confirmation and expiry rechecks; no expansion into protected/secret/ephemeral/one-shot content or new persistence. Unsupported actions explicitly stay DS. iOS/device/provider validation pending. No new DB, no Collector/SQLite/Ghost/Live Bridge changes.
+
 ## OU response preferences and local tools 2.2c — #344 candidate (2026-12-04)
 - Optional native OU-only `responseStyle` in existing account/plugin core. Legacy requests unchanged before Save. Fixed bounded style instructions augment original profile prompt; max_tokens validated and sent; context unchanged 0...60, no unsupported provider parameters. Request expansion/style changes invalidate approvals; explicit paid opt-in exact style/context/key and lease. Native grouped preferences, partial display preference, draft-only templates, local full-text dialogue matching with scope-checked picker. No new DB, network routes, timers, JS exposure, DeepSeek state or automatic sends. Full iOS/device/provider validation pending.
 
