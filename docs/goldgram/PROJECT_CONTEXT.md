@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## OU dialogue branching 2.2d — #346 candidate (2026-12-04)
+- Existing GoldgramOUDialogs book only; explicit local copy of completed prefix pairs, new UUID and unchanged scope; edit/retry from prior question excludes its old answer and later turns, first-question retry detaches active. Original never overwritten, existing quota/lease/optimistic record check retained; no implicit network call, schema change, new store or cross-provider data. User manually sends editable draft; unsaved drafts/answers block branching. Local fixture passed; full CI/device pending.
+
 ## OU Telegram Integration 2.3a — #345 candidate (2026-12-04)
 - Optional native OU-only telegramOptions in existing account/plugin core; default DeepSeek, explicit selection and scope-bound independent consent. Exact trusted workspace only, existing grants and chat/message eligibility; nine mapped actions and floating nonempty draft. Native fixed OU URL with Keychain credential, no JS secret/peer data/history or automatic sends. Bounded SSE/JSON response transport, shared native progress/stop, explicit draft preview always. Existing allowed ordinary long-lived cloud timed text requires one-off confirmation and expiry rechecks; no expansion into protected/secret/ephemeral/one-shot content or new persistence. Unsupported actions explicitly stay DS. iOS/device/provider validation pending. No new DB, no Collector/SQLite/Ghost/Live Bridge changes.
 
