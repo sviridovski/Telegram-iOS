@@ -66,7 +66,7 @@ assert "_ = self.applyReplacement(code, expected: expected)" in plugins
 assert "p.confirmationPolicy = nil" in plugins
 assert "current.code == record.code" in plugins and "current.grants == record.grants" in plugins
 assert "personalConsent: self.conversation ? self.personalConsent() : false) { send(); return }" in s
-assert "if policy.skip { _ = insert(draft, answer); return }" in s
+assert "if policy.skip && !forcePreview { _ = insert(draft, answer); return }" in s
 assert "snapshot() == draft" in s and "completionHandler(nil)" in s
 print("Goldgram #270 confirmation consent source contracts passed")
 
@@ -1065,6 +1065,46 @@ for c in [0,6,10] {
 }
 style.maxTokens = 9999
 precondition(GoldgramOUProtocol.payload(model:"text-1",history:[],question:"next",style:style) == nil)
+let tools = GoldgramOUTelegramOptions.Tool.allCases
+precondition(tools.count == 9)
+for tool in tools {
+    precondition(GoldgramOUTelegramOptions.tool(event:"context.tap",key:"aicc_ctx_"+tool.rawValue) == tool)
+    for streaming in [true,false] {
+        let telegramBody = GoldgramOUProtocol.telegramPayload(model:"text-1",text:"Chosen text",prompt:"My profile",style:GoldgramOUResponseStyle(),tool:tool,streaming:streaming)!
+        let telegram = try! JSONSerialization.jsonObject(with:telegramBody) as! [String:Any]
+        let messages = telegram["messages"] as! [[String:String]]
+        precondition(telegram["stream"] as? Bool == streaming && (telegram["stream_options"] != nil) == streaming)
+        precondition(messages.count == 2 && messages[0]["role"] == "system" && messages[1] == ["role":"user","content":"Chosen text"])
+        precondition(messages[0]["content"]!.contains("My profile") && messages[0]["content"]!.contains(tool.instruction))
+        precondition(telegram["peerId"] == nil && telegram["history"] == nil && telegram["tools"] == nil)
+    }
+}
+precondition(GoldgramOUTelegramOptions.tool(event:"floating.tap",key:nil) == .reply)
+precondition(GoldgramOUTelegramOptions.tool(event:"context.tap",key:"aicc_ctx_panel") == nil)
+precondition(GoldgramOUTelegramOptions.tool(event:"context.tap",key:"aicc_ctx_profile") == nil)
+precondition(GoldgramOUTelegramOptions.tool(event:"chat.opened",key:"aicc_ctx_reply") == nil)
+precondition(GoldgramOUTelegramOptions.tool(event:"settings.action",key:"aicc_ctx_reply") == nil)
+precondition(GoldgramOUProtocol.telegramPayload(model:"text-1",text:"",prompt:nil,style:nil,tool:.reply,streaming:true) == nil)
+precondition(GoldgramOUProtocol.telegramPayload(model:"text-1",text:String(repeating:"x",count:8001),prompt:nil,style:nil,tool:.reply,streaming:true) == nil)
+precondition(GoldgramOUProtocol.telegramPayload(model:"text-1",text:"Chosen",prompt:String(repeating:"x",count:3200),style:GoldgramOUResponseStyle(),tool:.reply,streaming:false) != nil)
+let scope = GoldgramOUTelegramOptions.Approval(model:"text-1",profile:nil,revision:nil,style:nil)
+let changedScope = GoldgramOUTelegramOptions.Approval(model:"text-2",profile:nil,revision:nil,style:nil)
+var routing = GoldgramOUTelegramOptions()
+precondition(routing.provider == "deepseek" && routing.streaming && !routing.maySkip(scope,timed:false,document:false))
+routing.provider = "ou"; routing.approval = scope
+precondition(routing.valid && routing.maySkip(scope,timed:false,document:false))
+precondition(!routing.maySkip(scope,timed:true,document:false) && !routing.maySkip(scope,timed:false,document:true))
+precondition(!routing.maySkip(changedScope,timed:false,document:false))
+precondition(!routing.maySkip(.init(model:"text-1",profile:UUID(),revision:UUID(),style:nil),timed:false,document:false))
+precondition(!routing.maySkip(.init(model:"text-1",profile:nil,revision:nil,style:GoldgramOUResponseStyle()),timed:false,document:false))
+precondition(GoldgramOUTelegramOptions.eligibleExpiry(nil,now:1000) && GoldgramOUTelegramOptions.eligibleExpiry(1001,now:1000))
+precondition(!GoldgramOUTelegramOptions.eligibleExpiry(1000,now:1000) && !GoldgramOUTelegramOptions.eligibleExpiry(.infinity,now:1000))
+let json = #"{"choices":[{"finish_reason":"stop","message":{"content":"OK","tool_calls":null}}]}"#
+precondition(GoldgramOUProtocol.completion(Data(json.utf8))?.text == "OK" && GoldgramOUProtocol.completion(Data(json.utf8))?.truncated == false)
+precondition(GoldgramOUProtocol.completion(Data(json.replacingOccurrences(of:"stop",with:"length").utf8))?.truncated == true)
+precondition(GoldgramOUProtocol.completion(Data(json.replacingOccurrences(of:"stop",with:"tool_calls").utf8)) == nil)
+precondition(GoldgramOUProtocol.completion(Data(json.replacingOccurrences(of:"null",with:"[{}]").utf8)) == nil)
+precondition(GoldgramOUProtocol.completion(Data(repeating:65,count:512*1024+1)) == nil)
 print("OpenUncensored API fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1161,6 +1201,17 @@ precondition(GoldgramOUCore.decode(styleCore.encode()) == styleCore)
 let beforeStyle = styleCore
 settings.creativity = 11
 precondition(!styleCore.setStyle(settings) && styleCore == beforeStyle)
+var telegramCore = GoldgramOUCore()
+precondition(telegramCore.telegramOptions == nil && telegramCore.telegram.provider == "deepseek")
+let telegramApproval = GoldgramOUTelegramOptions.Approval(model:"model-a",profile:nil,revision:nil,style:nil)
+telegramCore.telegramOptions = .init(provider:"ou",streaming:false,approval:telegramApproval)
+precondition(GoldgramOUCore.decode(telegramCore.encode()) == telegramCore)
+telegramCore.resetCredentialScope()
+precondition(telegramCore.telegram.provider == "ou" && !telegramCore.telegram.streaming && telegramCore.telegram.approval == nil)
+telegramCore.telegramOptions?.approval = telegramApproval
+precondition(telegramCore.setStyle(GoldgramOUResponseStyle()) && telegramCore.telegram.approval == nil)
+telegramCore.telegramOptions?.provider = "unknown"
+precondition(telegramCore.encode() == nil)
 print("OpenUncensored core v2 functional fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1320,3 +1371,21 @@ assert "approvedStyle == style && approvedCount == count" in ou_screen
 assert "scopeValid:" in ou_screen and '"searchText":dialog.turns.map' in ou_screen
 assert "Шаблон вставлен. Отправьте вручную." in ou_screen and "self.question.text = text" in ou_screen
 assert 'input["responseStyle"]' not in plugins and 'input["ouDialogData"]' not in plugins
+
+# OU 2.3a: explicitly selected native Telegram text route, isolated provider consent.
+assert 'struct GoldgramOUTelegramOptions' in ou and 'history:[],question:text' in ou
+assert 'if streaming { body["stream_options"]' in ou and 'static func completion(_ data: Data)' in ou
+assert 'telegramOptions?.approval = nil' in ou_core and 'telegram.valid' in ou_core
+assert 'GoldgramOUTelegramSettingsScreen' in ou_screen and 'next.telegramOptions = options' in ou_screen
+assert 'private enum GoldgramOUTelegramRoute' in plugins and 'GoldgramPluginStore.profileEngine(record)' in plugins
+native_route = plugins.split('        if GoldgramOUTelegramRoute.enabled(account:account,record:p),',1)[1].split('        var input = context',1)[0]
+assert 'GoldgramOUProtocol.telegramPayload' in native_route and 'credential.read() == apiKey' in native_route
+assert 'selected?["text"]' in native_route and 'context["draft"]' in native_route
+assert 'context["messages"]' not in native_route and 'context["peerId"]' not in native_route and 'personalChatData' not in native_route
+assert 'core.telegram.maySkip(scope,timed:expiry != nil,document:document)' in native_route
+assert 'current.telegram == core.telegram' in native_route and 'record.ouProfileData == p.ouProfileData' in native_route
+assert 'selected.removeValue(forKey: "_goldOUTimedUntil")' in plugins and 'selected["_goldOUTimedUntil"] = Double' in chat
+assert 'GoldgramOUTelegramOptions.eligibleExpiry(expiresAt' in s and 'forcePreview: output["provider"] as? String == "ou"' in s
+assert 'GoldgramOUJSONTransport' in s and 'GoldgramOUJSONTransport(result:' in plugins
+assert 'if native && mediaOnly { return nil }' in plugins and 'if policy.skip && !forcePreview' in s
+assert 'GoldgramOUTelegramRun' in plugins and 'GoldgramSSETransport(providerName:"OpenUncensored"' in plugins

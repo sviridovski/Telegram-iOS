@@ -8202,8 +8202,15 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         // Only the already eligible private TTL text can create a reference.
         // No author scope or media payload for expiring content.
         selected["_goldPersonalSelection"] = GoldgramAuthorSearchBridge.pluginPersonalSelection(context: self.context, message: message, allowTimedReference: self.goldgramPluginTimedText(message._asMessage()))
+        // Native-only expiry marker; stripped before the existing JS worker.
+        // Never widens the existing eligible ordinary cloud text exception.
+        if message.attributes.contains(where: { $0 is AutoremoveTimeoutMessageAttribute }) {
+            guard self.goldgramPluginTimedText(message._asMessage()),
+                  let attr = message._asMessage().autoremoveAttribute, let begin = attr.countdownBeginTime else { return }
+            selected["_goldOUTimedUntil"] = Double(Int64(begin) + Int64(attr.timeout))
+        }
         let snapshot = selected
-        if self.goldgramPluginTimedText(message._asMessage()) &&
+        if selected["_goldOUTimedUntil"] != nil &&
             !GoldgramAIButtonGroup.skipTimedTextPrompt(account: String(self.context.account.peerId.id._internalGetInt64Value()), actionKey: key) {
             guard let identity = self.goldgramPluginIdentity() else { return }
             // Context menu is dismissed before the confirmation. Revalidate at both taps.
