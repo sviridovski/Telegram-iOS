@@ -1101,6 +1101,17 @@ restored.interval = 2
 precondition(restored.encode() == nil)
 precondition(GoldgramOUCore.decode(Data(repeating:65,count:GoldgramOUCore.maxBytes+1)) == nil)
 precondition(!GoldgramOUCore.fresh(2000,now:1000,seconds:300))
+var legacyContext = GoldgramOUCore()
+legacyContext.directSend = true
+legacyContext.profileApprovals = [approvedID.uuidString:.init(revision:approvedID,model:"model-a")]
+precondition(legacyContext.contextLimit == 12)
+legacyContext.upgradeContext()
+precondition(legacyContext.contextLimit == 60 && !legacyContext.directSend && legacyContext.profileApprovals == nil)
+legacyContext.directSend = true
+precondition(legacyContext.setContext(24) && legacyContext.directSend)
+precondition(legacyContext.setContext(60) && !legacyContext.directSend)
+precondition(!legacyContext.setContext(61) && legacyContext.contextLimit == 60)
+precondition(GoldgramOUCore.decode(legacyContext.encode()) == legacyContext)
 print("OpenUncensored core v2 functional fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1190,7 +1201,7 @@ precondition(first.appending(scope:revised,question:"wrong",answer:"wrong",now:n
 precondition(!GoldgramOUDialogs.Scope(model:"model-a",profile:profile,revision:nil).valid)
 var more = first
 for i in 1...14 { more = more.appending(scope:scope,question:"Q"+String(i),answer:"A",now:now)! }
-precondition(more.current?.messages.count == 30 && more.current?.context.count == 24)
+precondition(more.current?.messages.count == 30 && more.current?.context().count == 30)
 more.active = nil
 let separate = more.appending(scope:other,question:"New",answer:"New answer",now:now)!
 precondition(separate.dialogs.count == 2 && separate.current?.scope == other)
@@ -1215,6 +1226,20 @@ var full = empty
 for _ in 0..<40 { full.active = nil; full = full.appending(scope:scope,question:"Q",answer:"A",now:now)! }
 full.active = nil
 precondition(full.appending(scope:scope,question:"Q",answer:"A",now:now) == nil)
+var sixty = first
+for i in 1...64 { sixty = sixty.appending(scope:scope,question:"Q"+String(i),answer:"A",now:now)! }
+precondition(sixty.current?.context().count == 120)
+precondition(sixty.current?.context(limit:12).count == 24)
+precondition(sixty.current?.context(limit:0).isEmpty == true)
+let longBody = GoldgramOUProtocol.payload(model:"model-a",history:sixty.current!.context(),question:"Next")!
+let longRows = (try! JSONSerialization.jsonObject(with:longBody) as! [String:Any])["messages"] as! [[String:String]]
+precondition(longRows.count == 121 && longRows.first?["content"] == "Q5" && longRows.last?["content"] == "Next")
+let oversized = Array(repeating:[["role":"user","content":String(repeating:"\u{0001}",count:250)],["role":"assistant","content":String(repeating:"\u{0001}",count:250)]],count:60).flatMap{$0}
+let trimmed = GoldgramOUProtocol.payload(model:"model-a",history:oversized,question:"Last",prompt:"System")!
+let trimmedRows = (try! JSONSerialization.jsonObject(with:trimmed) as! [String:Any])["messages"] as! [[String:String]]
+precondition(trimmed.count <= 48000 && trimmedRows.count < 122 && trimmedRows.count % 2 == 0)
+precondition(trimmedRows.first?["role"] == "system" && trimmedRows.last?["content"] == "Last")
+precondition(GoldgramOUProtocol.payload(model:"model-a",history:oversized+[["role":"user","content":"x"],["role":"assistant","content":"y"]],question:"Last") == nil)
 print("OU dialogue persistence fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1224,6 +1249,14 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([str(path.parent/"ou-dialog-test")],check=True,timeout=30)
 assert "var ouDialogData: Data?" in plugins and 'input["ouDialogData"]' not in plugins
 assert "record.ouDialogData == dialogData" in ou_screen and "record.ouDialogData == expectedDialogData" in ou_screen
-assert "dialogs.current?.context ?? []" in ou_screen and "compatibleDialog" in ou_screen
+assert "dialogs.current?.context(limit:core.contextLimit) ?? []" in ou_screen and "compatibleDialog" in ou_screen
 assert "self.persistDialogs(next)" in ou_screen and "guard detachDialog()" in ou_screen
 assert "history.append" not in ou_screen and "Ответ не сохранён" in ou_screen
+
+# OU 2.2b: 60 context pairs, bounded JSON, native rich chat and opt-in styled choices.
+assert "static let maxContextPairs = 60" in ou and "messages.removeFirst(2)" in ou
+assert "func upgradeContext()" in ou_core and "if value > contextLimit" in ou_core
+assert "GoldgramPersonalRichText.render(row.text)" in ou_screen and "UITableViewDataSource, UITableViewDelegate" in ou_screen
+assert "ouStyle:true" in ou_screen and "GoldgramOUAppearance.editor" in ou_screen
+assert "UIPasteboard.general.string = blocks.map" in ou_screen and "private let transcript = UITextView()" not in ou_screen
+assert "contextButton" in ou_screen and "if skip && !document" in ou_screen

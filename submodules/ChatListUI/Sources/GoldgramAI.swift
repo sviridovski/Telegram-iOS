@@ -395,6 +395,7 @@ final class GoldgramAINoRedirect: NSObject, URLSessionTaskDelegate, @unchecked S
 
 // BEGIN GOLDGRAM_OU_V1
 enum GoldgramOUProtocol {
+    static let maxContextPairs = 60
     static let modelsURL = "https://api.openuncensored.com/v1/models?available=true"
     static let creditsURL = "https://api.openuncensored.com/v1/credits"
     static let completionURL = "https://api.openuncensored.com/v1/chat/completions"
@@ -439,7 +440,7 @@ enum GoldgramOUProtocol {
     }
     static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil) -> Data? {
         guard validID(model), !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
-              question.utf8.count <= 8000, history.count <= 24, history.count % 2 == 0 else { return nil }
+              question.utf8.count <= 8000, history.count <= maxContextPairs * 2, history.count % 2 == 0 else { return nil }
         guard history.enumerated().allSatisfy({ index, row in
             Set(row.keys) == Set(["role","content"]) && row["role"] == (index % 2 == 0 ? "user" : "assistant") &&
             !(row["content"] ?? "").isEmpty
@@ -448,10 +449,16 @@ enum GoldgramOUProtocol {
         var messages = history
         messages.append(["role":"user","content":question])
         while messages.reduce(0, { $0 + ($1["content"] ?? "").utf8.count }) > 28000 && messages.count > 1 { messages.removeFirst(2) }
-        if let prompt { messages.insert(["role":"system","content":prompt],at:0) }
-        let body: [String:Any] = ["model":model,"messages":messages,"stream":true,"stream_options":["include_usage":true],"max_tokens":2048,"routing":["allow_fallbacks":false]]
-        guard let data = try? JSONSerialization.data(withJSONObject:body), data.count <= 48000 else { return nil }
-        return data
+        // Preserve the newest complete pairs even when JSON escaping expands the request.
+        while true {
+            var outgoing = messages
+            if let prompt { outgoing.insert(["role":"system","content":prompt],at:0) }
+            let body: [String:Any] = ["model":model,"messages":outgoing,"stream":true,"stream_options":["include_usage":true],"max_tokens":2048,"routing":["allow_fallbacks":false]]
+            guard let data = try? JSONSerialization.data(withJSONObject:body) else { return nil }
+            if data.count <= 48000 { return data }
+            guard messages.count > 1 else { return nil }
+            messages.removeFirst(2)
+        }
     }
     // Catalogue prices are not the actual serving-provider bill, and cache discounts are not known here.
     static func listEstimate(_ model: Model, usage: [String:Int]) -> Double? {
@@ -488,9 +495,22 @@ struct GoldgramOUCore: Codable, Equatable {
     var catalogueAttempt: Double?
     var balanceAttempt: Double?
     var profileApprovals: [String:GoldgramOUApproval]?
+    // nil denotes legacy 12-pair consent. Re-confirm once for the wider context.
+    var contextPairs: Int?
+    var contextLimit: Int { contextPairs ?? 12 }
+    mutating func upgradeContext() {
+        guard contextPairs == nil else { return }
+        contextPairs = GoldgramOUProtocol.maxContextPairs; directSend = false; profileApprovals = nil
+    }
+    mutating func setContext(_ value: Int) -> Bool {
+        guard (0...GoldgramOUProtocol.maxContextPairs).contains(value) else { return false }
+        if value > contextLimit { directSend = false; profileApprovals = nil }
+        contextPairs = value; return true
+    }
     private static func stamp(_ value: Double) -> Bool { value.isFinite && value > 0 }
     var valid: Bool {
         guard version == 1, Self.intervals.contains(interval),
+              (0...GoldgramOUProtocol.maxContextPairs).contains(contextLimit),
               selectedModel.map(GoldgramOUProtocol.validID) ?? true,
               catalogueAttempt.map(Self.stamp) ?? true, balanceAttempt.map(Self.stamp) ?? true else { return false }
         if let approvals = profileApprovals {
@@ -698,8 +718,8 @@ struct GoldgramOUDialogs: Codable, Equatable {
         var messages: [[String:String]] {
             turns.flatMap { [["role":"user","content":$0.question],["role":"assistant","content":$0.answer]] }
         }
-        var context: [[String:String]] {
-            Array(turns.suffix(12)).flatMap { [["role":"user","content":$0.question],["role":"assistant","content":$0.answer]] }
+        func context(limit: Int = GoldgramOUProtocol.maxContextPairs) -> [[String:String]] {
+            Array(turns.suffix(max(0,min(limit,GoldgramOUProtocol.maxContextPairs)))).flatMap { [["role":"user","content":$0.question],["role":"assistant","content":$0.answer]] }
         }
     }
     static let maxBytes = 512 * 1024
@@ -753,7 +773,12 @@ struct GoldgramOUDialogs: Codable, Equatable {
 struct GoldgramOUCoreStore {
     let account: String
     private var key: String { "GoldgramAI.OpenUncensored.core.v1." + account }
-    func read() -> GoldgramOUCore { GoldgramOUCore.decode(UserDefaults.standard.data(forKey:key)) ?? GoldgramOUCore() }
+    func read() -> GoldgramOUCore {
+        var value = GoldgramOUCore.decode(UserDefaults.standard.data(forKey:key)) ?? GoldgramOUCore()
+        // Read-only migration; the next normal settings/metadata save persists it.
+        value.upgradeContext()
+        return value
+    }
     @discardableResult func write(_ value: GoldgramOUCore) -> Bool {
         guard let data = value.encode() else { return false }
         UserDefaults.standard.set(data,forKey:key)

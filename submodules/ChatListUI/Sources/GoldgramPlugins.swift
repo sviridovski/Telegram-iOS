@@ -2698,18 +2698,50 @@ final class GoldgramWorkspaceChoiceScreen: UIViewController {
     }
 }
 
+// OU-only palette. Follow system light appearance and the approved graphite/gold dark design.
+@MainActor
+private enum GoldgramOUAppearance {
+    static var accent: UIColor { UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red:0.96,green:0.79,blue:0.40,alpha:1) : UIColor(red:0.48,green:0.33,blue:0.06,alpha:1)
+    } }
+    static var canvas: UIColor { UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red:0.055,green:0.055,blue:0.06,alpha:1) : .systemGroupedBackground
+    } }
+    static var panel: UIColor { UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red:0.105,green:0.105,blue:0.115,alpha:1) : .secondarySystemGroupedBackground
+    } }
+    static func button(_ button: UIButton) {
+        button.tintColor = accent
+        button.titleLabel?.font = .preferredFont(forTextStyle:.subheadline)
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.titleLabel?.numberOfLines = 0
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant:44).isActive = true
+    }
+    static func editor(_ editor: UITextView) {
+        editor.backgroundColor = panel; editor.layer.cornerRadius = 12
+        editor.font = .preferredFont(forTextStyle:.body); editor.adjustsFontForContentSizeCategory = true
+        editor.textContainerInset = UIEdgeInsets(top:12,left:10,bottom:12,right:10)
+    }
+}
+
 private final class GoldgramPluginChoiceScreen: UITableViewController, UISearchResultsUpdating {
     private let options: [[String:Any]]
     private var visible: [[String:Any]]
     private let selected: String?
     private let choose: (Any) -> Void
-    init(title: String, options: [[String:Any]], selected: String?, choose: @escaping (Any) -> Void) {
-        self.options = options; self.visible = options; self.selected = selected; self.choose = choose
+    private let ouStyle: Bool
+    init(title: String, options: [[String:Any]], selected: String?, ouStyle: Bool = false, choose: @escaping (Any) -> Void) {
+        self.options = options; self.visible = options; self.selected = selected; self.choose = choose; self.ouStyle = ouStyle
         super.init(style:.insetGrouped); self.title = title
     }
     required init?(coder: NSCoder) { return nil }
     override func viewDidLoad() {
         super.viewDidLoad()
+        if ouStyle {
+            view.tintColor = GoldgramOUAppearance.accent
+            tableView.backgroundColor = GoldgramOUAppearance.canvas
+            tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 64
+        }
         let search = UISearchController(searchResultsController:nil)
         search.searchResultsUpdater = self; search.obscuresBackgroundDuringPresentation = false
         search.searchBar.placeholder = "Поиск"; navigationItem.searchController = search
@@ -2718,16 +2750,27 @@ private final class GoldgramPluginChoiceScreen: UITableViewController, UISearchR
     func updateSearchResults(for searchController: UISearchController) {
         let query = searchController.searchBar.text?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
         visible = query.isEmpty ? options : options.filter { item in
-            (item["title"] as? String ?? "").localizedCaseInsensitiveContains(query) || (item["value"] as? String ?? "").localizedCaseInsensitiveContains(query)
+            (item["title"] as? String ?? "").localizedCaseInsensitiveContains(query) || (item["value"] as? String ?? "").localizedCaseInsensitiveContains(query) ||
+            (ouStyle && (item["detail"] as? String ?? "").localizedCaseInsensitiveContains(query))
         }
         tableView.reloadData()
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { visible.count }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = UITableViewCell(style:.default,reuseIdentifier:nil)
+        let cell = UITableViewCell(style:ouStyle ? .subtitle : .default,reuseIdentifier:nil)
         let item = visible[indexPath.row]
         cell.textLabel?.text = item["title"] as? String ?? item["value"] as? String
         cell.textLabel?.numberOfLines = 0
+        if ouStyle {
+            cell.backgroundColor = GoldgramOUAppearance.panel
+            cell.textLabel?.font = .preferredFont(forTextStyle:.body); cell.textLabel?.adjustsFontForContentSizeCategory = true
+            cell.detailTextLabel?.text = item["detail"] as? String
+            cell.detailTextLabel?.font = .preferredFont(forTextStyle:.caption1)
+            cell.detailTextLabel?.textColor = .secondaryLabel; cell.detailTextLabel?.numberOfLines = 0
+            cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
+            if let symbol = item["icon"] as? String { cell.imageView?.image = UIImage(systemName:symbol); cell.imageView?.tintColor = GoldgramOUAppearance.accent }
+            cell.accessoryType = .disclosureIndicator
+        }
         if item["value"] as? String == selected { cell.accessoryType = .checkmark }
         return cell
     }
@@ -3826,7 +3869,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
 // This screen has no Telegram chat context, draft, history bridge or automatic send capability.
 @MainActor
 // Native second-provider chat. No JS bridge, Telegram content, or DeepSeek data transfer.
-private final class GoldgramOUChatScreen: UIViewController {
+private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private let store: GoldgramPluginStore
     private let account: String
     private let id: UUID
@@ -3879,7 +3922,18 @@ private final class GoldgramOUChatScreen: UIViewController {
         let formatter = DateFormatter(); formatter.dateStyle = .short; formatter.timeStyle = .short; return formatter
     }()
     private let status = UILabel()
-    private let transcript = UITextView()
+    private struct ChatRow: Equatable {
+        let user: Bool
+        let text: String
+        let saved: Bool
+    }
+    private var rows: [ChatRow] = []
+    private let richCache = NSCache<NSString,NSAttributedString>()
+    private let table = UITableView(frame:.zero,style:.plain)
+    private let chatProfileButton = UIButton(type:.system)
+    private let chatModelButton = UIButton(type:.system)
+    private let contextButton = UIButton(type:.system)
+    private let copyButton = UIButton(type:.system)
     private let question = UITextView()
     init(store: GoldgramPluginStore, record: GoldgramPluginRecord, account: String) {
         self.store = store; self.account = account; self.id = record.id
@@ -3908,7 +3962,9 @@ private final class GoldgramOUChatScreen: UIViewController {
     }
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "OpenUncensored 2.0"; view.backgroundColor = .systemGroupedBackground
+        title = "OpenUncensored 2.0"; view.backgroundColor = GoldgramOUAppearance.canvas
+        view.tintColor = GoldgramOUAppearance.accent
+        richCache.countLimit = 12; richCache.totalCostLimit = 1024 * 1024
         navigationItem.rightBarButtonItems = [UIBarButtonItem(title:"DeepSeek",style:.plain,target:self,action:#selector(switchProvider)), UIBarButtonItem(title:"Чат",style:.plain,target:self,action:#selector(toggleChat))]
         for button in [keyButton,modelButton,refreshButton,balanceButton,sendButton,clearButton] {
             button.titleLabel?.numberOfLines = 2; button.titleLabel?.font = .preferredFont(forTextStyle:.subheadline)
@@ -3922,24 +3978,30 @@ private final class GoldgramOUChatScreen: UIViewController {
         clearButton.setTitle("Новый диалог",for:.normal); clearButton.addTarget(self,action:#selector(clearChat),for:.touchUpInside)
         sendButton.addTarget(self,action:#selector(sendOrStop),for:.touchUpInside)
         status.numberOfLines = 0; status.font = .preferredFont(forTextStyle:.footnote); status.textColor = .secondaryLabel
-        transcript.isEditable = false; transcript.font = .preferredFont(forTextStyle:.body); transcript.backgroundColor = .secondarySystemGroupedBackground
-        transcript.layer.cornerRadius = 10
-        question.font = .preferredFont(forTextStyle:.body); question.backgroundColor = .secondarySystemGroupedBackground
-        question.layer.cornerRadius = 10; question.accessibilityLabel = "Ваш вопрос"
+        status.adjustsFontForContentSizeCategory = true
+        table.dataSource = self; table.delegate = self
+        table.rowHeight = UITableView.automaticDimension; table.estimatedRowHeight = 100
+        table.separatorStyle = .none; table.backgroundColor = GoldgramOUAppearance.canvas; table.keyboardDismissMode = .interactive
+        GoldgramOUAppearance.editor(question); question.accessibilityLabel = "Вопрос OpenUncensored"
         question.heightAnchor.constraint(equalToConstant:84).isActive = true
-        let accent = UIColor { traits in
-            traits.userInterfaceStyle == .dark ? UIColor(red:0.96,green:0.79,blue:0.40,alpha:1) : UIColor(red:0.48,green:0.33,blue:0.06,alpha:1)
-        }
+        let accent = GoldgramOUAppearance.accent
+        for button in [chatProfileButton,chatModelButton,contextButton,copyButton,chatHistoryButton,clearButton,sendButton] { GoldgramOUAppearance.button(button) }
+        chatProfileButton.addTarget(self,action:#selector(chooseProfile),for:.touchUpInside)
+        chatModelButton.addTarget(self,action:#selector(chooseModel),for:.touchUpInside)
+        contextButton.addTarget(self,action:#selector(chooseContext),for:.touchUpInside)
+        copyButton.setTitle("Копировать ответ",for:.normal); copyButton.addTarget(self,action:#selector(copyLatest),for:.touchUpInside)
+        sendButton.accessibilityLabel = "Отправить или остановить"
+        for button in [chatProfileButton,chatModelButton,contextButton] { button.contentHorizontalAlignment = .leading }
         profileButton.addTarget(self,action:#selector(chooseProfile),for:.touchUpInside)
         profilesButton.addTarget(self,action:#selector(manageProfiles),for:.touchUpInside)
         chatButton.addTarget(self,action:#selector(toggleChat),for:.touchUpInside)
         settingsButton.addTarget(self,action:#selector(openCoreSettings),for:.touchUpInside)
         func tile(_ button: UIButton, _ title: String, _ symbol: String) {
-            button.backgroundColor = .secondarySystemGroupedBackground; button.layer.cornerRadius = 16
+            button.backgroundColor = GoldgramOUAppearance.panel; button.layer.cornerRadius = 16
             if #available(iOS 15.0, *) {
                 var config = UIButton.Configuration.plain()
                 config.title = title; config.image = UIImage(systemName:symbol)
-                config.imagePlacement = .top; config.imagePadding = 7; config.titleAlignment = .center
+                config.imagePlacement = .leading; config.imagePadding = 10; config.titleAlignment = .leading
                 config.baseForegroundColor = accent
                 config.contentInsets = NSDirectionalEdgeInsets(top:12,leading:8,bottom:12,trailing:8)
                 button.configuration = config
@@ -3958,13 +4020,13 @@ private final class GoldgramOUChatScreen: UIViewController {
         subtitle.font = .preferredFont(forTextStyle:.subheadline); subtitle.adjustsFontForContentSizeCategory = true
         let balanceHeading = UILabel(); balanceHeading.text = "Баланс · нажмите для обновления"; balanceHeading.font = .preferredFont(forTextStyle:.footnote); balanceHeading.textColor = .secondaryLabel; balanceHeading.numberOfLines = 0
         let balanceCard = UIStackView(arrangedSubviews:[balanceHeading,balanceButton]); balanceCard.axis = .vertical
-        balanceCard.backgroundColor = .secondarySystemGroupedBackground; balanceCard.layer.cornerRadius = 16
+        balanceCard.backgroundColor = GoldgramOUAppearance.panel; balanceCard.layer.cornerRadius = 16
         balanceCard.isLayoutMarginsRelativeArrangement = true; balanceCard.layoutMargins = UIEdgeInsets(top:12,left:12,bottom:12,right:12)
         balanceButton.tintColor = .systemGreen; balanceButton.titleLabel?.font = .preferredFont(forTextStyle:.title2)
         balanceButton.titleLabel?.numberOfLines = 0; balanceButton.titleLabel?.adjustsFontForContentSizeCategory = true
         balanceButton.heightAnchor.constraint(greaterThanOrEqualToConstant:64).isActive = true
         let modelCard = UIStackView(arrangedSubviews:[modelButton,profileButton]); modelCard.axis = .vertical; modelCard.spacing = 8
-        modelCard.backgroundColor = .secondarySystemGroupedBackground; modelCard.layer.cornerRadius = 16
+        modelCard.backgroundColor = GoldgramOUAppearance.panel; modelCard.layer.cornerRadius = 16
         modelCard.isLayoutMarginsRelativeArrangement = true; modelCard.layoutMargins = UIEdgeInsets(top:12,left:12,bottom:12,right:12)
         for button in [modelButton,profileButton] {
             button.tintColor = accent; button.titleLabel?.numberOfLines = 0
@@ -3973,7 +4035,7 @@ private final class GoldgramOUChatScreen: UIViewController {
         }
         let dashboard = UIStackView(arrangedSubviews:[subtitle,balanceCard,modelCard])
         dashboard.axis = .vertical; dashboard.spacing = 12; dashboard.translatesAutoresizingMaskIntoConstraints = false
-        let tiles = [chatButton,historyButton,profilesButton,refreshButton,settingsButton,keyButton]
+        let tiles = [chatButton,profilesButton,historyButton,refreshButton,keyButton,settingsButton]
         let columns = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 1 : 2
         for offset in stride(from:0,to:tiles.count,by:columns) {
             let row = UIStackView(arrangedSubviews:Array(tiles[offset..<min(offset+columns,tiles.count)]))
@@ -3990,7 +4052,12 @@ private final class GoldgramOUChatScreen: UIViewController {
         sendButton.setContentHuggingPriority(.required,for:.horizontal)
         chatPanel.axis = .vertical; chatPanel.spacing = 8
         let dialogActions = UIStackView(arrangedSubviews:[clearButton,chatHistoryButton]); dialogActions.distribution = .fillEqually
-        chatPanel.addArrangedSubview(dialogActions); chatPanel.addArrangedSubview(transcript); chatPanel.addArrangedSubview(composer)
+        let chatHeader = UIStackView(arrangedSubviews:[chatProfileButton,chatModelButton,contextButton])
+        chatHeader.axis = .vertical; chatHeader.spacing = 0
+        chatHeader.backgroundColor = GoldgramOUAppearance.panel; chatHeader.layer.cornerRadius = 12
+        chatHeader.isLayoutMarginsRelativeArrangement = true; chatHeader.layoutMargins = UIEdgeInsets(top:2,left:10,bottom:2,right:10)
+        chatPanel.addArrangedSubview(chatHeader); chatPanel.addArrangedSubview(dialogActions); chatPanel.addArrangedSubview(table)
+        chatPanel.addArrangedSubview(copyButton); chatPanel.addArrangedSubview(composer)
         chatPanel.isHidden = true
         let stack = UIStackView(arrangedSubviews:[status,dashboardScroll,chatPanel])
         stack.axis = .vertical; stack.spacing = 6; stack.translatesAutoresizingMaskIntoConstraints = false
@@ -4037,12 +4104,18 @@ private final class GoldgramOUChatScreen: UIViewController {
         if #available(iOS 15.0, *), var config = keyButton.configuration { config.title = keyTitle; keyButton.configuration = config }
         else { keyButton.setTitle(keyTitle,for:.normal) }
         profileButton.setTitle("Профиль: "+profileName,for:.normal)
+        chatProfileButton.setTitle("Профиль: "+profileName,for:.normal)
+        chatProfileButton.isEnabled = ready && !busy && profileBook != nil
+        contextButton.setTitle("Контекст: до "+String(core.contextLimit)+" пар",for:.normal)
+        contextButton.isEnabled = ready && !busy
         profileButton.isEnabled = ready && !busy && profileBook != nil
         profilesButton.isEnabled = ready && !busy && profileBook != nil
         chatButton.isEnabled = ready && !busy; settingsButton.isEnabled = ready && !busy
         navigationItem.rightBarButtonItems?.last?.title = showingChat ? "Центр" : "Чат"
         let inherited = profileBook?.current != nil && profileBook?.current?.model == nil ? " · общая" : ""
         modelButton.setTitle("Модель: "+(selected ?? "выберите")+inherited+(selected != nil && !selectedAvailable ? " · недоступна/не проверена" : ""),for:.normal)
+        chatModelButton.setTitle("Модель: "+(selected ?? "выберите")+inherited+(selected != nil && !selectedAvailable ? " · недоступна" : ""),for:.normal)
+        chatModelButton.isEnabled = ready && !busy && !models.isEmpty
         keyButton.isEnabled = ready && !busy; modelButton.isEnabled = ready && !busy && !models.isEmpty
         refreshButton.isEnabled = ready && token == nil && hasKey
         balanceButton.isEnabled = ready && token == nil && hasKey && expectedGrants.contains("gold.ai.balance")
@@ -4062,11 +4135,77 @@ private final class GoldgramOUChatScreen: UIViewController {
             let detail = compatibleDialog ? dialogTitle : dialogTitle+" · только чтение; выберите исходный профиль и модель или новый диалог"
             status.text = (status.text ?? "")+"\n"+profileName+" · "+(selected ?? "модель не выбрана")+"\n"+detail
         }
-        var rows = history.map { ($0["role"] == "user" ? "Вы: " : "OpenUncensored: ")+($0["content"] ?? "") }
-        if !pendingQuestion.isEmpty { rows.append("Вы: "+pendingQuestion) }
-        if !partial.isEmpty { rows.append("OpenUncensored: "+partial) }
-        let value = rows.joined(separator:"\n\n")
-        if transcript.text != value { transcript.text = value; transcript.scrollRangeToVisible(NSRange(location:(value as NSString).length,length:0)) }
+        var next = history.map { ChatRow(user:$0["role"] == "user",text:$0["content"] ?? "",saved:true) }
+        if !pendingQuestion.isEmpty { next.append(ChatRow(user:true,text:pendingQuestion,saved:false)) }
+        if !partial.isEmpty { next.append(ChatRow(user:false,text:partial,saved:false)) }
+        copyButton.isEnabled = ready && next.contains(where:{ !$0.user })
+        if rows != next {
+            let atBottom = table.contentSize.height <= table.bounds.height + table.contentOffset.y + 120
+            rows = next; table.reloadData()
+            if showingChat && atBottom && !rows.isEmpty {
+                table.layoutIfNeeded()
+                table.scrollToRow(at:IndexPath(row:rows.count-1,section:0),at:.bottom,animated:false)
+            }
+        }
+        if !ready { richCache.removeAllObjects() }
+    }
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier:"OUMessage") ?? UITableViewCell(style:.subtitle,reuseIdentifier:"OUMessage")
+        guard rows.indices.contains(indexPath.row) else { return cell }
+        let row = rows[indexPath.row]
+        cell.textLabel?.text = row.user ? "Вы" : (row.saved ? "OpenUncensored" : "OpenUncensored · ответ")
+        cell.textLabel?.font = .preferredFont(forTextStyle:.caption1)
+        cell.textLabel?.textColor = row.user ? .systemBlue : GoldgramOUAppearance.accent
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
+        cell.detailTextLabel?.attributedText = nil; cell.detailTextLabel?.numberOfLines = 0
+        cell.detailTextLabel?.font = .preferredFont(forTextStyle:.body); cell.detailTextLabel?.textColor = .label
+        cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
+        if !row.user && row.saved {
+            let key = (row.text+"\u{0001}"+traitCollection.preferredContentSizeCategory.rawValue) as NSString
+            if let cached = richCache.object(forKey:key) { cell.detailTextLabel?.attributedText = cached }
+            else {
+                let rich = GoldgramPersonalRichText.render(row.text)
+                richCache.setObject(rich,forKey:key,cost:row.text.utf8.count)
+                cell.detailTextLabel?.attributedText = rich
+            }
+        } else { cell.detailTextLabel?.text = row.text }
+        cell.backgroundColor = row.user ? GoldgramOUAppearance.panel : GoldgramOUAppearance.canvas
+        cell.accessoryType = .none; cell.selectionStyle = .default
+        return cell
+    }
+    private func localSnapshot(_ expected: Data?) -> Bool {
+        guard valid(), dialogData == expected, let record = currentRecord() else { return false }
+        return record.ouDialogData == expected && record.ouProfileData == profileData
+    }
+    @objc private func copyLatest() {
+        guard localSnapshot(dialogData), let answer = rows.last(where:{ !$0.user }) else { return }
+        UIPasteboard.general.string = answer.text
+    }
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at:indexPath,animated:true)
+        guard rows.indices.contains(indexPath.row), localSnapshot(dialogData), presentedViewController == nil else { return }
+        let row = rows[indexPath.row], expected = dialogData
+        let alert = UIAlertController(title:row.user ? "Ваш вопрос" : "Ответ OU",message:nil,preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Копировать исходный текст",style:.default) { [weak self] _ in
+            guard let self, self.localSnapshot(expected) else { return }; UIPasteboard.general.string = row.text
+        })
+        if row.user && token == nil && compatibleDialog {
+            alert.addAction(UIAlertAction(title:"Вставить в поле вопроса",style:.default) { [weak self] _ in
+                guard let self, self.localSnapshot(expected), self.token == nil, self.compatibleDialog else { return }
+                self.question.text = row.text; self.question.becomeFirstResponder()
+            })
+        }
+        if !row.user {
+            let blocks = GoldgramPersonalChatRules.displayBlocks(row.text).filter { $0.isCode }
+            if !blocks.isEmpty {
+                alert.addAction(UIAlertAction(title:"Копировать код",style:.default) { [weak self] _ in
+                    guard let self, self.localSnapshot(expected) else { return }
+                    UIPasteboard.general.string = blocks.map { $0.text }.joined(separator:"\n\n")
+                })
+            }
+        }
+        alert.addAction(UIAlertAction(title:"Закрыть",style:.cancel)); present(alert,animated:true)
     }
     private func start() -> UUID? {
         guard token == nil, valid(), let acquired = GoldgramPluginRun.reserve(account:account,id:id) else { reportText = "AI Commander занят или недоступен"; render(); return nil }
@@ -4125,6 +4264,7 @@ private final class GoldgramOUChatScreen: UIViewController {
     private func refreshDialogs(_ record: GoldgramPluginRecord) {
         if record.ouDialogData != dialogData || dialogBook == nil {
             dialogData = record.ouDialogData; dialogBook = GoldgramOUDialogs.read(dialogData)
+            richCache.removeAllObjects()
             partial = ""; pendingQuestion = ""; question.text = ""
         }
     }
@@ -4141,6 +4281,7 @@ private final class GoldgramOUChatScreen: UIViewController {
         }
         record.ouDialogData = data
         guard store.put(record) else { reportText = "Не удалось записать историю OU."; return false }
+        if next.active != dialogBook?.active { richCache.removeAllObjects() }
         dialogData = data; dialogBook = next
         return true
     }
@@ -4155,10 +4296,10 @@ private final class GoldgramOUChatScreen: UIViewController {
         guard token == nil, valid(), let book = dialogBook else { return }
         let expected = dialogData
         let options: [[String:Any]] = book.sorted.map { dialog in
-            ["value":dialog.id.uuidString,"title":(dialog.pinned ? "★ " : "")+dialog.title+"\n"+dialog.scope.model+" · "+String(dialog.turns.count)+" пар · "+balanceFormatter.string(from:dialog.updated)]
+            ["value":dialog.id.uuidString,"title":dialog.title,"detail":dialog.scope.model+" · "+String(dialog.turns.count)+" пар · "+balanceFormatter.string(from:dialog.updated),"icon":dialog.pinned ? "pin.fill" : "bubble.left.and.bubble.right"]
         }
         guard !options.isEmpty else { reportText = "История пока пуста"; render(); return }
-        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Диалоги OU · "+String(book.dialogs.count),options:options,selected:book.active?.uuidString) { [weak self] value in
+        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Диалоги OU · "+String(book.dialogs.count),options:options,selected:book.active?.uuidString,ouStyle:true) { [weak self] value in
             guard let self, self.valid(), self.dialogData == expected, let raw = value as? String,
                   let id = UUID(uuidString:raw), let dialog = self.dialogBook?.dialogs.first(where:{ $0.id == id }) else { return }
             self.dialogActions(dialog,expected:expected)
@@ -4229,9 +4370,9 @@ private final class GoldgramOUChatScreen: UIViewController {
         guard token == nil, valid(), !models.isEmpty else { return }
         let options: [[String:Any]] = models.map { model in
             let price = model.input.flatMap { input in model.output.map { output in String(format:" · $%.3f / $%.3f за 1M",input*1_000_000,output*1_000_000) } } ?? ""
-            return ["value":model.id,"title":model.id+price]
+            return ["value":model.id,"title":model.id,"detail":price.isEmpty ? "Цена не указана" : price,"icon":"cube"]
         }
-        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Модели OpenUncensored",options:options,selected:selected) { [weak self] value in
+        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Модели OpenUncensored",options:options,selected:selected,ouStyle:true) { [weak self] value in
             guard let self, self.valid(), let model = value as? String, self.models.contains(where: { $0.id == model }) else { return }
             if var book = self.profileBook, var entry = book.current {
                 entry.model = model
@@ -4286,9 +4427,9 @@ private final class GoldgramOUChatScreen: UIViewController {
     @objc private func chooseProfile() {
         if metadataBusy { release() }
         guard token == nil, valid(), let book = profileBook else { return }
-        let options: [[String:Any]] = [["value":"none","title":"Без профиля"]] + book.sorted.map { ["value":$0.id.uuidString,"title":($0.favorite ? "★ " : "")+$0.title] }
+        let options: [[String:Any]] = [["value":"none","title":"Без профиля"]] + book.sorted.map { ["value":$0.id.uuidString,"title":$0.title,"detail":$0.model ?? "Общая модель","icon":$0.favorite ? "star.fill" : "person.crop.circle"] }
         let expected = profileData
-        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Профиль OU · новый контекст",options:options,selected:book.active?.uuidString ?? "none") { [weak self] value in
+        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Профиль OU · новый контекст",options:options,selected:book.active?.uuidString ?? "none",ouStyle:true) { [weak self] value in
             guard let self, self.valid(), self.profileData == expected, var next = self.profileBook, let value = value as? String else { return }
             if value == "none" { next.active = nil }
             else { guard let id = UUID(uuidString:value), next.entries.contains(where:{ $0.id == id }) else { return }; next.active = id }
@@ -4299,9 +4440,9 @@ private final class GoldgramOUChatScreen: UIViewController {
     @objc private func manageProfiles() {
         if metadataBusy { release() }
         guard token == nil, valid(), let book = profileBook else { return }
-        let options: [[String:Any]] = [["value":"new","title":"＋ Создать профиль"],["value":"import","title":"Импорт промпта из DeepSeek"],["value":"importJSON","title":"Импорт JSON · файл или текст"],["value":"exportJSON","title":"Экспорт JSON · файл или текст"]] + book.sorted.map { ["value":$0.id.uuidString,"title":($0.favorite ? "★ " : "")+$0.title] }
+        let options: [[String:Any]] = [["value":"new","title":"＋ Создать профиль"],["value":"import","title":"Импорт промпта из DeepSeek"],["value":"importJSON","title":"Импорт JSON · файл или текст"],["value":"exportJSON","title":"Экспорт JSON · файл или текст"]] + book.sorted.map { ["value":$0.id.uuidString,"title":$0.title,"detail":$0.model ?? "Общая модель","icon":$0.favorite ? "star.fill" : "person.crop.circle"] }
         let expected = profileData
-        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Библиотека OU · "+String(book.entries.count),options:options,selected:book.active?.uuidString) { [weak self] value in
+        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Библиотека OU · "+String(book.entries.count),options:options,selected:book.active?.uuidString,ouStyle:true) { [weak self] value in
             guard let self, self.valid(), self.profileData == expected, let value = value as? String else { return }
             if value == "new" { self.editProfile(nil) }
             else if value == "import" { self.importProfile() }
@@ -4362,7 +4503,7 @@ private final class GoldgramOUChatScreen: UIViewController {
         guard !entries.isEmpty else { reportText = "Нет пользовательских профилей DeepSeek"; render(); return }
         let expected = profileData
         let options: [[String:Any]] = entries.map { ["value":$0.id,"title":$0.title] }
-        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Импортировать только название и промпт",options:options,selected:nil) { [weak self] value in
+        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Импортировать только название и промпт",options:options,selected:nil,ouStyle:true) { [weak self] value in
             guard let self, self.valid(), self.profileData == expected, var next = self.profileBook,
                   let id = value as? String, let entry = entries.first(where:{ $0.id == id }) else { return }
             if next.copyPrompt(title:entry.title,prompt:entry.prompt) && self.persistProfiles(next) { self.reportText = "Промпт скопирован; ключи, история и согласия не перенесены"; self.render() }
@@ -4483,33 +4624,54 @@ private final class GoldgramOUChatScreen: UIViewController {
     @objc private func openCoreSettings() {
         if metadataBusy { release() }
         guard token == nil, valid() else { return }
-        let alert = UIAlertController(title:"Настройки OpenUncensored",message:"Баланс: кэш "+String(core.interval)+" мин. Автообновление при открытии: "+(core.autoBalance ? "вкл." : "выкл.")+".\nПодтверждать личные запросы: "+(core.directSend ? "нет" : "да")+".",preferredStyle:.actionSheet)
-        alert.addAction(UIAlertAction(title:"Интервал кэша баланса",style:.default) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in self?.chooseInterval() }
-        })
-        alert.addAction(UIAlertAction(title:core.autoBalance ? "Выключить автообновление" : "Включить автообновление",style:.default) { [weak self] _ in
-            guard let self, self.valid(), self.token == nil else { return }
-            self.core.autoBalance.toggle(); self.saveCore(); self.render()
-        })
-        alert.addAction(UIAlertAction(title:core.directSend ? "Вернуть подтверждения" : "Отключить повторные подтверждения",style:.default) { [weak self] _ in
-            guard let self, self.valid(), self.token == nil else { return }
-            if self.core.directSend { self.core.directSend = false; self.saveCore(); self.render() }
-            else { DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in self?.confirmDirectSend() } }
-        })
-        alert.addAction(UIAlertAction(title:"Закрыть",style:.cancel))
-        if let popover = alert.popoverPresentationController { popover.sourceView = settingsButton; popover.sourceRect = settingsButton.bounds }
-        present(alert,animated:true)
+        let options: [[String:Any]] = [
+            ["value":"context","title":"Контекст диалога","detail":"До "+String(core.contextLimit)+" пар · лимит 28 КБ текста","icon":"text.bubble"],
+            ["value":"interval","title":"Актуальность баланса","detail":String(core.interval)+" мин","icon":"clock"],
+            ["value":"auto","title":"Автообновление баланса","detail":core.autoBalance ? "Включено" : "Выключено","icon":"arrow.clockwise"],
+            ["value":"consent","title":"Подтверждения личных запросов","detail":core.directSend ? "Без профиля: отключены" : "Без профиля: включены","icon":"checkmark.shield"]
+        ]
+        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Настройки OU",options:options,selected:nil,ouStyle:true) { [weak self] value in
+            guard let self, self.valid(), let value = value as? String else { return }
+            if self.metadataBusy { self.release() }
+            guard self.token == nil else { return }
+            switch value {
+            case "context": self.chooseContext()
+            case "interval": self.chooseInterval()
+            case "auto": self.core.autoBalance.toggle(); self.saveCore(); self.render()
+            case "consent":
+                if self.core.directSend { self.core.directSend = false; self.saveCore(); self.render() }
+                else { self.confirmDirectSend() }
+            default: break
+            }
+        },animated:true)
+    }
+    @objc private func chooseContext() {
+        if metadataBusy { release() }
+        guard token == nil, valid() else { return }
+        let values = Array(0...GoldgramOUProtocol.maxContextPairs)
+        let options: [[String:Any]] = values.map { ["value":String($0),"title":String($0)+" пар","detail":$0 == 0 ? "Только текущий вопрос и профиль" : "До "+String($0*2)+" сообщений из истории","icon":"text.bubble"] }
+        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Контекст OU · до 60 пар",options:options,selected:String(core.contextLimit),ouStyle:true) { [weak self] value in
+            guard let self, self.valid(), let raw = value as? String, let count = Int(raw) else { return }
+            if self.metadataBusy { self.release() }
+            guard self.token == nil else { return }
+            var next = self.coreStore.read()
+            let increased = count > next.contextLimit
+            guard next.setContext(count), self.coreStore.write(next) else { self.reportText = "Не удалось сохранить контекст"; self.render(); return }
+            self.core = next
+            self.reportText = increased ? "Контекст сохранён. Для расширенного контекста подтвердите разрешения заново." : "Контекст сохранён. Лимит текста запроса 28 КБ."
+            self.render()
+        },animated:true)
     }
     private func chooseInterval() {
-        guard token == nil, valid(), presentedViewController == nil else { return }
-        let alert = UIAlertController(title:"Актуальность баланса",message:nil,preferredStyle:.alert)
-        for minutes in GoldgramOUCore.intervals {
-            alert.addAction(UIAlertAction(title:String(minutes)+" мин",style:.default) { [weak self] _ in
-                guard let self, self.valid(), self.token == nil else { return }
-                self.core.interval = minutes; self.saveCore(); self.render()
-            })
-        }
-        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+        if metadataBusy { release() }
+        guard token == nil, valid() else { return }
+        let options: [[String:Any]] = GoldgramOUCore.intervals.map { ["value":String($0),"title":String($0)+" мин","icon":"clock"] }
+        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Актуальность баланса",options:options,selected:String(core.interval),ouStyle:true) { [weak self] value in
+            guard let self, self.valid(), let raw = value as? String, let minutes = Int(raw), GoldgramOUCore.intervals.contains(minutes) else { return }
+            if self.metadataBusy { self.release() }
+            guard self.token == nil else { return }
+            self.core.interval = minutes; self.saveCore(); self.render()
+        },animated:true)
     }
     private func confirmDirectSend() {
         guard token == nil, valid(), presentedViewController == nil, let key = credential.read() else { return }
@@ -4527,7 +4689,7 @@ private final class GoldgramOUChatScreen: UIViewController {
               let record = currentRecord(), record.ouProfileData == profileData, record.ouDialogData == dialogData,
               let key = credential.read(), let selected, let model = models.first(where: { $0.id == selected }) else { render(); return }
         let text = question.text.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard let body = GoldgramOUProtocol.payload(model:selected,history:dialogs.current?.context ?? [],question:text,prompt:book.current?.prompt) else { reportText = "Введите вопрос до 8000 байт или сократите диалог"; render(); return }
+        guard let body = GoldgramOUProtocol.payload(model:selected,history:dialogs.current?.context(limit:core.contextLimit) ?? [],question:text,prompt:book.current?.prompt) else { reportText = "Введите вопрос до 8000 байт или сократите диалог"; render(); return }
         guard dialogs.appending(scope:scope,question:text,answer:"…",now:Date()) != nil else { reportText = "Лимит истории OU. Удалите ненужный диалог или начните новый."; render(); return }
         let document = String(data:body,encoding:.utf8).map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? true
         let skip = book.current.map { profileApproved($0,model:selected,document:document) } ?? coreStore.read().maySkipConfirmation(document:document)
@@ -4535,7 +4697,7 @@ private final class GoldgramOUChatScreen: UIViewController {
             stream(key:key,model:model,body:body,text:text); return
         }
         let expected = profileData, expectedDialogs = dialogData
-        let alert = UIAlertController(title:"Отправить в OpenUncensored?",message:"Модель: "+selected+"\nПрофиль: "+profileName+"\nПромпт профиля, вопрос и ограниченный контекст только этого диалога будут отправлены OpenUncensored и обслуживающему модель провайдеру. Запрос платный. Не передавайте конфиденциальные данные.",preferredStyle:.alert)
+        let alert = UIAlertController(title:"Отправить в OpenUncensored?",message:"Модель: "+selected+"\nПрофиль: "+profileName+"\nПромпт профиля, вопрос и до "+String(core.contextLimit)+" пар только этого диалога (в пределах 28 КБ текста) будут отправлены OpenUncensored и обслуживающему модель провайдеру. Запрос платный. Не передавайте конфиденциальные данные.",preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Отправить",style:.default) { [weak self] _ in
             guard let self, self.valid(), self.credential.read() == key, self.selected == selected, self.profileData == expected, self.dialogData == expectedDialogs,
                   self.scope == scope, let current = self.currentRecord(), current.ouProfileData == expected, current.ouDialogData == expectedDialogs else { return }
@@ -4595,11 +4757,11 @@ private final class GoldgramOUProfileEditor: UIViewController {
     }
     required init?(coder: NSCoder) { return nil }
     override func viewDidLoad() {
-        super.viewDidLoad(); title = "Профиль OU"; view.backgroundColor = .systemGroupedBackground
+        super.viewDidLoad(); title = "Профиль OU"; view.backgroundColor = GoldgramOUAppearance.canvas
+        view.tintColor = GoldgramOUAppearance.accent
         nameField.borderStyle = .roundedRect; nameField.placeholder = "Название"; nameField.text = original?.title
         nameField.font = .preferredFont(forTextStyle:.body); nameField.adjustsFontForContentSizeCategory = true
-        promptField.text = original?.prompt ?? ""; promptField.font = .preferredFont(forTextStyle:.body)
-        promptField.adjustsFontForContentSizeCategory = true; promptField.layer.cornerRadius = 12
+        GoldgramOUAppearance.editor(promptField); promptField.text = original?.prompt ?? ""
         promptField.accessibilityLabel = "Системный промпт"
         info.text = "Системный промпт · до 1200 символов / 3200 байт"; info.numberOfLines = 0
         info.font = .preferredFont(forTextStyle:.footnote); info.textColor = .secondaryLabel
@@ -4637,15 +4799,16 @@ private final class GoldgramOUProfileTransferScreen: UIViewController, UIDocumen
     }
     required init?(coder: NSCoder) { return nil }
     override func viewDidLoad() {
-        super.viewDidLoad(); view.backgroundColor = .systemGroupedBackground
+        super.viewDidLoad(); view.backgroundColor = GoldgramOUAppearance.canvas; view.tintColor = GoldgramOUAppearance.accent
         title = exportText == nil ? "Импорт профилей OU" : "Экспорт профилей OU"
         info.numberOfLines = 0; info.font = .preferredFont(forTextStyle:.footnote)
         info.text = exportText == nil ? "Вставьте JSON или выберите файл. Только названия и промпты, без ключей, моделей и разрешений. До 128 КиБ." : "Только названия и промпты. Проверьте текст перед передачей: промпты могут содержать личные данные."
-        editor.font = .preferredFont(forTextStyle:.body); editor.layer.cornerRadius = 12
+        GoldgramOUAppearance.editor(editor); info.textColor = .secondaryLabel; info.adjustsFontForContentSizeCategory = true
         editor.text = exportText ?? ""; editor.isEditable = exportText == nil
         editor.autocorrectionType = .no; editor.autocapitalizationType = .none
         editor.accessibilityLabel = "JSON профилей"
         let action = UIButton(type:.system)
+        GoldgramOUAppearance.button(action); GoldgramOUAppearance.button(fileButton)
         action.setTitle(exportText == nil ? "Проверить и импортировать" : "Копировать JSON",for:.normal)
         action.addTarget(self,action:#selector(mainAction),for:.touchUpInside)
         fileButton.setTitle(exportText == nil ? "Выбрать файл" : "Поделиться файлом JSON",for:.normal)
