@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## OU/DeepSeek native reply fix — #357 candidate (2026-12-06)
+- OU reply style/context from core; bounded ordinary visible same-thread text with native eligibility, no personal OU memory/IDs or protected/timed history. Per-kind optional generation approval scoped to model/profile/style/context and independent draft preview; mandatory timed-data warning retained, no auto-send. Both providers use exact selected native ReplyMessageSubject and draft insertion in one interface update for context-menu reply only. No new DB, SQLite/Ghost/Collector/Live Bridge changes. CI/device pending.
+
 ## OU local archive retrieval 3.0b1 — #356 candidate (2026-12-06)
 - Read-only lexical retrieval over one active personal OU dialogue's existing validated v2 page refs, bounded result previews, full source read on explicit selection, no network or new index. One foreground-initiated worker at a time, validates current record/profile/dialog on delivery; discard stale results; no interruption of bounded in-flight scan. Scope and consent for outbound requests unchanged; auto retrieval/context injection deferred to 3.0b2. Local mock-reader helper tests passed, full CI/device pending. No new DB or changes to SQLite/Ghost/Collector/Live Bridge.
 
