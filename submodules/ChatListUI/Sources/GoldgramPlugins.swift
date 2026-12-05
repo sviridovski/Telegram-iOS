@@ -6921,7 +6921,10 @@ final class GoldgramPluginChatRun {
               current.grants.contains("chat.write"), registrations(account: account).contains(where: { $0.id == id }) else { return (false, false) }
         return (true, GoldgramPluginConfirmationPolicy.skipDraft(current.confirmationPolicy, grants: current.grants))
     }
-    static func skipTimedTextPrompt(account: String, actionKey: String,routePeer: String? = nil) -> Bool {
+    static func skipTimedTextPrompt(account: String, actionKey: String) -> Bool {
+        skipTimedTextPrompt(account:account,actionKey:actionKey,routePeer:nil)
+    }
+    static func skipTimedTextPrompt(account: String, actionKey: String, routePeer: String?) -> Bool {
         guard let (id, local) = GoldgramPluginRouting.splitAction(actionKey) else { return false }
         let store = GoldgramPluginStore(account: account, isCurrent: { true })
         guard store.failure == nil, !store.state.safe, let current = store.record(id), current.enabled,

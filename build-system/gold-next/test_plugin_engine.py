@@ -624,6 +624,12 @@ assert 'Сообщение с автоудалением' in chat and 'Autoclear
 assert 'guard registration == nil, draft.writable' in ai and 'guard draft.writable, self.token' in ai
 
 assert 'var allowTimedTextWithoutPrompt: Bool?' in source and 'skipTimedTextPrompt(account: String, actionKey: String)' in source
+# Preserve legacy timed-text consent API and explicit peer-scoped OU checks.
+assert 'skipTimedTextPrompt(account:account,actionKey:actionKey,routePeer:nil)' in source
+assert 'skipTimedTextPrompt(account: String, actionKey: String, routePeer: String?)' in source
+assert 'GoldgramOUTelegramRoute.enabled(account:account,record:current,peer:routePeer)' in source
+assert 'public static func skipTimedTextPrompt(account: String, actionKey: String)' in ai
+assert 'public static func skipTimedTextPrompt(account: String, actionKey: String, routePeer: String?)' in ai
 assert 'thread.channelMessageId == id || thread.effectiveMessageId == id' in chat
 assert 'thread.isChannelPost, !thread.isNotAvailable' in chat
 assert 'peer == message.id.peerId || self.goldgramPluginDiscussionRoot(message.id)' in chat

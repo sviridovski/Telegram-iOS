@@ -1368,7 +1368,8 @@ public final class GoldgramAIButtonGroup: UIView {
     private var dragOrigin = CGPoint.zero
     private var dragAnchor: CGPoint?
     public static func isEnabled(account: String) -> Bool { GoldgramAIButton.isEnabled(account: account) }
-    public static func skipTimedTextPrompt(account: String, actionKey: String, routePeer: String? = nil) -> Bool { GoldgramPluginChatRun.skipTimedTextPrompt(account: account, actionKey: actionKey,routePeer:routePeer) }
+    public static func skipTimedTextPrompt(account: String, actionKey: String) -> Bool { GoldgramPluginChatRun.skipTimedTextPrompt(account: account, actionKey: actionKey) }
+    public static func skipTimedTextPrompt(account: String, actionKey: String, routePeer: String?) -> Bool { GoldgramPluginChatRun.skipTimedTextPrompt(account: account, actionKey: actionKey,routePeer:routePeer) }
     public static func pluginMenu(account: String, mediaOnly: Bool = false, routePeer: String? = nil) -> [[String: String]] { GoldgramPluginChatRun.menu(account: account, mediaOnly: mediaOnly,routePeer:routePeer) }
     private let routePeer: String?
     public init(account: String, presenter: UIViewController, routePeer: String? = nil, snapshot: @escaping () -> GoldgramAIDraft?, pluginContext: (() -> [String: Any])? = nil, insert: @escaping (GoldgramAIDraft, String) -> Bool) {
