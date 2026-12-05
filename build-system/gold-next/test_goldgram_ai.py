@@ -1629,3 +1629,70 @@ assert 'current.contextActions == record.contextActions, current.fileData == rec
 assert 'next.contextMenu = menu' in plugins and 'Контекстное меню OU' in plugins
 assert 'draftPolicy(account: config.account, id: pluginId, routePeer:routePeer)' in s
 assert 'draftPolicy(account: self.config.account, id: pluginId, routePeer:self.routePeer)' in s
+
+
+# OU 3.0a1: real filesystem fixtures; no live app migration or paid request.
+ou_archive = s.split("// BEGIN GOLDGRAM_OU_PAGED_ARCHIVE_V1\n",1)[1].split("// END GOLDGRAM_OU_PAGED_ARCHIVE_V1",1)[0]
+ou_archive_fixture = r'''
+let root = FileManager.default.temporaryDirectory.appendingPathComponent("OU-archive-"+UUID().uuidString,isDirectory:true)
+defer { try? FileManager.default.removeItem(at:root) }
+let archive = GoldgramOUPagedArchive(root:root)
+let scope = GoldgramOUDialogs.Scope(model:"model-a",profile:nil,revision:nil)
+let now = Date(timeIntervalSince1970:1000)
+var old = GoldgramOUDialogs()
+for i in 0..<80 { old = old.appending(scope:scope,question:"Q"+String(i),answer:"A"+String(i),now:now)! }
+old.dialogs[0].pinned = true
+old.dialogs[0].memory = GoldgramOUMemory(enabled:true,notes:[.init(text:"Pinned fact",included:true)])
+let original = old
+let oldBytes = old.encode()!
+precondition(try! archive.readIndex() == nil)
+var index = try! archive.migrate(old)
+precondition(old == original && GoldgramOUDialogs.read(oldBytes) == old)
+precondition(index.current?.id == old.current?.id && index.current?.scope == scope && index.current?.pinned == true)
+precondition(index.current?.title == old.current?.title && index.current?.updated == now && index.current?.memory == old.current?.memory)
+precondition(index.current?.count == 80 && index.current?.pages.count == 10)
+let migrated = try! index.current!.pages.flatMap { try archive.readPage($0) }
+precondition(migrated == old.current!.turns)
+precondition((try! archive.recent(index.current!,limit:60)) == Array(migrated.suffix(60)))
+precondition((try! archive.recent(index.current!,limit:0)).isEmpty)
+do { _ = try archive.migrate(old); preconditionFailure("migration replaced index") } catch {}
+let firstPage = index.current!.pages.first!
+let stale = index
+let dialogue = index.current!.id
+for i in 80..<1000 {
+    index = try! archive.append(expected:index,dialogue:dialogue,scope:scope,turn:.init(question:"Q"+String(i),answer:"A"+String(i)),now:now)
+}
+precondition(index.current?.count == 1000 && index.current?.pages.count == 125)
+precondition(index.current?.pages.first == firstPage)
+precondition((try! archive.readPage(firstPage)).first?.question == "Q0")
+precondition((try! archive.recent(index.current!,limit:60)).first?.question == "Q940")
+precondition((try! archive.recent(index.current!,limit:60)).last?.answer == "A999")
+precondition(try! GoldgramOUPagedArchive(root:root).readIndex() == index)
+let reloaded = try! index.current!.pages.flatMap { try archive.readPage($0) }
+precondition(reloaded.enumerated().allSatisfy { $0.element.question == "Q"+String($0.offset) && $0.element.answer == "A"+String($0.offset) })
+do { _ = try archive.append(expected:stale,dialogue:dialogue,scope:scope,turn:.init(question:"Stale",answer:"No"),now:now); preconditionFailure("stale commit") } catch {}
+do { _ = try archive.append(expected:index,dialogue:dialogue,scope:.init(model:"other",profile:nil,revision:nil),turn:.init(question:"Wrong",answer:"No"),now:now); preconditionFailure("scope changed") } catch {}
+precondition(try! archive.readIndex() == index)
+let corrupt = index.current!.pages.last!
+let corruptURL = root.appendingPathComponent(corrupt.id.uuidString+".json")
+try! Data("broken".utf8).write(to:corruptURL)
+do { _ = try archive.readPage(corrupt); preconditionFailure("corrupt page accepted") } catch {}
+do { _ = try archive.append(expected:index,dialogue:dialogue,scope:scope,turn:.init(question:"After",answer:"No"),now:now); preconditionFailure("corrupt tail overwritten") } catch {}
+precondition(try! archive.readIndex() == index)
+let independentRoot = root.deletingLastPathComponent().appendingPathComponent("OU-independent-"+UUID().uuidString,isDirectory:true)
+defer { try? FileManager.default.removeItem(at:independentRoot) }
+let independent = GoldgramOUPagedArchive(root:independentRoot)
+precondition(try! independent.readIndex() == nil)
+let empty = try! independent.migrate(GoldgramOUDialogs())
+precondition(empty.dialogues.isEmpty && empty.active == nil)
+print("OU paged archive migration, 1000-turn persistence and fail-closed fixtures passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_dialogs+ou_archive+ou_archive_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-archive-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"ou-archive-test")],check=True,timeout=60)
+assert 'var ouDialogData: Data?' in plugins
+assert 'GoldgramOUPagedArchive' not in plugins  # foundation only; no live migration until next integration step
+assert 'try bytes.write(to:indexURL,options:[.atomic' in ou_archive
+assert 'GoldgramOUProtocol.maxContextPairs' in ou_archive
