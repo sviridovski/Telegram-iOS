@@ -3,7 +3,9 @@
 **Актуализировано: 05.12.2026.** Это короткий оперативный паспорт. Язык общения — русский, прямо и по делу.
 
 ## Новый приоритет пользователя — AI Commander Personal AI (01.12.2026)
-**Current priority 05.12.2026:** OU first, #349 user accepted; #350 failed preflight, #351 compatibility fix CI SUCCESS, device acceptance pending. Absolute SQLite P0 crash/data-integrity remains, interrupt optional work for new P0 incidents; Archive Reliability 2.0 immediately after OU. Other AI Intelligence/DeepSeek features paused. See [OU_INTEGRATION_ROADMAP.md](./OU_INTEGRATION_ROADMAP.md) and [OU_UI_DESIGN.md](./OU_UI_DESIGN.md).
+**Current priority 05.12.2026:** OU first, #351 CI SUCCESS and user accepted; resume OU custom Telegram tools. Absolute SQLite P0 crash/data-integrity remains, interrupt optional work for new P0 incidents; Archive Reliability 2.0 immediately after OU. Other AI Intelligence/DeepSeek features paused. See [OU_INTEGRATION_ROADMAP.md](./OU_INTEGRATION_ROADMAP.md) and [OU_UI_DESIGN.md](./OU_UI_DESIGN.md).
+
+05.12.2026 — user explicitly reports #351 tested, everything good, requests continuation. #351 last device-accepted (general acceptance, not individual proof of all per-chat scenarios or multi-day P0); #349 fallback. Previous interrupted chat intended shared AI Commander custom Telegram tools for OU; live code HEAD still #351, no #352 push/run found. Resume OU 2.3c from #351: reuse authoritative local tool library, only explicitly selected input, no automatic history, preserve DeepSeek and SQLite/Ghost/Collector/Live Bridge. P0 absolute, Archive immediately after OU.
 
 05.12.2026 — #351 CI SUCCESS verified, attempt 1, exact code HEAD 8ec022d1e9a62ddb87eb6d12ac0cc6f0fea380ea, run 47466224702, 02:13:33Z–02:40:26Z (26m53s; target 15–20m not met). Build job 145503591975 successful, refresh lifecycle and SQLite migration/plugin/AI contract preflight passed, native compilation and packaging successful; bounded Bazel restore/save and cached Mx validation successful, Mx rebuild skipped; actual cache hit ratio not measured. IPA 15910996145 (93281286 bytes), dSYMs 15910876256 (20813586 bytes), both nonexpired and bound to exact code SHA. #349 remains last user-accepted build; #351 iPhone tests pending (long-press, two independent chats/provider/profile, restart, revert to inherit, context menu/TTL consent and global route regression). No new code, paid API request or build requested. P0 remains open, Archive immediately after OU. Next after device acceptance: custom Telegram tools, finance history and final OU polish.
 
@@ -137,14 +139,14 @@
 ## 2. Текущая контрольная точка (заменять, не дописывать историю)
 | Что | Состояние |
 | --- | --- |
-| Последняя рабочая/принятая в проверенных сценариях | #349 OU 2.5a green, user checked; #348 fallback. Balance acceptance general; P0 open. |
+| Последняя рабочая/принятая в проверенных сценариях | #351 OU 2.3b green, user checked; #349 fallback. General acceptance; P0 open. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
 | HEAD кода | `8ec022d1e9a62ddb87eb6d12ac0cc6f0fea380ea` (#351 OU 2.3b compatibility fix) |
-| Последний CI | [#351](https://github.com/sviridovski/Telegram-iOS/actions/runs/47466224702) SUCCESS (26m53s), IPA 15910996145, device pending; #350 FAILURE (4m28s); #349 SUCCESS (33m39s), user checked, IPA 15851106299. |
+| Последний CI | [#351](https://github.com/sviridovski/Telegram-iOS/actions/runs/47466224702) SUCCESS (26m53s), IPA 15910996145, user checked; #350 FAILURE (4m28s); #349 SUCCESS (33m39s), user checked, IPA 15851106299. |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
 | Блокер | P0 открыт. Первичная функциональная проверка #315 успешна по трём названным сценариям, 0xDEAD10CC требует длительной проверки на iPhone. Один из подтверждённых эпизодов произошёл до 72ч с загрузки. |
 | GoldAPI | 1.4.0 unchanged; GGAPI 5 unchanged externally; #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | Verify #351 on iPhone per-chat provider/profile/long-press/menu/consent/restart; then OU custom Telegram tools, finance history, final polish. Archive after OU; P0 absolute. |
+| Следующее действие | OU custom Telegram tools (2.3c), finance history, final polish. Archive after OU; P0 absolute. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | CI | Цель 15–20 мин с действующими проверками. #351 — SUCCESS 26м53с. #350 — FAILURE 4м28с (AI preflight). #349 — SUCCESS 33м39с. #348 — SUCCESS 33м02с. #347 — SUCCESS 33м30с. #346 — SUCCESS 32м19с. #345 — SUCCESS 29м19с (cache hit rate not inspected). #340 — SUCCESS 37м25с. #315 — 18м35с. #312 — failure 12м13с. #311 — failure 8м38с. #310 — 32м05с. |
 
