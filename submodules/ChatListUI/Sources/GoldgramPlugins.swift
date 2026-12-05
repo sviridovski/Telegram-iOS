@@ -4782,12 +4782,18 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         guard token == nil, valid(), let record = currentRecord() else { return }
         let initial = coreStore.read(), expectedProfile = record.ouProfileData, expectedKey = credential.read()
         let scope = GoldgramOUTelegramRoute.scope(core:initial,record:record)
-        let screen = GoldgramOUTelegramSettingsScreen(options:initial.telegram,scope:scope,hasKey:expectedKey != nil,profileName:profileName) { [weak self] options in
+        let menuRows = GoldgramOUTelegramRoute.menuRows(record:record)
+        let legacyUI = record.uiOptions ?? GoldgramPluginUIOptions()
+        var initialMenu = initial.telegram.contextMenu ?? .init(enabled:legacyUI.contextEnabled,hidden:legacyUI.hiddenActions.filter { GoldgramOUTelegramOptions.isNativeContextAction($0) })
+        initialMenu.retain(Set(menuRows.compactMap { $0["id"] }))
+        let screen = GoldgramOUTelegramSettingsScreen(options:initial.telegram,scope:scope,hasKey:expectedKey != nil,profileName:profileName,menuRows:menuRows,initialMenu:initialMenu) { [weak self] options in
             guard let self, UIApplication.shared.applicationState == .active, self.token == nil,
                   self.navigationController?.topViewController is GoldgramOUTelegramSettingsScreen,
                   let acquired = GoldgramPluginRun.reserve(account:self.account,id:self.id) else { return false }
             defer { GoldgramPluginRun.releaseUpdateLease(acquired) }
             guard let current = self.currentRecord(), current.ouProfileData == expectedProfile,
+                  current.contextActions == record.contextActions, current.fileData == record.fileData,
+                  current.uiOptions == record.uiOptions,
                   self.credential.read() == expectedKey, options.valid else { return false }
             var next = self.coreStore.read()
             guard next.telegram == initial.telegram, next.selectedModel == initial.selectedModel,
@@ -5047,9 +5053,15 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
     private let scope: GoldgramOUTelegramOptions.Approval?
     private let hasKey: Bool
     private let profileName: String
+    private let standardRows: [[String:String]]
+    private let customRows: [[String:String]]
+    private var menu: GoldgramOUTelegramOptions.ContextMenu
     private let onSave: (GoldgramOUTelegramOptions) -> Bool
-    init(options: GoldgramOUTelegramOptions, scope: GoldgramOUTelegramOptions.Approval?, hasKey: Bool, profileName: String, onSave: @escaping (GoldgramOUTelegramOptions)->Bool) {
+    init(options: GoldgramOUTelegramOptions, scope: GoldgramOUTelegramOptions.Approval?, hasKey: Bool, profileName: String, menuRows: [[String:String]], initialMenu: GoldgramOUTelegramOptions.ContextMenu, onSave: @escaping (GoldgramOUTelegramOptions)->Bool) {
         self.options = options; self.scope = scope; self.hasKey = hasKey; self.profileName = profileName; self.onSave = onSave
+        self.standardRows = menuRows.filter { GoldgramOUTelegramOptions.tool(event:"context.tap",key:$0["id"]) != nil }
+        self.customRows = menuRows.filter { GoldgramOUTelegramOptions.customActionID(event:"context.tap",key:$0["id"]) != nil }
+        self.menu = initialMenu
         super.init(style:.insetGrouped)
         if options.provider != "ou" || options.approval != scope { self.options.approval = nil }
     }
@@ -5061,24 +5073,29 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
         navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Сохранить",style:.done,target:self,action:#selector(save))
     }
     @objc private func save() {
-        if onSave(options) { navigationController?.popViewController(animated:true) }
+        var next = options
+        next.contextMenu = menu
+        if onSave(next) { navigationController?.popViewController(animated:true) }
         else { notice("Выберите доступную модель OU и сохраните API-ключ. Если настройки или аккаунт изменились, откройте экран заново.") }
     }
     private func notice(_ message: String) {
         let alert = UIAlertController(title:"Telegram · AI",message:message,preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"OK",style:.default)); present(alert,animated:true)
     }
-    override func numberOfSections(in tableView: UITableView) -> Int { 4 }
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { [2,2,2,2][section] }
+    override func numberOfSections(in tableView: UITableView) -> Int { 7 }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { [2,2,2,2,2,standardRows.count,max(1,customRows.count)][section] }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        ["Провайдер ответов","Модель и профиль OU","Генерация","Приватность"][section]
+        ["Провайдер ответов","Модель и профиль OU","Генерация","Приватность","Контекстное меню OU","Стандартные инструменты OU","Свои инструменты OU"][section]
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch section {
         case 0: return "Плавающая кнопка AI и стандартные текстовые действия: ответ, переписывание, перевод, сводка, объяснение, тон, манипуляции, мошенничество, варианты. Свои инструменты AI Commander доступны через контекстное меню; только выбранный текст, всегда с подтверждением. Команды и панель своих инструментов пока не перенесены в OU. Другие действия остаются DeepSeek. Нет автоматического перехода к другому провайдеру."
         case 1: return "OU использует выбранную в своём центре модель и профиль. Личные диалоги OU и их история не отправляются в Telegram."
         case 2: return "Переключает реальный транспорт OU: поток SSE с кнопкой остановки или обычный JSON-ответ. Свои инструменты используют модель, профиль и стиль OU; параметры мышления DeepSeek не переносятся. Режимы дополнения и буфера показывают окно результата. DeepSeek сохраняет свои настройки."
-        default: return "Отправляется только выбранный допустимый текст или ваш черновик, не история чата и не метаданные. Платный запрос. Для допустимого текста с автоудалением всегда требуется отдельное подтверждение; внешние сервисы могут хранить копии. Защищённые, секретные и одноразовые сообщения не поддерживаются. Отправка в Telegram только вручную."
+        case 3: return "Отправляется только выбранный допустимый текст или ваш черновик, не история чата и не метаданные. Платный запрос. Для допустимого текста с автоудалением всегда требуется отдельное подтверждение; внешние сервисы могут хранить копии. Защищённые, секретные и одноразовые сообщения не поддерживаются. Отправка в Telegram только вручную."
+        case 4: return "Настройки только для OU, включая чаты с индивидуальным провайдером. Плавающая кнопка и отдельные действия DeepSeek не меняются. Нажмите «Сохранить»."
+        case 5: return "Недоступные команды сначала включите в AI Commander. Настройки OU не расширяют разрешения плагина."
+        default: return "Создавайте свои инструменты в AI Commander и включайте их регистрацию в меню. Здесь можно отдельно скрыть их для OU."
         }
     }
     private func toggle(_ cell: UITableViewCell,title: String,on: Bool,enabled: Bool,change: @escaping (UISwitch)->Void) {
@@ -5117,12 +5134,42 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
                 alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); self.present(alert,animated:true)
             }
         case (3,1): cell.textLabel?.text = "Предпросмотр черновика"; cell.detailTextLabel?.text = "Всегда включён для OU"
+        case (4,0):
+            toggle(cell,title:"Показывать меню OU",on:menu.enabled,enabled:true) { [weak self] control in
+                guard let self else { return }; self.menu.enabled = control.isOn; self.tableView.reloadData()
+            }
+            let available = (standardRows+customRows).filter { $0["available"] == "1" }
+            let visible = available.filter { menu.shows($0["id"] ?? "") }.count
+            cell.detailTextLabel?.text = "Видимых: "+String(visible)+" из "+String(available.count)
+        case (4,1):
+            cell.textLabel?.text = "Сбросить настройки меню OU"
+            cell.detailTextLabel?.text = "Показать все доступные OU-инструменты"
+            cell.selectionStyle = .default
+        case (5,_),(6,_):
+            if indexPath.section == 6 && customRows.isEmpty {
+                cell.textLabel?.text = "Нет своих инструментов"
+                cell.detailTextLabel?.text = "Добавьте их в AI Commander."
+                break
+            }
+            let row = indexPath.section == 5 ? standardRows[indexPath.row] : customRows[indexPath.row]
+            let id = row["id"] ?? "", available = row["available"] == "1"
+            toggle(cell,title:row["title"] ?? id,on:available && !menu.hidden.contains(id),enabled:menu.enabled && available) { [weak self] control in
+                guard let self else { return }
+                if !self.menu.setVisible(control.isOn,id:id) { self.notice("Не удалось изменить видимость."); }
+                self.tableView.reloadData()
+            }
+            if !available { cell.detailTextLabel?.text = "Не зарегистрирован в меню AI Commander" }
         default: break
         }
         return cell
     }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at:indexPath,animated:true)
+        if indexPath.section == 4 && indexPath.row == 1 {
+            let alert = UIAlertController(title:"Сбросить меню OU?",message:"Все доступные OU-инструменты будут показаны после сохранения. DeepSeek не изменится.",preferredStyle:.alert)
+            alert.addAction(UIAlertAction(title:"Сбросить",style:.default) { [weak self] _ in self?.menu = .init(); self?.tableView.reloadData() })
+            alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true); return
+        }
         guard indexPath.section == 0 else { return }
         let provider = indexPath.row == 1 ? "ou" : "deepseek"
         if provider == "ou" && (!hasKey || scope == nil) { notice("Сначала настройте ключ и доступную модель OU."); return }
@@ -6777,6 +6824,25 @@ private enum GoldgramOUTelegramRoute {
     static func enabled(account: String, record: GoldgramPluginRecord, peer: String? = nil) -> Bool {
         allowed(record) && GoldgramOUCoreStore(account:account+"."+record.id.uuidString).read().telegram.effectiveProvider(peer) == "ou"
     }
+    @MainActor
+    static func menuRows(record: GoldgramPluginRecord) -> [[String:String]] {
+        let registered = GoldgramPluginChatRun.validateActions(record.contextActions)
+        let ids = Set(registered.compactMap { $0["id"] })
+        let titles: [GoldgramOUTelegramOptions.Tool:String] = [
+            .reply:"Ответить",.rewrite:"Переписать",.translate:"Перевести",.summary:"Сводка",.explain:"Объяснить",
+            .tone:"Проверить тон",.manip:"Манипуляции",.scam:"Антискам",.variants:"3 варианта ответа"]
+        var rows = GoldgramOUTelegramOptions.Tool.allCases.map { tool -> [String:String] in
+            let id = "aicc_ctx_"+tool.rawValue
+            return ["id":id,"title":titles[tool] ?? tool.rawValue,"available":allowed(record) && ids.contains(id) ? "1" : "0"]
+        }
+        if let library = GoldgramWorkspaceLibrary.combined(legacy:record.fileData?["aicc-workspace-v1.json"],modern:record.fileData?[GoldgramPluginStore.profileFile]) {
+            rows += library.tools.map { entry in
+                let id = "aicc_ctx_"+entry.id
+                return ["id":id,"title":entry.title,"available":allowed(record) && entry.menu == true && ids.contains(id) ? "1" : "0"]
+            }
+        }
+        return rows
+    }
     static func customTool(record: GoldgramPluginRecord, id: String) -> GoldgramWorkspaceLibrary.Entry? {
         guard allowed(record),
               let library = GoldgramWorkspaceLibrary.combined(legacy:record.fileData?["aicc-workspace-v1.json"],modern:record.fileData?[GoldgramPluginStore.profileFile]) else { return nil }
@@ -6903,7 +6969,7 @@ final class GoldgramPluginChatRun {
             guard p.enabled, p.grants.contains("ui.mutate"), p.manifest.required.isSubset(of: Set(p.grants)), Set(p.grants).isSubset(of: GoldgramPluginManifest.supported) else { return nil }
             let ui = p.uiOptions ?? GoldgramPluginUIOptions()
             let title = p.chatButtonHidden == true || p.floatingTitle == nil ? nil : (GoldgramOUTelegramRoute.enabled(account:account,record:p,peer:routePeer) ? "OU" : (ui.buttonTitle ?? p.floatingTitle))
-            let actions = p.grants.contains("messages.read") ? ui.visibleActions(validateActions(p.contextActions)) : []
+            let actions = p.grants.contains("messages.read") ? visibleActions(p,account:account,routePeer:routePeer) : []
             guard title != nil || !actions.isEmpty else { return nil }
             return GoldgramPluginRegistration(id: p.id, name: p.manifest.name, title: title, actions: actions, code: p.code, grants: p.grants)
         }
@@ -6913,8 +6979,16 @@ final class GoldgramPluginChatRun {
         guard store.failure == nil, !store.state.safe, let p = store.record(registration.id), p.enabled else { return false }
         return p.code == registration.code && p.grants == registration.grants
     }
-    private static func visibleActions(_ record: GoldgramPluginRecord) -> [[String: String]] {
-        (record.uiOptions ?? GoldgramPluginUIOptions()).visibleActions(validateActions(record.contextActions))
+    private static func visibleActions(_ record: GoldgramPluginRecord, account: String, routePeer: String?) -> [[String: String]] {
+        let registered = validateActions(record.contextActions)
+        let legacy = (record.uiOptions ?? GoldgramPluginUIOptions()).visibleActions(registered)
+        guard GoldgramOUTelegramRoute.allowed(record) else { return legacy }
+        let options = GoldgramOUCoreStore(account:account+"."+record.id.uuidString).read().telegram
+        guard options.effectiveProvider(routePeer) == "ou" else { return legacy }
+        return options.visibleContextActions(registered:registered,legacyVisible:legacy,peer:routePeer).filter {
+            guard let id = GoldgramOUTelegramOptions.customActionID(event:"context.tap",key:$0["id"]) else { return true }
+            return GoldgramOUTelegramRoute.customTool(record:record,id:id) != nil
+        }
     }
     static func validateActions(_ raw: Any?) -> [[String: String]] {
         guard let list = raw as? [[String: String]] else { return [] }
@@ -6922,9 +6996,12 @@ final class GoldgramPluginChatRun {
         return Array(list.filter { item in guard let id = item["id"], let title = item["title"], !id.isEmpty, id.count <= 100, !title.isEmpty, title.count <= 160 else { return false }; return seen.insert(id).inserted }.prefix(24))
     }
     static func draftPolicy(account: String, id: UUID) -> (allowed: Bool, skip: Bool) {
+        draftPolicy(account:account,id:id,routePeer:nil)
+    }
+    static func draftPolicy(account: String, id: UUID, routePeer: String?) -> (allowed: Bool, skip: Bool) {
         let store = GoldgramPluginStore(account: account, isCurrent: { true })
         guard store.failure == nil, !store.state.safe, let current = store.record(id), current.enabled,
-              current.grants.contains("chat.write"), registrations(account: account).contains(where: { $0.id == id }) else { return (false, false) }
+              current.grants.contains("chat.write"), registrations(account: account,routePeer:routePeer).contains(where: { $0.id == id }) else { return (false, false) }
         return (true, GoldgramPluginConfirmationPolicy.skipDraft(current.confirmationPolicy, grants: current.grants))
     }
     static func skipTimedTextPrompt(account: String, actionKey: String) -> Bool {
@@ -6934,7 +7011,7 @@ final class GoldgramPluginChatRun {
         guard let (id, local) = GoldgramPluginRouting.splitAction(actionKey) else { return false }
         let store = GoldgramPluginStore(account: account, isCurrent: { true })
         guard store.failure == nil, !store.state.safe, let current = store.record(id), current.enabled,
-              registrations(account: account).contains(where: { $0.id == id && $0.actions.contains(where: { $0["id"] == local }) }) else { return false }
+              registrations(account: account,routePeer:routePeer).contains(where: { $0.id == id && $0.actions.contains(where: { $0["id"] == local }) }) else { return false }
         if GoldgramOUTelegramRoute.enabled(account:account,record:current,peer:routePeer),
            GoldgramOUTelegramOptions.tool(event:"context.tap",key:local) != nil || GoldgramOUTelegramOptions.customActionID(event:"context.tap",key:local) != nil { return false }
         return GoldgramPluginConfirmationPolicy.skipTimedText(current.confirmationPolicy, grants: current.grants)
@@ -7006,21 +7083,23 @@ final class GoldgramPluginChatRun {
     func cancel() { let old = run; run = nil; old?.cancel(); let native = ouRun; ouRun = nil; native?.cancel() }
     func start(account: String, presenter: UIViewController, id: UUID, context: [String: Any], event: String = "floating.tap", key: String? = nil, valid: @escaping () -> Bool, completion: @escaping ([String: Any]?, String?) -> Void) {
         let store = GoldgramPluginStore(account: account, isCurrent: valid)
+        let routePeer = context["peerId"] as? String
         guard valid(), store.failure == nil, !store.state.safe, let p = store.record(id), p.enabled, p.grants.contains("ui.mutate"),
               p.manifest.required.isSubset(of: Set(p.grants)), Set(p.grants).isSubset(of: GoldgramPluginManifest.supported),
-              (event == "floating.tap" && p.floatingTitle != nil && p.chatButtonHidden != true) || (event == "context.tap" && p.grants.contains("messages.read") && Self.visibleActions(p).contains(where: { $0["id"] == key })) else { completion(nil, "Действие плагина недоступно."); return }
+              (event == "floating.tap" && p.floatingTitle != nil && p.chatButtonHidden != true) || (event == "context.tap" && p.grants.contains("messages.read") && Self.visibleActions(p,account:account,routePeer:routePeer).contains(where: { $0["id"] == key })) else { completion(nil, "Действие плагина недоступно."); return }
         let mediaAllowed = ["media.read", "messages.read", "chat.read"].allSatisfy { p.grants.contains($0) }
         if let selected = context["selectedMessage"] as? [String: Any], selected["mediaKind"] != nil,
             (selected["text"] as? String ?? "").isEmpty, !mediaAllowed { completion(nil, "Нет разрешения на медиа."); return }
         guard let lease = GoldgramPluginRun.reserve(account: account, id: id) else { completion(nil, "Плагин занят или достигнут лимит 4 выполнений."); return }
+        let initialOU = GoldgramOUTelegramRoute.enabled(account:account,record:p,peer:routePeer)
         let stillValid = {
             guard valid() else { return false }
             let latest = GoldgramPluginStore(account: account, isCurrent: valid)
             guard latest.failure == nil, !latest.state.safe, let current = latest.record(id) else { return false }
             return current.enabled && current.code == p.code && current.grants == p.grants &&
-                ((event == "floating.tap" && current.floatingTitle != nil && current.chatButtonHidden != true) || (event == "context.tap" && Self.visibleActions(current).contains(where: { $0["id"] == key })))
+                GoldgramOUTelegramRoute.enabled(account:account,record:current,peer:routePeer) == initialOU &&
+                ((event == "floating.tap" && current.floatingTitle != nil && current.chatButtonHidden != true) || (event == "context.tap" && Self.visibleActions(current,account:account,routePeer:routePeer).contains(where: { $0["id"] == key })))
         }
-        let routePeer = context["peerId"] as? String
         let tool = GoldgramOUTelegramOptions.tool(event:event,key:key)
         let customID = GoldgramOUTelegramOptions.customActionID(event:event,key:key)
         if GoldgramOUTelegramRoute.enabled(account:account,record:p,peer:routePeer),
@@ -7033,6 +7112,7 @@ final class GoldgramPluginChatRun {
             let expiry = selected?["_goldOUTimedUntil"] as? Double
             let custom = customID.flatMap { GoldgramOUTelegramRoute.customTool(record:p,id:$0) }
             guard customID == nil || custom != nil,
+                  event != "context.tap" || core.telegram.contextMenu == nil || (key.map { core.telegram.contextMenu?.shows($0) == true } ?? false),
                   ["user","group","channel"].contains(context["type"] as? String ?? ""),
                   selected?["_goldOUTimedUntil"] == nil || expiry != nil,
                   GoldgramOUTelegramOptions.eligibleExpiry(expiry,now:Date().timeIntervalSince1970),

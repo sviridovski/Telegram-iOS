@@ -442,6 +442,42 @@ struct GoldgramOUTelegramOptions: Codable, Equatable {
         key.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) }
     }
     var chatBindings: [String:ChatBinding]?
+    // Optional on disk: old records keep their previous menu until explicitly saved.
+    struct ContextMenu: Codable, Equatable {
+        var enabled = true
+        var hidden: [String] = []
+        var valid: Bool {
+            hidden.count <= 24 && Set(hidden).count == hidden.count &&
+            hidden.allSatisfy { GoldgramOUTelegramOptions.isNativeContextAction($0) }
+        }
+        func shows(_ id: String) -> Bool {
+            enabled && GoldgramOUTelegramOptions.isNativeContextAction(id) && !hidden.contains(id)
+        }
+        mutating func setVisible(_ visible: Bool, id: String) -> Bool {
+            guard GoldgramOUTelegramOptions.isNativeContextAction(id) else { return false }
+            var next = Set(hidden)
+            if visible { next.remove(id) } else { next.insert(id) }
+            guard next.count <= 24 else { return false }
+            hidden = next.sorted()
+            return true
+        }
+        mutating func retain(_ ids: Set<String>) {
+            hidden = hidden.filter { ids.contains($0) }.sorted()
+        }
+    }
+    var contextMenu: ContextMenu?
+    static func isNativeContextAction(_ id: String) -> Bool {
+        tool(event:"context.tap",key:id) != nil || customActionID(event:"context.tap",key:id) != nil
+    }
+    // DeepSeek-only actions keep their existing visibility even in an OU chat.
+    func visibleContextActions(registered: [[String:String]], legacyVisible: [[String:String]], peer: String?) -> [[String:String]] {
+        guard effectiveProvider(peer) == "ou", let menu = contextMenu else { return legacyVisible }
+        let legacyIDs = Set(legacyVisible.compactMap { $0["id"] })
+        return registered.filter {
+            guard let id = $0["id"] else { return false }
+            return Self.isNativeContextAction(id) ? menu.shows(id) : legacyIDs.contains(id)
+        }
+    }
     func binding(_ peer: String?) -> ChatBinding? {
         guard let peer, Self.validChatKey(peer) else { return nil }
         return chatBindings?[peer]
@@ -456,7 +492,7 @@ struct GoldgramOUTelegramOptions: Codable, Equatable {
         return true
     }
     var valid: Bool {
-        ["deepseek","ou"].contains(provider) && (approval?.valid ?? true) &&
+        ["deepseek","ou"].contains(provider) && (approval?.valid ?? true) && (contextMenu?.valid ?? true) &&
         (chatBindings.map { $0.count <= Self.maxChatBindings && $0.allSatisfy { Self.validChatKey($0.key) && $0.value.valid } } ?? true)
     }
     func maySkip(_ scope: Approval, timed: Bool, document: Bool) -> Bool {
@@ -1354,14 +1390,14 @@ public final class GoldgramAIButton: UIButton {
     private func preview(_ answer: String, draft: GoldgramAIDraft, token: UUID, pluginId: UUID? = nil, forcePreview: Bool = false, expiresAt: Double? = nil) {
         guard draft.writable, self.token == token, snapshot() == draft, authorized(), !answer.isEmpty, answer.utf16.count <= 4096, GoldgramOUTelegramOptions.eligibleExpiry(expiresAt,now:Date().timeIntervalSince1970) else { return }
         if let pluginId {
-            let policy = GoldgramPluginChatRun.draftPolicy(account: config.account, id: pluginId)
+            let policy = GoldgramPluginChatRun.draftPolicy(account: config.account, id: pluginId, routePeer:routePeer)
             guard policy.allowed else { return }
             if policy.skip && !forcePreview { _ = insert(draft, answer); return }
         }
         let alert = UIAlertController(title: "Результат AI", message: answer, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Вставить в черновик", style: .default) { [weak self] _ in
             guard let self, self.token == token, self.snapshot() == draft, self.authorized() else { return }
-            if let pluginId, !GoldgramPluginChatRun.draftPolicy(account: self.config.account, id: pluginId).allowed { return }
+            if let pluginId, !GoldgramPluginChatRun.draftPolicy(account: self.config.account, id: pluginId, routePeer:self.routePeer).allowed { return }
             guard GoldgramOUTelegramOptions.eligibleExpiry(expiresAt,now:Date().timeIntervalSince1970) else { return }
             self.activeAlert = nil
             _ = self.insert(draft, answer)

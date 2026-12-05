@@ -247,7 +247,7 @@ with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp)/"main.swift"
     path.write_text("import Foundation\nstruct GoldgramPluginUIOptions:"+ui+fixture)
     subprocess.run(["swift",str(path)],check=True)
-assert "Self.visibleActions(p).contains" in plugins and "Self.visibleActions(current).contains" in plugins
+assert "Self.visibleActions(p,account:account,routePeer:routePeer).contains" in plugins and "Self.visibleActions(current,account:account,routePeer:routePeer).contains" in plugins
 assert "current.settingsSchema = schema" in plugins and "current.settingsSchema == record.settingsSchema" in plugins
 assert "clearSections:" in plugins and 'result["schemaCleared"] as? Bool == true' in plugins
 assert "UISwitch()" in plugins and "UISlider()" in plugins and "UIStepper()" in plugins and "UIProgressView(" in plugins
@@ -1118,6 +1118,45 @@ precondition(GoldgramOUProtocol.customTelegramPayload(model:"text-1",text:String
 precondition(GoldgramOUProtocol.customTelegramPayload(model:"text-1",text:"Chosen",prompt:String(repeating:"p",count:3200),style:GoldgramOUResponseStyle(),instruction:String(repeating:"界",count:1000),streaming:false) != nil)
 precondition(GoldgramOUProtocol.payload(model:"text-1",history:[["role":"user","content":"q"],["role":"assistant","content":"a"]],question:"Chosen",task:"Task",customInstruction:"Custom") == nil)
 precondition(GoldgramOUProtocol.payload(model:"text-1",history:[],question:"Chosen",customInstruction:"Custom") == nil)
+// OU 2.3d: independent, backward-compatible menu controls.
+var menuOptions = GoldgramOUTelegramOptions()
+let replyID = "aicc_ctx_reply", customID = "aicc_ctx_wst7", dsID = "aicc_ctx_panel"
+let registeredMenu = [["id":replyID,"title":"Reply"],["id":customID,"title":"Custom"],["id":dsID,"title":"Panel"]]
+let legacyMenu = [registeredMenu[2]]
+precondition(menuOptions.contextMenu == nil)
+menuOptions.provider = "ou"
+precondition(menuOptions.visibleContextActions(registered:registeredMenu,legacyVisible:legacyMenu,peer:nil) == legacyMenu)
+menuOptions.contextMenu = .init()
+precondition(menuOptions.visibleContextActions(registered:registeredMenu,legacyVisible:legacyMenu,peer:nil) == registeredMenu)
+precondition(menuOptions.contextMenu!.setVisible(false,id:replyID))
+precondition(menuOptions.visibleContextActions(registered:registeredMenu,legacyVisible:legacyMenu,peer:nil) == Array(registeredMenu.suffix(2)))
+precondition(menuOptions.contextMenu!.setVisible(false,id:customID))
+precondition(menuOptions.visibleContextActions(registered:registeredMenu,legacyVisible:legacyMenu,peer:nil) == legacyMenu)
+precondition(!menuOptions.contextMenu!.setVisible(false,id:dsID))
+precondition(menuOptions.contextMenu!.setVisible(true,id:replyID))
+menuOptions.contextMenu!.enabled = false
+precondition(menuOptions.visibleContextActions(registered:registeredMenu,legacyVisible:legacyMenu,peer:nil) == legacyMenu)
+menuOptions.contextMenu!.enabled = true
+precondition(menuOptions.setBinding(.init(provider:"deepseek",profile:nil),peer:"menu-ds"))
+precondition(menuOptions.visibleContextActions(registered:registeredMenu,legacyVisible:legacyMenu,peer:"menu-ds") == legacyMenu)
+menuOptions.provider = "deepseek"
+precondition(menuOptions.setBinding(.init(provider:"ou",profile:nil),peer:"menu-ou"))
+precondition(menuOptions.visibleContextActions(registered:registeredMenu,legacyVisible:legacyMenu,peer:"menu-ou") == [registeredMenu[0],registeredMenu[2]])
+precondition(menuOptions.visibleContextActions(registered:registeredMenu,legacyVisible:legacyMenu,peer:nil) == legacyMenu)
+precondition(menuOptions.visibleContextActions(registered:legacyMenu,legacyVisible:legacyMenu,peer:"menu-ou") == legacyMenu)
+precondition(menuOptions.valid && (try! JSONDecoder().decode(GoldgramOUTelegramOptions.self,from:JSONEncoder().encode(menuOptions))) == menuOptions)
+menuOptions.contextMenu!.retain(Set([replyID]))
+precondition(menuOptions.contextMenu!.hidden.isEmpty)
+menuOptions.contextMenu = .init(enabled:true,hidden:[dsID])
+precondition(!menuOptions.valid)
+menuOptions.contextMenu = .init(enabled:true,hidden:[replyID,replyID])
+precondition(!menuOptions.valid)
+var menuCap = GoldgramOUTelegramOptions.ContextMenu()
+for n in 1...24 { precondition(menuCap.setVisible(false,id:"aicc_ctx_wst"+String(n))) }
+precondition(!menuCap.setVisible(false,id:"aicc_ctx_wst25") && menuCap.valid)
+precondition(menuCap.setVisible(true,id:"aicc_ctx_wst1") && menuCap.setVisible(false,id:"aicc_ctx_wst25"))
+let legacyMenuOptions = try! JSONDecoder().decode(GoldgramOUTelegramOptions.self,from:Data(#"{"provider":"ou","streaming":true}"#.utf8))
+precondition(legacyMenuOptions.contextMenu == nil && legacyMenuOptions.valid)
 var chatOptions = GoldgramOUTelegramOptions()
 let pinnedProfile = UUID()
 let peerA = "cloud:1:nil", peerB = "cloud:2:Optional(7)"
@@ -1577,3 +1616,16 @@ assert 'customTitle:custom?.title,customPrompt:custom?.prompt' in native_route
 assert 'customActionID(event:"context.tap",key:local)' in plugins
 assert 'customActionID(event:"context.tap",key:id)' in plugins
 assert 'customDraft(output:$0.output,defaultOutput:defaultOutput)' in native_route
+
+# OU 2.3d: menu display, invocation, timed consent and draft preview share peer scope.
+assert 'var contextMenu: ContextMenu?' in ou and '(contextMenu?.valid ?? true)' in ou
+assert 'visibleActions(p,account:account,routePeer:routePeer)' in plugins
+assert 'Self.visibleActions(current,account:account,routePeer:routePeer)' in plugins
+assert 'options.visibleContextActions(registered:registered,legacyVisible:legacy,peer:routePeer)' in plugins
+assert 'registrations(account: account,routePeer:routePeer).contains(where: { $0.id == id && $0.actions.contains' in plugins
+assert 'event != "context.tap" || core.telegram.contextMenu == nil' in native_route
+assert 'GoldgramOUTelegramRoute.enabled(account:account,record:current,peer:routePeer) == initialOU' in plugins
+assert 'current.contextActions == record.contextActions, current.fileData == record.fileData' in ou_screen
+assert 'next.contextMenu = menu' in plugins and 'Контекстное меню OU' in plugins
+assert 'draftPolicy(account: config.account, id: pluginId, routePeer:routePeer)' in s
+assert 'draftPolicy(account: self.config.account, id: pluginId, routePeer:self.routePeer)' in s
