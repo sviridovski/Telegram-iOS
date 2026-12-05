@@ -1053,7 +1053,7 @@ struct GoldgramOUPagedArchive {
     static let quotaBytes = 100 * 1024 * 1024
     static let maxPages = 4096
 
-    struct Ref: Codable, Equatable {
+    struct Ref: Codable, Equatable, Sendable {
         let id: UUID
         let count: Int
         let bytes: Int
@@ -1248,6 +1248,65 @@ struct GoldgramOUPagedArchive {
     }
 }
 // END GOLDGRAM_OU_PAGED_ARCHIVE_V1
+
+// BEGIN GOLDGRAM_OU_ARCHIVE_SEARCH_V1
+// Local-only lexical search; pass references from exactly one validated dialogue.
+enum GoldgramOUArchiveSearch {
+    static let maxHits = 40
+    struct Hit: Sendable {
+        let pageIndex: Int
+        let turnIndex: Int
+        let ordinal: Int
+        let score: Int
+        let question: String
+        let answer: String
+    }
+    struct Report: Sendable {
+        let hits: [Hit]
+        let matches: Int
+        let scanned: Int
+    }
+    private static func folded(_ text: String) -> String {
+        text.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:Locale(identifier:"ru_RU"))
+    }
+    static func terms(_ query: String) -> [String]? {
+        guard query.utf8.count <= 256 else { return nil }
+        var seen = Set<String>()
+        let words = folded(query).components(separatedBy:CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty && seen.insert($0).inserted }
+        return (1...8).contains(words.count) ? words : nil
+    }
+    private static func preview(_ text: String, terms: [String], limit: Int) -> String {
+        let start = terms.compactMap { text.range(of:$0,options:[.caseInsensitive,.diacriticInsensitive])?.lowerBound }.min() ?? text.startIndex
+        let from = text.index(start,offsetBy:-30,limitedBy:text.startIndex) ?? text.startIndex
+        let excerpt = String(text[from...].prefix(limit))
+        return (from == text.startIndex ? "" : "…") + excerpt + (text.distance(from:from,to:text.endIndex) > limit ? "…" : "")
+    }
+    static func search(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], query: String) throws -> Report {
+        guard let words = terms(query), refs.count <= GoldgramOUPagedArchive.maxPages,
+              Set(refs.map(\.id)).count == refs.count,
+              refs.allSatisfy({ $0.valid && $0.checksum != nil }),
+              refs.reduce(0, { $0 + $1.bytes }) <= GoldgramOUPagedArchive.quotaBytes else { throw GoldgramOUPagedArchive.Failure.invalid }
+        var hits: [Hit] = [], matches = 0, scanned = 0
+        for (pageIndex,ref) in refs.enumerated() {
+            let turns = try archive.readPage(ref)
+            for (turnIndex,turn) in turns.enumerated() {
+                let q = folded(turn.question), a = folded(turn.answer)
+                guard words.allSatisfy({ q.contains($0) || a.contains($0) }) else { continue }
+                matches += 1
+                let score = words.reduce(0) { $0 + (q.contains($1) ? 2 : 0) + (a.contains($1) ? 1 : 0) }
+                let ordinal = scanned + turnIndex + 1
+                if hits.count == maxHits, let last = hits.last, score < last.score || (score == last.score && ordinal <= last.ordinal) { continue }
+                hits.append(Hit(pageIndex:pageIndex,turnIndex:turnIndex,ordinal:ordinal,score:score,question:preview(turn.question,terms:words,limit:120),answer:preview(turn.answer,terms:words,limit:160)))
+                hits.sort { $0.score == $1.score ? $0.ordinal > $1.ordinal : $0.score > $1.score }
+                if hits.count > maxHits { hits.removeLast() }
+            }
+            scanned += turns.count
+        }
+        return Report(hits:hits,matches:matches,scanned:scanned)
+    }
+}
+// END GOLDGRAM_OU_ARCHIVE_SEARCH_V1
+
 
 // BEGIN GOLDGRAM_OU_LIVE_ARCHIVE_V2
 // The existing plugin-record atomic save is the only commit point for live OU.

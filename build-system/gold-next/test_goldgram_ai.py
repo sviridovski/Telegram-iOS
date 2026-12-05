@@ -1738,6 +1738,16 @@ precondition(live.offset == 20 && live.context(limit:12).count == 24 && live.con
 for i in 80..<160 { live = publish(live.appending(scope:scope,question:"Q"+String(i),answer:"A"+String(i),now:now)!) }
 precondition(live.current?.count == 160 && live.tail.count == 60 && live.offset == 100)
 precondition(live.tail.first?.question == "Q100" && live.tail.last?.answer == "A159")
+let searchOld = try! GoldgramOUArchiveSearch.search(archive:archive,refs:live.current!.pages,query:"q0")
+precondition(searchOld.matches == 1 && searchOld.scanned == 160 && searchOld.hits.first?.ordinal == 1)
+precondition(searchOld.hits.first?.pageIndex == 0 && searchOld.hits.first?.turnIndex == 0)
+let searchAll = try! GoldgramOUArchiveSearch.search(archive:archive,refs:live.current!.pages,query:"Q")
+precondition(searchAll.matches == 160 && searchAll.hits.count == 40 && searchAll.hits.first?.ordinal == 160 && searchAll.hits.last?.ordinal == 121)
+let searchBoth = try! GoldgramOUArchiveSearch.search(archive:archive,refs:live.current!.pages,query:"Q159 A159")
+precondition(searchBoth.matches == 1 && searchBoth.hits.first?.ordinal == 160)
+precondition(GoldgramOUArchiveSearch.terms("Ёлка ЕЛКА") == ["елка"] && GoldgramOUArchiveSearch.terms(" ") == nil)
+precondition(GoldgramOUArchiveSearch.terms(String(repeating:"x",count:257)) == nil)
+do { _ = try GoldgramOUArchiveSearch.search(archive:archive,refs:[live.current!.pages[0],live.current!.pages[0]],query:"Q"); preconditionFailure("duplicate refs") } catch {}
 let prior = live.current!
 let branch = publish(live.fork(source:prior.id,keeping:137,now:now)!)
 precondition(branch.current?.count == 137 && branch.dialogues.count == 2 && branch.current?.memory == nil)
@@ -1759,6 +1769,7 @@ let position = corrupt.firstIndex(of:81)! // ASCII Q
 corrupt[position] = 82
 try! corrupt.write(to:url)
 do { _ = try archive.readPage(ref); preconditionFailure("same size corruption") } catch {}
+do { _ = try GoldgramOUArchiveSearch.search(archive:archive,refs:deleted.current!.pages,query:"Q0"); preconditionFailure("corrupt search accepted") } catch {}
 try! bytes.write(to:url)
 var detached = deleted
 detached.active = nil
@@ -1766,13 +1777,15 @@ detached = publish(detached)
 precondition(detached.current == nil && detached.tail.isEmpty)
 let new = publish(detached.appending(scope:scope,question:"New",answer:"OK",now:now)!)
 precondition(new.current?.count == 1 && new.dialogues.count == 2)
+precondition((try! GoldgramOUArchiveSearch.search(archive:archive,refs:new.current!.pages,query:"Q0")).hits.isEmpty)
 precondition((try! GoldgramOULiveBook.read(new.encode(),archive:archive)).current?.id == new.active)
 precondition((try! GoldgramOULiveBook.read(nil,archive:other)).dialogues.isEmpty)
 print("OU live archive v2 migration, paging, append, shared fork, corruption fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp)/"main.swift"
-    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_dialogs+ou_archive+ou_live+ou_live_fixture)
+    ou_search = s.split("// BEGIN GOLDGRAM_OU_ARCHIVE_SEARCH_V1\n",1)[1].split("// END GOLDGRAM_OU_ARCHIVE_SEARCH_V1",1)[0]
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_dialogs+ou_archive+ou_live+ou_search+ou_live_fixture)
     subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-live-test")],check=True,timeout=90)
     subprocess.run([str(path.parent/"ou-live-test")],check=True,timeout=60)
 assert 'let verified = try GoldgramOULiveBook.read(data,archive:next.archive)' in ou_screen
@@ -1780,3 +1793,11 @@ assert 'record = latest; record.ouDialogData = data' in ou_screen and 'archiveCl
 assert 'if !next.staged.isEmpty { try next.writeStaged() }' in ou_screen
 assert 'archivePagesButton' in ou_screen and 'dialogBook?.offset' in ou_screen
 assert 'GoldgramOULiveBook' not in native_route
+
+# OU 3.0b1: search is local, scoped to one dialogue; source readback and UI revalidation.
+assert 'let root = book.archive.root, refs = dialog.pages, dialogueID = dialog.id' in ou_screen
+assert 'GoldgramOUArchiveSearch.search(archive:GoldgramOUPagedArchive(root:root),refs:refs,query:query)' in ou_screen
+assert 'self.archiveSearchEpoch == epoch' in ou_screen
+assert 'current.ouDialogData == expected && current.ouProfileData == expectedProfile && self.dialogBook?.current?.id == dialogueID' in ou_screen
+assert 'GoldgramOUArchiveSearch' not in native_route
+assert 'dialogs.context(limit:core.contextLimit)' in ou_screen

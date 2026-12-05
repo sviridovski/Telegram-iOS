@@ -3934,6 +3934,8 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private let historyButton = UIButton(type:.system)
     private let chatHistoryButton = UIButton(type:.system)
     private let archivePagesButton = UIButton(type:.system)
+    private var archiveSearchBusy = false
+    private var archiveSearchEpoch = UUID()
     private let memoryButton = UIButton(type:.system)
     private let fileButton = UIButton(type:.system)
     private struct FileSelection {
@@ -4134,6 +4136,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        archiveSearchEpoch = UUID()
         balanceRefreshEpoch = UUID()
         if navigationController?.topViewController !== self || isBeingDismissed || navigationController?.isBeingDismissed == true { cancel() }
     }
@@ -4147,7 +4150,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             }
         }
     }
-    @objc private func backgrounded() { balanceRefreshEpoch = UUID(); invalidateOUFile(); cancel(); render() }
+    @objc private func backgrounded() { archiveSearchEpoch = UUID(); balanceRefreshEpoch = UUID(); invalidateOUFile(); cancel(); render() }
     @objc private func registryChanged(_ note: Notification) {
         guard note.object as? String == account else { return }
         if let record = currentRecord() {
@@ -4188,8 +4191,8 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         clearButton.isEnabled = ready && !busy && dialogBook != nil
         historyButton.isEnabled = ready && !busy && dialogBook != nil
         chatHistoryButton.isEnabled = historyButton.isEnabled
-        archivePagesButton.isEnabled = ready && !busy && dialogBook?.current != nil
-        archivePagesButton.setTitle("Архив · "+String(dialogBook?.current?.count ?? 0)+" пар (в чате до 60)",for:.normal)
+        archivePagesButton.isEnabled = ready && !busy && !archiveSearchBusy && dialogBook?.current != nil
+        archivePagesButton.setTitle(archiveSearchBusy ? "Поиск в архиве…" : "Архив и поиск · "+String(dialogBook?.current?.count ?? 0)+" пар",for:.normal)
         let memory = dialogBook?.current?.memory
         memoryButton.setTitle("Память"+(memory.map { " · "+String($0.notes.count) } ?? ""),for:.normal)
         memoryButton.isEnabled = ready && !busy && compatibleDialog && dialogBook?.current != nil
@@ -4456,10 +4459,10 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     }
     @objc private func showArchivePages() {
         if metadataBusy { release() }
-        guard token == nil, localSnapshot(dialogData), let book = dialogBook, let dialog = book.current else { return }
+        guard token == nil, !archiveSearchBusy, localSnapshot(dialogData), let book = dialogBook, let dialog = book.current else { return }
         let expected = dialogData, expectedProfile = profileData
         var start = 1
-        let options: [[String:Any]] = dialog.pages.enumerated().map { index,ref in
+        let options: [[String:Any]] = [["value":"search","title":"Поиск по всему диалогу","detail":"Локально, без API и списаний","icon":"magnifyingglass"]] + dialog.pages.enumerated().map { index,ref in
             let end = start+ref.count-1
             let item: [String:Any] = ["value":String(index),"title":"Пары "+String(start)+"–"+String(end),"icon":"doc.text"]
             start = end+1; return item
@@ -4468,9 +4471,10 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             guard let self, UIApplication.shared.applicationState == .active, let current = self.currentRecord() else { return false }
             return self.dialogData == expected && current.ouDialogData == expected && current.ouProfileData == expectedProfile
         }
-        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Страницы OU",options:options,selected:nil,ouStyle:true,scopeValid:scopeValid) { [weak self] value in
-            guard let self, self.localSnapshot(expected), scopeValid(), let raw = value as? String, let index = Int(raw),
-                  dialog.pages.indices.contains(index) else { return }
+        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Архив OU · страницы и поиск",options:options,selected:nil,ouStyle:true,scopeValid:scopeValid) { [weak self] value in
+            guard let self, self.localSnapshot(expected), scopeValid(), let raw = value as? String else { return }
+            if raw == "search" { self.promptArchiveSearch(expected:expected,expectedProfile:expectedProfile); return }
+            guard let index = Int(raw), dialog.pages.indices.contains(index) else { return }
             do {
                 let turns = try book.archive.readPage(dialog.pages[index])
                 let items: [[String:Any]] = turns.enumerated().map { i,turn in
@@ -4482,6 +4486,64 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                 },animated:true)
             } catch { self.reportText = "Страница OU не читается. Данные не изменены."; self.render() }
         },animated:true)
+    }
+    private func promptArchiveSearch(expected: Data?, expectedProfile: Data?) {
+        guard token == nil || metadataBusy, !archiveSearchBusy, localSnapshot(expected), profileData == expectedProfile,
+              presentedViewController == nil else { return }
+        let alert = UIAlertController(title:"Поиск по диалогу OU",message:"Ищет все введённые слова в вопросах и ответах этого диалога, включая старые страницы. До 8 слов, без отправки в сеть.",preferredStyle:.alert)
+        alert.addTextField { $0.placeholder = "Например: проект бюджет"; $0.autocapitalizationType = .none }
+        alert.addAction(UIAlertAction(title:"Найти",style:.default) { [weak self,weak alert] _ in
+            guard let query = alert?.textFields?.first?.text else { return }
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in
+                self?.runArchiveSearch(query,expected:expected,expectedProfile:expectedProfile)
+            }
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
+    private func runArchiveSearch(_ query: String, expected: Data?, expectedProfile: Data?) {
+        if metadataBusy { release() }
+        guard token == nil, !archiveSearchBusy, localSnapshot(expected), profileData == expectedProfile,
+              presentedViewController == nil, let book = dialogBook, let dialog = book.current else { return }
+        guard GoldgramOUArchiveSearch.terms(query) != nil else { reportText = "Введите от 1 до 8 разных слов, до 256 байт."; render(); return }
+        let root = book.archive.root, refs = dialog.pages, dialogueID = dialog.id
+        archiveSearchEpoch = UUID()
+        let epoch = archiveSearchEpoch
+        archiveSearchBusy = true; reportText = "Локальный поиск по архиву OU…"; render()
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result = try? GoldgramOUArchiveSearch.search(archive:GoldgramOUPagedArchive(root:root),refs:refs,query:query)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.archiveSearchBusy = false
+                guard self.valid() else { return }
+                guard self.archiveSearchEpoch == epoch, self.token == nil, self.localSnapshot(expected),
+                      self.profileData == expectedProfile, self.dialogBook?.current?.id == dialogueID,
+                      self.presentedViewController == nil else { self.render(); return }
+                guard let result else { self.reportText = "Поиск не завершён: архив не читается. Данные не изменены."; self.render(); return }
+                self.reportText = "Проверено пар: \(result.scanned). Найдено: \(result.matches). Поиск локальный."
+                self.render()
+                guard !result.hits.isEmpty else { return }
+                let scopeValid: () -> Bool = { [weak self] in
+                    guard let self, UIApplication.shared.applicationState == .active, let current = self.currentRecord() else { return false }
+                    return self.dialogData == expected && self.profileData == expectedProfile &&
+                        current.ouDialogData == expected && current.ouProfileData == expectedProfile && self.dialogBook?.current?.id == dialogueID
+                }
+                let items: [[String:Any]] = result.hits.enumerated().map { i,hit in
+                    ["value":String(i),"title":"#\(hit.ordinal) · "+hit.question,"detail":hit.answer,"icon":"text.magnifyingglass"]
+                }
+                let title = "Найдено \(result.hits.count) из \(result.matches)"
+                self.navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:title,options:items,selected:nil,ouStyle:true,scopeValid:scopeValid) { [weak self] value in
+                    guard let self, self.localSnapshot(expected), scopeValid(), let raw = value as? String,
+                          let i = Int(raw), result.hits.indices.contains(i) else { return }
+                    let hit = result.hits[i]
+                    guard refs.indices.contains(hit.pageIndex) else { return }
+                    do {
+                        let turns = try GoldgramOUPagedArchive(root:root).readPage(refs[hit.pageIndex])
+                        guard turns.indices.contains(hit.turnIndex) else { return }
+                        self.navigationController?.pushViewController(GoldgramOUArchiveTurnScreen(turn:turns[hit.turnIndex],scopeValid:scopeValid),animated:true)
+                    } catch { self.reportText = "Исходная страница не читается. Данные не изменены."; self.render() }
+                },animated:true)
+            }
+        }
     }
     private func dialogActions(_ dialog: GoldgramOULiveBook.Dialogue, expected: Data?) {
         guard valid(), dialogData == expected, presentedViewController == nil else { return }
