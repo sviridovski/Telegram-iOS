@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## OU local archive retrieval 3.0b1 — #356 candidate (2026-12-06)
+- Read-only lexical retrieval over one active personal OU dialogue's existing validated v2 page refs, bounded result previews, full source read on explicit selection, no network or new index. One foreground-initiated worker at a time, validates current record/profile/dialog on delivery; discard stale results; no interruption of bounded in-flight scan. Scope and consent for outbound requests unchanged; auto retrieval/context injection deferred to 3.0b2. Local mock-reader helper tests passed, full CI/device pending. No new DB or changes to SQLite/Ghost/Collector/Live Bridge.
+
 ## OU per-chat bindings 2.3b — #350 candidate (2026-12-04)
 - Existing native Telegram options gain optional bounded account/plugin-scoped chatBindings (128 keys); explicit local long-press selection of inherited provider, DeepSeek, OU active or pinned profile. Same eligible cloud peer/thread scope for labels and execution; identifiers not sent externally. Missing pinned model/profile fails closed, individual OU requests always confirmed; original manual draft safeguards unchanged. No new DB or protected data access. Local tests passed; CI/device pending.
 
