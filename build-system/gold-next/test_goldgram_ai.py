@@ -66,7 +66,7 @@ assert "_ = self.applyReplacement(code, expected: expected)" in plugins
 assert "p.confirmationPolicy = nil" in plugins
 assert "current.code == record.code" in plugins and "current.grants == record.grants" in plugins
 assert "personalConsent: self.conversation ? self.personalConsent() : false) { send(); return }" in s
-assert "if policy.skip && !forcePreview { _ = insert(draft, answer); return }" in s
+assert "policy.skip && !forcePreview" in s and "let deliver = replyInsert ?? insert" in s
 assert "snapshot() == draft" in s and "completionHandler(nil)" in s
 print("Goldgram #270 confirmation consent source contracts passed")
 
@@ -1611,7 +1611,7 @@ assert '$0.id == id && $0.menu == true' in plugins
 assert 'guard customID == nil || custom != nil' in native_route
 assert 'GoldgramOUProtocol.customTelegramPayload' in native_route
 assert 'record.fileData != p.fileData || record.settings != p.settings' in native_route
-assert 'let skip = customID == nil && core.telegram.binding(routePeer) == nil' in native_route
+assert 'let skip = customID == nil && (replyKind.map' in native_route and 'core.telegram.maySkipReply(scope' in native_route
 assert 'customTitle:custom?.title,customPrompt:custom?.prompt' in native_route
 assert 'customActionID(event:"context.tap",key:local)' in plugins
 assert 'customActionID(event:"context.tap",key:id)' in plugins
@@ -1801,3 +1801,38 @@ assert 'self.archiveSearchEpoch == epoch' in ou_screen
 assert 'current.ouDialogData == expected && current.ouProfileData == expectedProfile && self.dialogBook?.current?.id == dialogueID' in ou_screen
 assert 'GoldgramOUArchiveSearch' not in native_route
 assert 'dialogs.context(limit:core.contextLimit)' in ou_screen
+
+# OU reply preferences and native selected reply target.
+assert 'withUpdatedReplyMessageSubject(reply).withUpdatedEffectiveInputState' in chat
+assert 'replyInsert:local == "aicc_ctx_reply" ? replyInsert : nil' in s
+assert 'let deliver = replyInsert ?? insert' in s and '_ = deliver(draft, answer)' in s
+assert 'input.removeValue(forKey:"_goldOUContextRows")' in plugins
+assert 'source:replySource.text' in native_route and 'style:core.style' in native_route
+assert 'current.contextLimit == core.contextLimit' in native_route
+assert 'GoldgramOUTelegramOptions.ReplyKind.allCases.count' in plugins
+ou_reply_fixture = r'''
+var options = GoldgramOUTelegramOptions()
+let scope = GoldgramOUTelegramOptions.Approval(model:"test-model",profile:nil,revision:nil,style:nil)
+precondition(!options.maySkipReply(scope,kind:.group,limit:12,document:false))
+options.setReplyPreference(.init(request:scope,contextLimit:12,skipDraft:true),kind:.group)
+precondition(options.valid && options.maySkipReply(scope,kind:.group,limit:12,document:false))
+precondition(!options.maySkipReply(scope,kind:.user,limit:12,document:false))
+precondition(!options.maySkipReply(scope,kind:.group,limit:13,document:false))
+precondition(!options.maySkipReply(scope,kind:.group,limit:12,document:true))
+precondition(options.replyPreference(.group).skipDraft && !options.replyPreference(.timed).skipDraft)
+precondition(try! JSONDecoder().decode(GoldgramOUTelegramOptions.self,from:JSONEncoder().encode(options)) == options)
+precondition(GoldgramOUTelegramOptions.ReplyKind.resolve(type:"group",comments:true,timed:false) == .comments)
+precondition(GoldgramOUTelegramOptions.ReplyKind.resolve(type:"group",comments:true,timed:true) == .timed)
+let rows: [[String:Any]] = (1...5).map { ["id":String($0),"id_num":Int32($0),"timestamp":Int32($0),"text":"old-"+String($0)] }
+let source = GoldgramOUTelegramOptions.replySource(text:"target",rows:rows,target:rows[3],limit:1,timed:false)
+precondition(source.count == 2 && source.text.contains("old-2") && source.text.contains("old-3") && !source.text.contains("old-4") && !source.text.contains("old-5"))
+precondition(GoldgramOUTelegramOptions.replySource(text:"target",rows:rows,target:rows[3],limit:12,timed:true).text == "target")
+precondition(GoldgramOUTelegramOptions.replySource(text:"target",rows:rows,target:rows[3],limit:0,timed:false).count == 0)
+precondition(GoldgramOUTelegramOptions.replySource(text:String(repeating:"x",count:7990),rows:rows,target:nil,limit:12,timed:false).count == 0)
+print("OU per-category reply preferences and bounded visible context fixtures passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_reply_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-reply-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"ou-reply-test")],check=True,timeout=30)

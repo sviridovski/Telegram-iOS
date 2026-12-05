@@ -8124,13 +8124,17 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             return GoldgramAIDraft(identity: identity, text: writable ? self.presentationInterfaceState.interfaceState.effectiveInputState.inputText.string : "", writable: writable)
         }, pluginContext: { [weak self = self] in
             guard let self, self.goldgramPluginIdentity() != nil, let peer = self.chatLocation.peerId else { return [:] }
-            var rows: [[String: Any]] = []; var mediaRows: [[String: Any]] = []; var seen = Set<MessageId>()
+            var rows: [[String: Any]] = []; var mediaRows: [[String: Any]] = []; var ouRows: [[String:Any]] = []; var seen = Set<MessageId>()
             self.chatDisplayNode.historyNode.forEachVisibleMessageItemNode { item in
                 guard let message = item.item?.message, message.id.peerId == peer, message.id.namespace == Namespaces.Message.Cloud,
                       !message.isCopyProtected(),
                       !message.attributes.contains(where: { $0 is AutoremoveTimeoutMessageAttribute || $0 is AutoclearTimeoutMessageAttribute || $0 is RestrictedContentMessageAttribute || $0 is EphemeralMessageAttribute }), seen.insert(message.id).inserted else { return }
                 if message.media.isEmpty, !message.text.isEmpty {
                     rows.append(["id": String(describing: message.id), "id_num": message.id.id, "timestamp": message.timestamp, "outgoing": !message.flags.contains(.Incoming), "text": String(message.text.prefix(1000)), "authorPeerId": String(describing: message.author?.id)])
+                    if message.minAutoremoveOrClearTimeout == nil, !EngineMessage(message).containsSecretMedia,
+                       message.textEntitiesAttribute?.entities.isEmpty != false {
+                        ouRows.append(["id":String(describing:message.id),"id_num":message.id.id,"timestamp":message.timestamp,"outgoing":!message.flags.contains(.Incoming),"text":String(message.text.prefix(1000))])
+                    }
                 } else if let kind = self.goldgramPluginMediaKind(message) {
                     mediaRows.append(["messageId": String(describing: message.id), "kind": kind])
                 }
@@ -8140,6 +8144,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 return lhs == rhs ? ($0["id_num"] as? Int32 ?? 0) < ($1["id_num"] as? Int32 ?? 0) : lhs < rhs
             }
             var snapshot: [String: Any] = ["peerId": String(describing: peer) + ":" + String(describing: self.chatLocation.threadId), "type": self.goldgramPluginChatType(peer), "messages": Array(rows.suffix(36)), "mediaRows": Array(mediaRows.suffix(36))]
+            ouRows.sort { lhs,rhs in
+                let l = lhs["timestamp"] as? Int32 ?? 0, r = rhs["timestamp"] as? Int32 ?? 0
+                return l == r ? (lhs["id_num"] as? Int32 ?? 0) < (rhs["id_num"] as? Int32 ?? 0) : l < r
+            }
+            snapshot["_goldOUContextRows"] = Array(ouRows.suffix(36))
+            if case let .replyThread(thread) = self.chatLocation, thread.isChannelPost { snapshot["_goldOUComments"] = true }
             let currentPeer: EnginePeer?
             if let rendered = self.presentationInterfaceState.renderedPeer?.chatMainPeer { currentPeer = EnginePeer(rendered) } else { currentPeer = nil }
             snapshot["_goldPersonalScope"] = GoldgramAuthorSearchBridge.pluginPersonalScope(context: self.context, peer: peer, rendered: currentPeer)
@@ -8211,6 +8221,19 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             selected["_goldOUTimedUntil"] = Double(Int64(begin) + Int64(attr.timeout))
         }
         let snapshot = selected
+        let replyInsert: (GoldgramAIDraft,String)->Bool = { [weak self] original, answer in
+            guard let self, self.goldgramAIIdentity() == original.identity,
+                  self.presentationInterfaceState.interfaceState.effectiveInputState.inputText.string == original.text,
+                  self.goldgramPluginMessageMenu(message).contains(where:{ $0["id"] == key }) else { return false }
+            if snapshot["_goldOUTimedUntil"] != nil && !self.goldgramPluginTimedText(message._asMessage()) { return false }
+            let reply = ChatInterfaceState.ReplyMessageSubject(messageId:message.id,quote:nil,innerSubject:nil)
+            self.updateChatPresentationInterfaceState(animated:false,interactive:false, { state in
+                state.updatedInterfaceState { interfaceState in
+                    interfaceState.withUpdatedReplyMessageSubject(reply).withUpdatedEffectiveInputState(ChatTextInputState(inputText:NSAttributedString(string:answer)))
+                }
+            })
+            return true
+        }
         if selected["_goldOUTimedUntil"] != nil &&
             !GoldgramAIButtonGroup.skipTimedTextPrompt(account: String(self.context.account.peerId.id._internalGetInt64Value()), actionKey: key,routePeer:self.chatLocation.peerId.map { String(describing:$0)+":"+String(describing:self.chatLocation.threadId) }) {
             guard let identity = self.goldgramPluginIdentity() else { return }
@@ -8227,14 +8250,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         guard let self, self.goldgramPluginIdentity() == identity,
                               self.goldgramPluginTimedText(message._asMessage()),
                               self.goldgramPluginMessageMenu(message).contains(where: { $0["id"] == key }) else { return }
-                        self.goldgramAIButton?.invokePluginAction(key: key, message: snapshot)
+                        self.goldgramAIButton?.invokePluginAction(key: key, message: snapshot, replyInsert:replyInsert)
                     }
                 })
                 alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
                 self.present(alert, animated: true)
             }
         } else {
-            self.goldgramAIButton?.invokePluginAction(key: key, message: snapshot)
+            self.goldgramAIButton?.invokePluginAction(key: key, message: snapshot, replyInsert:replyInsert)
         }
     }
 
