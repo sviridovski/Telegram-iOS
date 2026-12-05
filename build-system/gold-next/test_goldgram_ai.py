@@ -1512,7 +1512,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([str(path.parent/"ou-dialog-test")],check=True,timeout=30)
 assert "var ouDialogData: Data?" in plugins and 'input["ouDialogData"]' not in plugins
 assert "record.ouDialogData == dialogData" in ou_screen and "record.ouDialogData == expectedDialogData" in ou_screen
-assert "dialogs.current?.context(limit:core.contextLimit) ?? []" in ou_screen and "compatibleDialog" in ou_screen
+assert "dialogs.context(limit:core.contextLimit)" in ou_screen and "compatibleDialog" in ou_screen
 assert "self.persistDialogs(next)" in ou_screen and "guard detachDialog()" in ou_screen
 assert "history.append" not in ou_screen and "Ответ не сохранён" in ou_screen
 
@@ -1531,7 +1531,7 @@ assert "style:core.responseStyle" in ou_screen and "core.style.partial" in ou_sc
 assert "private final class GoldgramOUPreferencesScreen:" in ou_screen and "GoldgramOUPreferencesScreen(core:initial" in ou_screen
 assert "next.setContext(count), next.setStyle(style)" in ou_screen and "self.credential.read() == expectedKey" in ou_screen
 assert "approvedStyle == style && approvedCount == count" in ou_screen
-assert "scopeValid:" in ou_screen and '"searchText":dialog.turns.map' in ou_screen
+assert "scopeValid:" in ou_screen and "showArchivePages()" in ou_screen
 assert "Шаблон вставлен. Отправьте вручную." in ou_screen and "self.question.text = text" in ou_screen
 assert 'input["responseStyle"]' not in plugins and 'input["ouDialogData"]' not in plugins
 
@@ -1693,6 +1693,90 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-archive-test")],check=True,timeout=90)
     subprocess.run([str(path.parent/"ou-archive-test")],check=True,timeout=60)
 assert 'var ouDialogData: Data?' in plugins
-assert 'GoldgramOUPagedArchive' not in plugins  # foundation only; no live migration until next integration step
+assert 'GoldgramOULiveBook.migrate(legacy,archive:archive)' in ou_screen
 assert 'try bytes.write(to:indexURL,options:[.atomic' in ou_archive
 assert 'GoldgramOUProtocol.maxContextPairs' in ou_archive
+
+# OU 3.0a2: record-embedded index, bounded display, migration and shared prefix.
+ou_live = s.split("// BEGIN GOLDGRAM_OU_LIVE_ARCHIVE_V2\n",1)[1].split("// END GOLDGRAM_OU_LIVE_ARCHIVE_V2",1)[0]
+ou_live_fixture = r'''
+let base = FileManager.default.temporaryDirectory.appendingPathComponent("OU-live-"+UUID().uuidString,isDirectory:true)
+defer { try? FileManager.default.removeItem(at:base) }
+let plugin = UUID()
+let archive = GoldgramOULiveBook.location(account:"account-a",plugin:plugin,base:base)!
+let other = GoldgramOULiveBook.location(account:"account-b",plugin:plugin,base:base)!
+precondition(archive.root != other.root)
+let scope = GoldgramOUDialogs.Scope(model:"model-a",profile:nil,revision:nil)
+let now = Date(timeIntervalSince1970:1000)
+var legacy = GoldgramOUDialogs()
+for i in 0..<80 { legacy = legacy.appending(scope:scope,question:"Q"+String(i),answer:"A"+String(i),now:now)! }
+legacy.dialogs[0].pinned = true
+legacy.dialogs[0].memory = GoldgramOUMemory(enabled:true,notes:[.init(text:"fact",included:true)])
+let original = legacy
+let prepared = try! GoldgramOULiveBook.migrate(legacy,archive:archive)
+precondition(legacy == original && prepared.current?.count == 80 && prepared.tail.count == 60)
+precondition(prepared.current?.memory == legacy.current?.memory && prepared.current?.id == legacy.active)
+func publish(_ book: GoldgramOULiveBook) -> GoldgramOULiveBook {
+    try! book.writeStaged()
+    let data = book.encode()!
+    let verified = try! GoldgramOULiveBook.read(data,archive:book.archive)
+    verified.prune()
+    return verified
+}
+var live = publish(prepared)
+let migrationRecord = live.encode()!
+precondition(GoldgramOUDialogs.read(migrationRecord) == nil)
+let orphanCandidate = live.appending(scope:scope,question:"Unpublished",answer:"No commit",now:now)!
+try! orphanCandidate.writeStaged()
+let stillPublished = try! GoldgramOULiveBook.read(migrationRecord,archive:archive)
+precondition(stillPublished.current?.count == 80 && stillPublished.tail.last?.question == "Q79")
+precondition(stillPublished.prune())
+precondition(!FileManager.default.fileExists(atPath:archive.root.appendingPathComponent(orphanCandidate.staged[0].ref.id.uuidString+".json").path))
+precondition((try! GoldgramOULiveBook.read(migrationRecord,archive:archive)).current?.count == 80)
+precondition((try! live.current!.pages.flatMap { try archive.readPage($0) }) == legacy.current!.turns)
+precondition(live.offset == 20 && live.context(limit:12).count == 24 && live.context(limit:0).isEmpty)
+for i in 80..<160 { live = publish(live.appending(scope:scope,question:"Q"+String(i),answer:"A"+String(i),now:now)!) }
+precondition(live.current?.count == 160 && live.tail.count == 60 && live.offset == 100)
+precondition(live.tail.first?.question == "Q100" && live.tail.last?.answer == "A159")
+let prior = live.current!
+let branch = publish(live.fork(source:prior.id,keeping:137,now:now)!)
+precondition(branch.current?.count == 137 && branch.dialogues.count == 2 && branch.current?.memory == nil)
+precondition(branch.current?.pages.first == prior.pages.first && branch.tail.last?.question == "Q136")
+precondition(branch.index.valid)
+var invalid = branch.index
+invalid.dialogues[1] = .init(id:UUID(),scope:.init(model:"other",profile:nil,revision:nil),title:"Invalid share",pinned:false,updated:now,memory:nil,pages:branch.current!.pages)
+invalid.active = invalid.dialogues[1].id
+precondition(!invalid.valid)
+var deleted = branch
+deleted.remove(prior.id)
+deleted = publish(deleted)
+precondition(deleted.dialogues.count == 1 && (try! archive.readPage(deleted.current!.pages.first!)).first?.question == "Q0")
+let ref = deleted.current!.pages.last!
+let url = archive.root.appendingPathComponent(ref.id.uuidString+".json")
+let bytes = try! Data(contentsOf:url)
+var corrupt = bytes
+let position = corrupt.firstIndex(of:81)! // ASCII Q
+corrupt[position] = 82
+try! corrupt.write(to:url)
+do { _ = try archive.readPage(ref); preconditionFailure("same size corruption") } catch {}
+try! bytes.write(to:url)
+var detached = deleted
+detached.active = nil
+detached = publish(detached)
+precondition(detached.current == nil && detached.tail.isEmpty)
+let new = publish(detached.appending(scope:scope,question:"New",answer:"OK",now:now)!)
+precondition(new.current?.count == 1 && new.dialogues.count == 2)
+precondition((try! GoldgramOULiveBook.read(new.encode(),archive:archive)).current?.id == new.active)
+precondition((try! GoldgramOULiveBook.read(nil,archive:other)).dialogues.isEmpty)
+print("OU live archive v2 migration, paging, append, shared fork, corruption fixtures passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_dialogs+ou_archive+ou_live+ou_live_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-live-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"ou-live-test")],check=True,timeout=60)
+assert 'let verified = try GoldgramOULiveBook.read(data,archive:next.archive)' in ou_screen
+assert 'record = latest; record.ouDialogData = data' in ou_screen and 'archiveCleanupWarning = !verified.prune()' in ou_screen
+assert 'if !next.staged.isEmpty { try next.writeStaged() }' in ou_screen
+assert 'archivePagesButton' in ou_screen and 'dialogBook?.offset' in ou_screen
+assert 'GoldgramOULiveBook' not in native_route

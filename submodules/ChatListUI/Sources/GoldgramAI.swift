@@ -1057,6 +1057,7 @@ struct GoldgramOUPagedArchive {
         let id: UUID
         let count: Int
         let bytes: Int
+        var checksum: UInt64? = nil
         var valid: Bool { (1...GoldgramOUPagedArchive.pageTurns).contains(count) && (1...GoldgramOUPagedArchive.pageBytes).contains(bytes) }
     }
     struct Page: Codable, Equatable {
@@ -1085,15 +1086,25 @@ struct GoldgramOUPagedArchive {
         var active: UUID?
         var dialogues: [Dialogue] = []
         var current: Dialogue? { dialogues.first { $0.id == active } }
-        var references: [Ref] { dialogues.flatMap(\.pages) }
+        var references: [Ref] {
+            var seen = Set<UUID>()
+            return dialogues.flatMap(\.pages).filter { seen.insert($0.id).inserted }
+        }
         var valid: Bool {
             guard version == 1, dialogues.count <= GoldgramOUDialogs.maxDialogs,
                   Set(dialogues.map(\.id)).count == dialogues.count,
                   dialogues.allSatisfy(\.valid), active == nil || current != nil else { return false }
-            let refs = references
-            return refs.count <= GoldgramOUPagedArchive.maxPages &&
-                Set(refs.map(\.id)).count == refs.count &&
-                refs.reduce(0) { $0 + $1.bytes } <= GoldgramOUPagedArchive.quotaBytes
+            var unique: [UUID:Ref] = [:], owners: [UUID:GoldgramOUDialogs.Scope] = [:]
+            guard dialogues.reduce(0, { $0 + $1.pages.count }) <= GoldgramOUPagedArchive.maxPages * 4 else { return false }
+            for dialog in dialogues {
+                guard Set(dialog.pages.map(\.id)).count == dialog.pages.count else { return false }
+                for ref in dialog.pages {
+                    if let prior = unique[ref.id], prior != ref || owners[ref.id] != dialog.scope { return false }
+                    unique[ref.id] = ref; owners[ref.id] = dialog.scope
+                }
+            }
+            return unique.count <= GoldgramOUPagedArchive.maxPages &&
+                unique.values.reduce(0) { $0 + $1.bytes } <= GoldgramOUPagedArchive.quotaBytes
         }
     }
     struct Staged {
@@ -1105,6 +1116,8 @@ struct GoldgramOUPagedArchive {
     private var indexURL: URL { root.appendingPathComponent("index.json") }
     private func pageURL(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString+".json") }
     private func boundedRead(_ url: URL, max: Int) throws -> Data {
+        let values = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true else { throw Failure.invalid }
         let file = try FileHandle(forReadingFrom:url); defer { try? file.close() }
         let bytes = try file.read(upToCount:max+1) ?? Data()
         guard !bytes.isEmpty, bytes.count <= max else { throw Failure.invalid }
@@ -1119,7 +1132,8 @@ struct GoldgramOUPagedArchive {
     func readPage(_ ref: Ref) throws -> [Turn] {
         guard ref.valid else { throw Failure.invalid }
         let data = try boundedRead(pageURL(ref.id),max:ref.bytes)
-        guard data.count == ref.bytes, let page = try? JSONDecoder().decode(Page.self,from:data),
+        guard data.count == ref.bytes, ref.checksum.map({ $0 == Self.checksum(data) }) ?? true,
+              let page = try? JSONDecoder().decode(Page.self,from:data),
               page.id == ref.id, page.valid, page.turns.count == ref.count else { throw Failure.invalid }
         return page.turns
     }
@@ -1132,15 +1146,19 @@ struct GoldgramOUPagedArchive {
         }
         return Array(turns.suffix(limit))
     }
-    private func stage(_ turns: [Turn]) throws -> Staged {
+    // Accidental corruption detector, not a cryptographic authentication mechanism.
+    static func checksum(_ data: Data) -> UInt64 {
+        data.reduce(UInt64(14695981039346656037)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+    }
+    func stage(_ turns: [Turn]) throws -> Staged {
         let page = Page(id:UUID(),turns:turns)
         guard page.valid else { throw Failure.invalid }
         let bytes = try JSONEncoder().encode(page)
         guard bytes.count <= Self.pageBytes else { throw Failure.quota }
-        return Staged(ref:Ref(id:page.id,count:turns.count,bytes:bytes.count),data:bytes)
+        return Staged(ref:Ref(id:page.id,count:turns.count,bytes:bytes.count,checksum:Self.checksum(bytes)),data:bytes)
     }
     // Escape-heavy text may require smaller pages. Never truncate a turn.
-    private func stagePages(_ turns: [Turn]) throws -> [Staged] {
+    func stagePages(_ turns: [Turn]) throws -> [Staged] {
         var result: [Staged] = [], offset = 0
         while offset < turns.count {
             var count = min(Self.pageTurns,turns.count-offset)
@@ -1230,6 +1248,206 @@ struct GoldgramOUPagedArchive {
     }
 }
 // END GOLDGRAM_OU_PAGED_ARCHIVE_V1
+
+// BEGIN GOLDGRAM_OU_LIVE_ARCHIVE_V2
+// The existing plugin-record atomic save is the only commit point for live OU.
+// No index.json is written by this adapter. Published page references are immutable.
+struct GoldgramOULiveBook {
+    typealias Archive = GoldgramOUPagedArchive
+    typealias Dialogue = Archive.Dialogue
+    typealias Turn = Archive.Turn
+    struct Record: Codable {
+        let format: Int
+        let index: Archive.Index
+    }
+    static let visiblePairs = 60
+    let archive: Archive
+    private(set) var index: Archive.Index
+    private(set) var tail: [Turn]
+    private(set) var staged: [Archive.Staged] = []
+    var active: UUID? {
+        get { index.active }
+        set {
+            if index.active != newValue {
+                index.active = newValue; index.revision = UUID(); tail = []
+            }
+        }
+    }
+    var dialogues: [Dialogue] {
+        get { index.dialogues }
+        set { index.dialogues = newValue; index.revision = UUID() }
+    }
+    var dialogs: [Dialogue] {
+        get { dialogues }
+        set { dialogues = newValue }
+    }
+    var current: Dialogue? { index.current }
+    var sorted: [Dialogue] {
+        dialogues.sorted {
+            if $0.pinned != $1.pinned { return $0.pinned }
+            if $0.updated != $1.updated { return $0.updated > $1.updated }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+    }
+    var offset: Int { max(0,(current?.count ?? 0)-tail.count) }
+    var messages: [[String:String]] {
+        tail.flatMap { [["role":"user","content":$0.question],["role":"assistant","content":$0.answer]] }
+    }
+    func context(limit: Int) -> [[String:String]] {
+        tail.suffix(max(0,min(limit,GoldgramOUProtocol.maxContextPairs))).flatMap {
+            [["role":"user","content":$0.question],["role":"assistant","content":$0.answer]]
+        }
+    }
+    private init(archive: Archive,index: Archive.Index,tail: [Turn] = [],staged: [Archive.Staged] = []) {
+        self.archive = archive; self.index = index; self.tail = tail; self.staged = staged
+    }
+    static func location(account: String,plugin: UUID,base: URL) -> Archive? {
+        guard !account.isEmpty, account.utf8.count <= 100 else { return nil }
+        let component = account.utf8.map { String(format:"%02x",Int($0)) }.joined()
+        return Archive(root:base.appendingPathComponent("GoldgramOUPersonalArchive",isDirectory:true)
+            .appendingPathComponent(component,isDirectory:true).appendingPathComponent(plugin.uuidString,isDirectory:true))
+    }
+    static func read(_ data: Data?, archive: Archive) throws -> Self {
+        guard let data else { return Self(archive:archive,index:.init()) }
+        guard data.count <= Archive.indexBytes, let record = try? JSONDecoder().decode(Record.self,from:data),
+              record.format == 2, record.index.valid, record.index.references.allSatisfy({ $0.checksum != nil }) else { throw Archive.Failure.invalid }
+        let tail = try record.index.current.map { try archive.recent($0,limit:visiblePairs) } ?? []
+        return Self(archive:archive,index:record.index,tail:tail)
+    }
+    func encode() -> Data? {
+        guard index.valid, index.references.allSatisfy({ $0.checksum != nil }),
+              let data = try? JSONEncoder().encode(Record(format:2,index:index)), data.count <= Archive.indexBytes else { return nil }
+        return data
+    }
+    static func migrate(_ legacy: GoldgramOUDialogs,archive: Archive) throws -> Self {
+        guard legacy.valid, legacy.encode() != nil else { throw Archive.Failure.invalid }
+        var index = Archive.Index(active:legacy.active), staged: [Archive.Staged] = []
+        for dialog in legacy.dialogs {
+            let pages = try archive.stagePages(dialog.turns)
+            staged += pages
+            index.dialogues.append(.init(id:dialog.id,scope:dialog.scope,title:dialog.title,pinned:dialog.pinned,updated:dialog.updated,memory:dialog.memory,pages:pages.map(\.ref)))
+        }
+        let result = Self(archive:archive,index:index,tail:Array(legacy.current?.turns.suffix(visiblePairs) ?? []),staged:staged)
+        guard result.encode() != nil else { throw Archive.Failure.quota }
+        return result
+    }
+    func appending(scope: GoldgramOUDialogs.Scope,question: String,answer: String,now: Date) -> Self? {
+        let turn = Turn(question:question,answer:answer)
+        guard staged.isEmpty, scope.valid, turn.valid, now.timeIntervalSince1970.isFinite else { return nil }
+        var next = self
+        do {
+            if let active {
+                guard let i = next.index.dialogues.firstIndex(where:{ $0.id == active }),
+                      next.index.dialogues[i].scope == scope, let last = next.index.dialogues[i].pages.last else { return nil }
+                let old = try archive.readPage(last)
+                let page: Archive.Staged
+                if old.count < Archive.pageTurns, let replacement = try? archive.stage(old+[turn]) {
+                    page = replacement; next.index.dialogues[i].pages.removeLast()
+                } else { page = try archive.stage([turn]) }
+                next.index.dialogues[i].pages.append(page.ref)
+                next.index.dialogues[i].updated = now; next.staged = [page]
+            } else {
+                var title = String(question.trimmingCharacters(in:.whitespacesAndNewlines).prefix(60))
+                while title.utf16.count > 80 || title.utf8.count > 320 { title.removeLast() }
+                let page = try archive.stage([turn])
+                let dialog = Dialogue(id:UUID(),scope:scope,title:title.isEmpty ? "Диалог OU" : title,pinned:false,updated:now,memory:nil,pages:[page.ref])
+                next.index.dialogues.append(dialog); next.index.active = dialog.id; next.staged = [page]
+            }
+            next.tail = Array((tail+[turn]).suffix(Self.visiblePairs)); next.index.revision = UUID()
+            return next.encode() == nil ? nil : next
+        } catch { return nil }
+    }
+    func settingMemory(_ memory: GoldgramOUMemory,source: UUID,now: Date) -> Self? {
+        guard staged.isEmpty, memory.valid, active == source, now.timeIntervalSince1970.isFinite,
+              let i = index.dialogues.firstIndex(where:{ $0.id == source }) else { return nil }
+        var next = self
+        next.index.dialogues[i].memory = memory == GoldgramOUMemory() ? nil : memory
+        next.index.dialogues[i].updated = now; next.index.revision = UUID()
+        return next.encode() == nil ? nil : next
+    }
+    // Complete immutable prefix pages are shared; only the partial boundary is copied.
+    func fork(source: UUID,keeping count: Int,now: Date) -> Self? {
+        guard staged.isEmpty, let original = current, original.id == source, count >= 0, count <= original.count,
+              dialogues.count < GoldgramOUDialogs.maxDialogs, now.timeIntervalSince1970.isFinite else { return nil }
+        var next = self
+        if count == 0 { next.active = nil; return next }
+        var refs: [Archive.Ref] = [], remaining = count
+        do {
+            for ref in original.pages where remaining > 0 {
+                if remaining >= ref.count { refs.append(ref); remaining -= ref.count }
+                else {
+                    let page = try archive.stage(Array(archive.readPage(ref).prefix(remaining)))
+                    refs.append(page.ref); next.staged = [page]; remaining = 0
+                }
+            }
+            guard remaining == 0 else { return nil }
+            var title = "Ветка · " + original.title
+            while title.utf16.count > 80 || title.utf8.count > 320 { title.removeLast() }
+            let branch = Dialogue(id:UUID(),scope:original.scope,title:title,pinned:false,updated:now,memory:nil,pages:refs)
+            next.index.dialogues.append(branch); next.index.active = branch.id; next.index.revision = UUID(); next.tail = []
+            return next.encode() == nil ? nil : next
+        } catch { return nil }
+    }
+    mutating func remove(_ id: UUID) {
+        index.dialogues.removeAll { $0.id == id }; index.revision = UUID()
+        if active == id { active = nil }
+    }
+    // Before publication: physical quota covers existing files and all staged pages.
+    // The caller holds its plugin lease; writes are verified before atomic plugin save.
+    func writeStaged() throws {
+        guard encode() != nil else { throw Archive.Failure.invalid }
+        let manager = FileManager.default
+        let added = staged.reduce(0) { $0 + $1.data.count }
+        let urls = manager.fileExists(atPath:archive.root.path) ? try manager.contentsOfDirectory(at:archive.root,includingPropertiesForKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey],options:[]) : []
+        guard urls.count + staged.count <= Archive.maxPages+1, added <= Archive.quotaBytes else { throw Archive.Failure.quota }
+        var bytes = added
+        for url in urls {
+            let values = try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true,
+                  let size = values.fileSize, size >= 0, size <= Archive.quotaBytes-bytes else { throw Archive.Failure.quota }
+            bytes += size
+        }
+        try manager.createDirectory(at:archive.root,withIntermediateDirectories:true,attributes:nil)
+        for item in staged {
+            let url = archive.root.appendingPathComponent(item.ref.id.uuidString+".json")
+            guard !manager.fileExists(atPath:url.path) else { throw Archive.Failure.conflict }
+            try item.data.write(to:url,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+            let turns = try archive.readPage(item.ref)
+            guard turns == (try JSONDecoder().decode(Archive.Page.self,from:item.data)).turns else { throw Archive.Failure.io }
+        }
+    }
+    // Called only after verified publication of this index under the same lease.
+    // Unknown files and symlinks are never removed. Shared prefix references survive.
+    @discardableResult func prune() -> Bool {
+        let manager = FileManager.default
+        let kept = Set(index.references.map(\.id))
+        guard manager.fileExists(atPath:archive.root.path) else { return kept.isEmpty }
+        guard let urls = try? manager.contentsOfDirectory(at:archive.root,includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey],options:[]) else { return false }
+        var success = true
+        for url in urls {
+            guard url.pathExtension == "json", let id = UUID(uuidString:url.deletingPathExtension().lastPathComponent), !kept.contains(id),
+                  let values = try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true else { continue }
+            do { try manager.removeItem(at:url) } catch { success = false }
+        }
+        return success
+    }
+    func canAppend() -> Bool {
+        guard staged.isEmpty, current != nil || dialogues.count < GoldgramOUDialogs.maxDialogs,
+              index.references.count < Archive.maxPages else { return false }
+        let manager = FileManager.default
+        guard manager.fileExists(atPath:archive.root.path) else { return true }
+        guard let urls = try? manager.contentsOfDirectory(at:archive.root,includingPropertiesForKeys:[.fileSizeKey],options:[]),
+              urls.count < Archive.maxPages+1 else { return false }
+        var bytes = 0
+        for url in urls {
+            guard let size = try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize, size >= 0, size <= Archive.quotaBytes-bytes else { return false }
+            bytes += size
+        }
+        return bytes <= Archive.quotaBytes-Archive.pageBytes
+    }
+}
+// END GOLDGRAM_OU_LIVE_ARCHIVE_V2
 
 struct GoldgramOUCoreStore {
     let account: String
