@@ -1089,6 +1089,35 @@ for tool in tools {
         precondition(telegram["peerId"] == nil && telegram["history"] == nil && telegram["tools"] == nil)
     }
 }
+// OU 2.3c: custom library actions keep an explicit text-only payload.
+precondition(GoldgramOUTelegramOptions.customActionID(event:"context.tap",key:"aicc_ctx_wst42") == "wst42")
+for key in ["aicc_ctx_reply","aicc_ctx_panel","aicc_ctx_wst0","aicc_ctx_wst01","aicc_ctx_wst123456789","aicc_ctx_wst1x"] {
+    precondition(GoldgramOUTelegramOptions.customActionID(event:"context.tap",key:key) == nil)
+}
+precondition(GoldgramOUTelegramOptions.customActionID(event:"floating.tap",key:"aicc_ctx_wst42") == nil)
+precondition(GoldgramOUTelegramOptions.customDraft(output:"default",defaultOutput:"draft"))
+precondition(GoldgramOUTelegramOptions.customDraft(output:"draft",defaultOutput:"sheet"))
+for mode in ["insert","clipboard","sheet"] {
+    precondition(!GoldgramOUTelegramOptions.customDraft(output:mode,defaultOutput:"draft"))
+    precondition(!GoldgramOUTelegramOptions.customDraft(output:"default",defaultOutput:mode))
+}
+for streaming in [true,false] {
+    let customBody = GoldgramOUProtocol.customTelegramPayload(model:"text-1",text:"Chosen only",prompt:"My OU profile",style:GoldgramOUResponseStyle(),instruction:"My custom prompt",streaming:streaming)!
+    let customJSON = try! JSONSerialization.jsonObject(with:customBody) as! [String:Any]
+    let customMessages = customJSON["messages"] as! [[String:String]]
+    precondition(customMessages.count == 2 && customMessages[1] == ["role":"user","content":"Chosen only"])
+    precondition(customMessages[0]["content"]!.contains("My custom prompt") && customMessages[0]["content"]!.contains("My OU profile"))
+    precondition(customJSON["stream"] as? Bool == streaming && (customJSON["stream_options"] != nil) == streaming)
+    precondition(customJSON["peerId"] == nil && customJSON["history"] == nil && customJSON["tools"] == nil)
+}
+precondition(GoldgramOUProtocol.customTelegramPayload(model:"text-1",text:"",prompt:nil,style:nil,instruction:"Task",streaming:true) == nil)
+precondition(GoldgramOUProtocol.customTelegramPayload(model:"text-1",text:"Chosen",prompt:nil,style:nil,instruction:" ",streaming:true) == nil)
+precondition(GoldgramOUProtocol.customTelegramPayload(model:"text-1",text:"Chosen",prompt:nil,style:nil,instruction:String(repeating:"x",count:1201),streaming:true) == nil)
+precondition(GoldgramOUProtocol.customTelegramPayload(model:"text-1",text:"Chosen",prompt:nil,style:nil,instruction:String(repeating:"界",count:1100),streaming:true) == nil)
+precondition(GoldgramOUProtocol.customTelegramPayload(model:"text-1",text:String(repeating:"x",count:8001),prompt:nil,style:nil,instruction:"Task",streaming:true) == nil)
+precondition(GoldgramOUProtocol.customTelegramPayload(model:"text-1",text:"Chosen",prompt:String(repeating:"p",count:3200),style:GoldgramOUResponseStyle(),instruction:String(repeating:"界",count:1000),streaming:false) != nil)
+precondition(GoldgramOUProtocol.payload(model:"text-1",history:[["role":"user","content":"q"],["role":"assistant","content":"a"]],question:"Chosen",task:"Task",customInstruction:"Custom") == nil)
+precondition(GoldgramOUProtocol.payload(model:"text-1",history:[],question:"Chosen",customInstruction:"Custom") == nil)
 var chatOptions = GoldgramOUTelegramOptions()
 let pinnedProfile = UUID()
 let peerA = "cloud:1:nil", peerB = "cloud:2:Optional(7)"
@@ -1535,3 +1564,16 @@ assert 'func configureOUChat(account:' in plugins and 'options.setBinding(bindin
 assert 'UILongPressGestureRecognizer(target:self,action:#selector(configureOUChat(_:)))' in s
 assert 'routePeer:routePeer' in s and 'routePeer:routePeer' in chat
 assert 'current.telegram == core.telegram' in native_route and 'context["peerId"]' not in native_route
+
+# OU 2.3c: native context menu routes use the authoritative workspace, not a second registry.
+assert 'GoldgramOUTelegramOptions.customActionID(event:event,key:key)' in plugins
+assert 'GoldgramWorkspaceLibrary.combined(legacy:record.fileData?["aicc-workspace-v1.json"]' in plugins
+assert '$0.id == id && $0.menu == true' in plugins
+assert 'guard customID == nil || custom != nil' in native_route
+assert 'GoldgramOUProtocol.customTelegramPayload' in native_route
+assert 'record.fileData != p.fileData || record.settings != p.settings' in native_route
+assert 'let skip = customID == nil && core.telegram.binding(routePeer) == nil' in native_route
+assert 'customTitle:custom?.title,customPrompt:custom?.prompt' in native_route
+assert 'customActionID(event:"context.tap",key:local)' in plugins
+assert 'customActionID(event:"context.tap",key:id)' in plugins
+assert 'customDraft(output:$0.output,defaultOutput:defaultOutput)' in native_route
