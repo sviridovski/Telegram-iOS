@@ -1089,6 +1089,40 @@ for tool in tools {
         precondition(telegram["peerId"] == nil && telegram["history"] == nil && telegram["tools"] == nil)
     }
 }
+// Native Telegram Reply must explicitly distinguish final visible answer lengths,
+// even when the profile asks for a contradictory length. No token-budget reduction.
+for length in ["short","medium","long"] {
+    for streaming in [true,false] {
+        var replyStyle = GoldgramOUResponseStyle()
+        replyStyle.length = length
+        replyStyle.maxTokens = 1024
+        let profile = "Всегда отвечай одним предложением."
+        let body = GoldgramOUProtocol.telegramPayload(model:"text-1",text:"Chosen text",prompt:profile,style:replyStyle,tool:.reply,streaming:streaming)!
+        let json = try! JSONSerialization.jsonObject(with:body) as! [String:Any]
+        let messages = json["messages"] as! [[String:String]]
+        let system = messages[0]["content"]!
+        precondition(system.contains(GoldgramOUProtocol.telegramReplyLength(length)))
+        precondition(system.contains("важнее противоречащих пожеланий профиля о длине"))
+        precondition(system.contains(profile) && messages[1]["content"] == "Chosen text")
+        precondition(json["max_tokens"] as? Int == 1024)
+        for other in ["short","medium","long"] where other != length {
+            precondition(!system.contains(GoldgramOUProtocol.telegramReplyLength(other)))
+        }
+        let rewrite = GoldgramOUProtocol.telegramPayload(model:"text-1",text:"Chosen text",prompt:profile,style:replyStyle,tool:.rewrite,streaming:streaming)!
+        let rewriteJSON = try! JSONSerialization.jsonObject(with:rewrite) as! [String:Any]
+        let rewriteMessages = rewriteJSON["messages"] as! [[String:String]]
+        precondition(!rewriteMessages[0]["content"]!.contains("важнее противоречащих пожеланий профиля о длине"))
+        for c in [0,6,10] {
+            for l in [1,5,10] {
+                for e in [1,5,10] {
+                    var maxStyle = replyStyle
+                    maxStyle.creativity = c; maxStyle.liveliness = l; maxStyle.emotion = e
+                    precondition(GoldgramOUProtocol.telegramPayload(model:"text-1",text:"Chosen",prompt:String(repeating:"x",count:3200),style:maxStyle,tool:.reply,streaming:streaming) != nil)
+                }
+            }
+        }
+    }
+}
 // OU 2.3c: custom library actions keep an explicit text-only payload.
 precondition(GoldgramOUTelegramOptions.customActionID(event:"context.tap",key:"aicc_ctx_wst42") == "wst42")
 for key in ["aicc_ctx_reply","aicc_ctx_panel","aicc_ctx_wst0","aicc_ctx_wst01","aicc_ctx_wst123456789","aicc_ctx_wst1x"] {
