@@ -4,6 +4,9 @@
 
 **Other parts:** [CURRENT_STATUS](./CURRENT_STATUS.md) · [DECISIONS_LOG](./DECISIONS_LOG.md). **Start with [START_HERE.md](./START_HERE.md); read only relevant sections of the canonical documents as needed.** The live repository, CI and device tests are always more authoritative than a stale status snapshot.
 
+## Routine AI confirmation defaults — #362 candidate (2026-12-06)
+- Private Goldgram owner policy: ordinary user-initiated built-in OU/DeepSeek generation and draft insertion direct independent of stored profile confirmation flags. OU read-time effective defaults and built-in DS manual dispatch policy; ordinary switches shown off/read-only. Third-party plugins, scope/key/grant validation, document and memory confirmation, mandatory first timed warning, web consent, custom OU tool confirmation and manual Telegram send remain. CI/device pending.
+
 ## OU persistent Telegram confirmation preferences — #361 candidate (2026-12-06)
 - Explicit standing opt-in for manual reply and standard-tool generation across model/profile/style/context changes; optional persisted settings, one bulk action plus per-category reversal. No silent broadening of old consent, API-key reset revokes generation consent; timed first warning, custom/document consent, existing privacy limits and manual send remain. Personal OU and DeepSeek unchanged; CI/device pending.
 
