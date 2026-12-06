@@ -1262,6 +1262,21 @@ let customBudget = GoldgramOUProtocol.payload(model:"text-1",history:[],question
 precondition((try! JSONSerialization.jsonObject(with:customBudget) as! [String:Any])["max_tokens"] as? Int == 16384)
 precondition(GoldgramOUProtocol.payload(model:"text-1",history:[],question:"Next",personalOutputTokens:8192) == nil)
 precondition(GoldgramOUProtocol.payload(model:"text-1",history:[],question:"Next",adaptive:true,personalOutputTokens:99999) == nil)
+for (length,target) in [("short","20–60"),("medium","100–200"),("long","350–700")] {
+    var personalStyle = GoldgramOUResponseStyle(); personalStyle.length = length
+    let body = GoldgramOUProtocol.payload(model:"text-1",history:[],question:"Same question",prompt:String(repeating:"x",count:3200),style:personalStyle,adaptive:true,personalOutputTokens:16384)!
+    let decoded = try! JSONSerialization.jsonObject(with:body) as! [String:Any]
+    let rows = decoded["messages"] as! [[String:String]]
+    precondition(decoded["max_tokens"] as? Int == 16384)
+    precondition(rows.first?["role"] == "system" && rows.first?["content"]?.contains(target) == true)
+    precondition(rows.first?["content"]?.contains("важнее противоречащих указаний профиля") == true)
+    precondition(rows.last?["content"] == "Same question")
+    let telegram = GoldgramOUProtocol.telegramPayload(model:"text-1",text:"Same question",prompt:nil,style:personalStyle,tool:.reply,streaming:true)!
+    let nativeRows = (try! JSONSerialization.jsonObject(with:telegram) as! [String:Any])["messages"] as! [[String:String]]
+    precondition(nativeRows.first?["content"]?.contains("Приоритет длины видимого ответа") == false)
+}
+let defaultPersonal = GoldgramOUProtocol.payload(model:"text-1",history:[],question:"Q",adaptive:true)!
+precondition(String(data:defaultPersonal,encoding:.utf8)!.contains("100–200"))
 print("OpenUncensored API fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1387,6 +1402,19 @@ telegramCore.telegramOptions?.approval = telegramApproval
 precondition(telegramCore.setStyle(GoldgramOUResponseStyle()) && telegramCore.telegram.approval == nil)
 telegramCore.telegramOptions?.provider = "unknown"
 precondition(telegramCore.encode() == nil)
+var recallConsent = GoldgramOUCore()
+recallConsent.directSend = true
+precondition(recallConsent.maySendPersonal(document:false,manualMemory:false,recalled:false))
+precondition(!recallConsent.maySendPersonal(document:false,manualMemory:false,recalled:true))
+recallConsent.personalRecallDirect = true
+precondition(recallConsent.maySendPersonal(document:false,manualMemory:false,recalled:true))
+precondition(!recallConsent.maySendPersonal(document:true,manualMemory:false,recalled:true))
+precondition(!recallConsent.maySendPersonal(document:false,manualMemory:true,recalled:true))
+precondition(GoldgramOUCore.decode(recallConsent.encode())?.allowsPersonalRecallDirect == true)
+recallConsent.setPersonalContext(false)
+precondition(!recallConsent.maySendPersonal(document:false,manualMemory:false,recalled:true))
+recallConsent.setPersonalContext(true); recallConsent.resetCredentialScope()
+precondition(!recallConsent.allowsPersonalRecallDirect)
 print("OpenUncensored core v2 functional fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1452,7 +1480,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # OU 2.1b: separate local transfer and per-profile paid confirmation.
 assert 'profileApprovals = nil' in s and 'approvalRevision' in s
-assert 'let skip = coreStore.read().maySkipConfirmation(document:document)' in ou_screen and 'if skip && !document' in ou_screen
+assert 'core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen and 'if core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen
 assert 'currentRecord()?.ouProfileData == expected' in ou_screen and 'credential.read() == key' in ou_screen
 assert 'UIDocumentPickerViewController(forOpeningContentTypes:[.json,.plainText],asCopy:true)' in ou_screen
 assert 'book.importing(items)' in ou_screen and 'read(upToCount:GoldgramOUProfiles.maxBytes+1)' in ou_screen
@@ -1598,7 +1626,7 @@ assert "func upgradeContext()" in ou_core and "if value > contextLimit" in ou_co
 assert "GoldgramPersonalRichText.render(row.text)" in ou_screen and "UITableViewDataSource, UITableViewDelegate" in ou_screen
 assert "ouStyle:true" in ou_screen and "GoldgramOUAppearance.editor" in ou_screen
 assert "UIPasteboard.general.string = blocks.map" in ou_screen and "private let transcript = UITextView()" not in ou_screen
-assert "contextButton" in ou_screen and "if skip && !document" in ou_screen
+assert "contextButton" in ou_screen and "if core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)" in ou_screen
 
 # OU 2.2c: separate grouped preferences, explicit style and search/templates.
 assert "struct GoldgramOUResponseStyle" in ou and "style?.maxTokens ?? 2048" in ou
@@ -1606,7 +1634,7 @@ assert "func setStyle(" in ou_core and "responseStyle == nil" in ou_core
 assert "style:core.responseStyle" in ou_screen and "core.style.partial" in ou_screen
 assert "private final class GoldgramOUPreferencesScreen:" in ou_screen and "GoldgramOUPreferencesScreen(core:initial" in ou_screen
 assert "next.setPersonalContext(enabled)" in ou_screen and "self.credential.read() == expectedKey" in ou_screen
-assert "if onSave(style,enabled,interval,auto,output)" in ou_screen
+assert "if onSave(style,enabled,interval,auto,output,recallDirect)" in ou_screen
 assert "scopeValid:" in ou_screen and "showArchivePages()" in ou_screen
 assert "Шаблон вставлен. Отправьте вручную." in ou_screen and "self.question.text = text" in ou_screen
 assert 'input["responseStyle"]' not in plugins and 'input["ouDialogData"]' not in plugins
@@ -1645,7 +1673,7 @@ assert 'question.text = draft' in ou_fork_ui and 'sendOrStop' not in ou_fork_ui 
 assert 'struct GoldgramOUMemory: Codable, Equatable' in ou
 assert 'guard memory == nil || task == nil' in ou and 'notes.filter(\.included)' in ou
 assert 'var memory: GoldgramOUMemory?' in ou_dialogs and 'func settingMemory(' in ou_dialogs
-assert 'memory:memory,adaptive:true,personalOutputTokens:core.personalOutputTokens)' in ou_screen and 'if skip && !document && !memoryIncluded' in ou_screen
+assert 'memory:memory,adaptive:true,personalOutputTokens:core.personalOutputTokens)' in ou_screen and 'if core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen
 assert 'GoldgramPersonalMemoryScreen(memory:editorMemory,ouStyle:true' in ou_screen
 ou_mem_ui = ou_screen.split('    @objc private func openOUMemory()',1)[1].split('    @objc private func openCoreSettings()',1)[0]
 assert 'record.ouDialogData == expected' in ou_mem_ui and 'record.ouProfileData == expectedProfile' in ou_mem_ui
@@ -1660,7 +1688,7 @@ assert 'record.ouDialogData == selection.dialogue' in ou_file and 'record.ouProf
 assert '(question.text ?? "") == selection.draft' in ou_file and 'fileEpoch == selection.epoch' in ou_file
 assert 'GoldgramPersonalChatRules.Document.makeQuestion(selection.draft' in ou_file and 'self.question.text = combined' in ou_file
 assert 'stream(' not in ou_file and 'sendOrStop' not in ou_file and 'URLSession' not in ou_file
-assert 'if skip && !document && !memoryIncluded' in ou_screen and 'В запросе есть фрагмент документа' in ou_screen
+assert 'if core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen and 'В запросе есть фрагмент документа' in ou_screen
 assert 'guard fileSelection == nil, !fileReading' in ou_screen
 assert 'ouStyle: Bool = false' in document_screen and 'OpenUncensored и обслуживающий модель провайдер' in document_screen
 
@@ -1819,7 +1847,7 @@ precondition(live.current?.count == 160 && live.tail.count == 60 && live.offset 
 let adaptiveRows = try! GoldgramOUArchiveSearch.adaptiveRecent(archive:archive,refs:live.current!.pages,budget:28000)
 precondition(adaptiveRows.count == 320 && adaptiveRows.first?["content"] == "Q0" && adaptiveRows.last?["content"] == "A159")
 let adaptiveBody = GoldgramOUProtocol.payload(model:"model-a",history:adaptiveRows,question:"Next",adaptive:true)!
-precondition((try! JSONSerialization.jsonObject(with:adaptiveBody) as! [String:Any])["messages"].map { ($0 as! [[String:String]]).count } == 321)
+precondition((try! JSONSerialization.jsonObject(with:adaptiveBody) as! [String:Any])["messages"].map { ($0 as! [[String:String]]).count } == 322)
 precondition(GoldgramOUProtocol.payload(model:"model-a",history:adaptiveRows,question:"Next") == nil)
 precondition(GoldgramOUProtocol.payload(model:"model-a",history:adaptiveRows,question:"Next",task:"Reply",adaptive:true) == nil)
 let tinyRows = try! GoldgramOUArchiveSearch.adaptiveRecent(archive:archive,refs:live.current!.pages,budget:72)
@@ -2066,15 +2094,15 @@ assert 'telegram.disableRoutineWindows()' in s and 'value.directSend = true' in 
 assert 'standardManual = GoldgramPluginStore.profileEngine(record)' in plugins
 assert 'standardManual && GoldgramPluginStore.profileEngine(current)' in plugins
 assert 'GoldgramPluginStore.profileEngine(current) || GoldgramPluginConfirmationPolicy.skipDraft' in plugins
-assert 'let skip = coreStore.read().maySkipConfirmation(document:document)' in ou_screen
-assert 'if skip && !document && !memoryIncluded' in ou_screen
+assert 'core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen
+assert 'if core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen
 assert 'request.memoryCount == 0' in plugins
 assert 'replyKind:draftKind,writable:' in native_route
 
 # OU 3.0b2: bounded long-term recall and exact preview; no second paid request.
 assert 'GoldgramOUArchiveSearch.recall(archive:archive,refs:refs,question:text,recent:recent.count/2,cancellation:work,adaptive:true,digest:digest)' in ou_screen
 assert 'self.recallWork === work' in ou_screen and 'self.archiveSearchEpoch == epoch' in ou_screen
-assert 'if skip && !document && !memoryIncluded && included.isEmpty' in ou_screen
+assert 'if core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen
 assert 'Найденные старые пары, которые войдут в этот запрос:' in ou_screen
 assert 'let retained = min(recalled.count,max(0,pairs-tail.count/2))' in ou_screen
 assert 'range.count <= 128' in ou_screen
@@ -2082,6 +2110,9 @@ assert 'GoldgramOUArchiveSearch.recall' not in native_route
 
 # OU 3.0b3: adaptive personal context, not a fixed number of stored or sent pairs.
 assert 'var personalContextEnabled: Bool?' in ou_core and 'mutating func setPersonalContext' in ou_core
+assert 'var personalRecallDirect: Bool?' in ou_core and 'personalRecallDirect = nil' in ou_core
+assert 'Старая память без окна' in ou_screen and 'next.personalRecallDirect = recallDirect' in ou_screen
+assert 'self.coreStore.read().personalRecallDirect == expectedRecallDirect' in ou_screen
 assert 'history.count <= (adaptive ? 28000 : maxContextPairs * 2)' in ou
 assert 'guard !adaptive || (task == nil && customInstruction == nil)' in ou
 assert 'Контекст: автоматически · весь диалог' in ou_screen

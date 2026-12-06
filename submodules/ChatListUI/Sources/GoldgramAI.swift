@@ -710,6 +710,14 @@ enum GoldgramOUProtocol {
     static let maxContextPairs = 60
     static let personalOutputLimits = [4096,8192,16384]
     static let personalAnswerBytes = 128 * 1024
+    // Visible length is independent of the total output/reasoning budget.
+    static func personalLengthInstruction(_ length: String) -> String {
+        switch length {
+        case "short": return "Короткий ответ: ориентир 20–60 слов, 1–3 предложения. Сразу главное, без вступления и повторов."
+        case "long": return "Развёрнутый ответ: ориентир 350–700 слов для содержательного вопроса. Раскрой причины, нюансы и примеры; для простого вопроса не добавляй воду."
+        default: return "Средний ответ: ориентир 100–200 слов, 2–4 коротких абзаца. Основное объяснение и важные детали без длинных отступлений."
+        }
+    }
     static func personalOutputBudget(length: String, override: Int? = nil) -> Int {
         if let override, personalOutputLimits.contains(override) { return override }
         return length == "short" ? 4096 : length == "long" ? 16384 : 8192
@@ -798,8 +806,10 @@ enum GoldgramOUProtocol {
                   !customInstruction.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
                   customInstruction.utf16.count <= 1200, customInstruction.utf8.count <= 3200 else { return nil }
         }
-        let baseSystem = [task,customInstruction,prompt,style?.instruction].compactMap { $0 }.joined(separator:"\n\n")
-        guard baseSystem.utf8.count <= (customInstruction != nil ? 8500 : (task == nil ? 4096 : 5200)) else { return nil }
+        let effectiveStyle = adaptive ? (style ?? GoldgramOUResponseStyle()) : style
+        let personalLength: String? = adaptive ? "Приоритет длины видимого ответа: выбранный режим важнее противоречащих указаний профиля и длины предыдущих ответов. Не копируй их объём. Это не лимит скрытых рассуждений. Заверши мысль. " + personalLengthInstruction(effectiveStyle?.length ?? "medium") : nil
+        let baseSystem = [task,customInstruction,prompt,effectiveStyle?.instruction,personalLength].compactMap { $0 }.joined(separator:"\n\n")
+        guard baseSystem.utf8.count <= (adaptive ? 5200 : (customInstruction != nil ? 8500 : (task == nil ? 4096 : 5200))) else { return nil }
         // Memory is allowed only for a personal request; Telegram passes a task.
         guard memory == nil || task == nil else { return nil }
         let memorySuffix: String
@@ -894,6 +904,12 @@ struct GoldgramOUCore: Codable, Equatable {
     var contextPairs: Int?
     // Existing zero stays off; all previously positive personal values become automatic.
     var personalContextEnabled: Bool?
+    // Explicit standing permission for ordinary recalled pairs in this account/key's personal OU chat.
+    var personalRecallDirect: Bool?
+    var allowsPersonalRecallDirect: Bool { personalRecallDirect == true }
+    func maySendPersonal(document: Bool, manualMemory: Bool, recalled: Bool) -> Bool {
+        maySkipConfirmation(document:document) && !manualMemory && (!recalled || (personalContext && allowsPersonalRecallDirect))
+    }
     var personalOutputTokens: Int?
     var effectivePersonalOutput: Int { GoldgramOUProtocol.personalOutputBudget(length:style.length,override:personalOutputTokens) }
     var personalContext: Bool { personalContextEnabled ?? (contextLimit > 0) }
@@ -991,7 +1007,7 @@ struct GoldgramOUCore: Codable, Equatable {
     mutating func resetCredentialScope() {
         // Preserve the model preference, never reuse the previous key's balance or consent.
         catalogue = nil; balance = nil; catalogueAttempt = nil; balanceAttempt = nil
-        balanceDirty = false; directSend = false; profileApprovals = nil; telegramOptions?.approval = nil
+        balanceDirty = false; directSend = false; profileApprovals = nil; personalRecallDirect = nil; telegramOptions?.approval = nil
         telegramOptions?.clearReplyApprovals()
     }
     func maySkipConfirmation(document: Bool) -> Bool { directSend && !document }
