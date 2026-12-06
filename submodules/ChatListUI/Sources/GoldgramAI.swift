@@ -1207,9 +1207,10 @@ struct GoldgramOUPagedArchive {
     typealias Turn = GoldgramOUDialogs.Turn
     static let pageTurns = 8
     static let pageBytes = 1024 * 1024
-    static let indexBytes = 1024 * 1024
-    static let quotaBytes = 100 * 1024 * 1024
-    static let maxPages = 4096
+    // Disk quota, not a conversational turn quota. The separate index/file-count guards bound metadata.
+    static let indexBytes = 8 * 1024 * 1024
+    static let quotaBytes = 512 * 1024 * 1024
+    static let maxPages = 65536
 
     struct Ref: Codable, Equatable, Sendable {
         let id: UUID
@@ -1433,6 +1434,67 @@ enum GoldgramOUArchiveSearch {
         let words = folded(query).components(separatedBy:CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty && seen.insert($0).inserted }
         return (1...8).contains(words.count) ? words : nil
     }
+
+    // Retrieval uses only the active dialogue, never a new network call.
+    struct Recall: Sendable {
+        let ordinal: Int
+        let score: Int
+        let question: String
+        let answer: String
+        var bytes: Int { question.utf8.count + answer.utf8.count }
+        var messages: [[String:String]] {
+            [["role":"user","content":question],["role":"assistant","content":answer]]
+        }
+    }
+    final class Cancellation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false
+        func cancel() { lock.lock(); stopped = true; lock.unlock() }
+        var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+    }
+    static let recallMaxPairs = 4
+    static let recallMaxBytes = 8000
+    static func recallTerms(_ question: String) -> [String] {
+        let stop: Set<String> = ["это","что","как","когда","где","который","которые","про","для","мне","меня","тебя","тебе","наш","наша","наше","наши","этот","эта","того","того","еще","уже","или","если","был","была","были","быть","есть","так","там","тут","очень","весь","все","всё","помнишь","помни","напомни","расскажи","пожалуйста","бро","the","and","you","your","what","when","where","how","remember","please","about","this","that","with","from"]
+        var seen = Set<String>()
+        return Array(folded(String(question.prefix(2000))).components(separatedBy:CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 3 && $0.count <= 80 && !stop.contains($0) && seen.insert($0).inserted }.prefix(12))
+    }
+    // Scan immutable, verified pages one at a time; keep only a few complete matches.
+    // The latest context is excluded, even when it shares a page with older turns.
+    static func recall(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], question: String, recent: Int, cancellation: Cancellation = Cancellation()) throws -> [Recall] {
+        let words = recallTerms(question)
+        guard (1...GoldgramOUProtocol.maxContextPairs).contains(recent), !words.isEmpty else { return [] }
+        guard refs.count <= GoldgramOUPagedArchive.maxPages, Set(refs.map(\.id)).count == refs.count,
+              refs.allSatisfy({ $0.valid && $0.checksum != nil }),
+              refs.reduce(0, { $0 + $1.bytes }) <= GoldgramOUPagedArchive.quotaBytes else { throw GoldgramOUPagedArchive.Failure.invalid }
+        let older = max(0,refs.reduce(0) { $0 + $1.count } - recent)
+        var seen = 0, hits: [Recall] = []
+        for ref in refs {
+            if cancellation.cancelled { throw GoldgramOUPagedArchive.Failure.conflict }
+            if seen >= older { break }
+            let turns = try archive.readPage(ref)
+            for turn in turns {
+                if cancellation.cancelled { throw GoldgramOUPagedArchive.Failure.conflict }
+                seen += 1
+                if seen > older { break }
+                let bytes = turn.question.utf8.count + turn.answer.utf8.count
+                guard bytes <= recallMaxBytes else { continue }
+                let q = folded(turn.question), a = folded(turn.answer)
+                let score = words.reduce(0) { $0 + (q.contains($1) ? 3 : 0) + (a.contains($1) ? 1 : 0) }
+                guard score > 0 else { continue }
+                hits.append(Recall(ordinal:seen,score:score,question:turn.question,answer:turn.answer))
+                hits.sort { $0.score == $1.score ? $0.ordinal > $1.ordinal : $0.score > $1.score }
+                if hits.count > recallMaxPairs { hits.removeLast() }
+            }
+        }
+        var bytes = 0
+        return hits.filter { hit in
+            guard hit.bytes <= recallMaxBytes-bytes else { return false }
+            bytes += hit.bytes; return true
+        }.sorted { $0.ordinal < $1.ordinal }
+    }
+
     private static func preview(_ text: String, terms: [String], limit: Int) -> String {
         let start = terms.compactMap { text.range(of:$0,options:[.caseInsensitive,.diacriticInsensitive])?.lowerBound }.min() ?? text.startIndex
         let from = text.index(start,offsetBy:-30,limitedBy:text.startIndex) ?? text.startIndex

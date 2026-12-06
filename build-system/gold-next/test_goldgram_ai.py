@@ -1790,6 +1790,21 @@ precondition(searchBoth.matches == 1 && searchBoth.hits.first?.ordinal == 160)
 precondition(GoldgramOUArchiveSearch.terms("Ёлка ЕЛКА") == ["елка"] && GoldgramOUArchiveSearch.terms(" ") == nil)
 precondition(GoldgramOUArchiveSearch.terms(String(repeating:"x",count:257)) == nil)
 do { _ = try GoldgramOUArchiveSearch.search(archive:archive,refs:[live.current!.pages[0],live.current!.pages[0]],query:"Q"); preconditionFailure("duplicate refs") } catch {}
+precondition(GoldgramOUPagedArchive.quotaBytes == 512*1024*1024)
+precondition(GoldgramOUPagedArchive.maxPages > 4096 && GoldgramOUPagedArchive.indexBytes > 1024*1024)
+let largeRefs = (0..<4097).map { _ in GoldgramOUPagedArchive.Ref(id:UUID(),count:8,bytes:120000,checksum:1) }
+var largeIndex = live.index
+largeIndex.dialogues[0].pages = largeRefs
+precondition(largeIndex.valid && largeIndex.current?.count == 32776)
+precondition((try! JSONEncoder().encode(largeIndex)).count < GoldgramOUPagedArchive.indexBytes)
+largeIndex.dialogues[0].pages = largeRefs.map { .init(id:$0.id,count:8,bytes:140000,checksum:1) }
+precondition(!largeIndex.valid)
+let recalled = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Напомни Q42",recent:60)
+precondition(recalled.count == 1 && recalled[0].ordinal == 43 && recalled[0].question == "Q42" && recalled[0].answer == "A42")
+precondition((try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q159",recent:60)).isEmpty)
+precondition((try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q42",recent:0)).isEmpty)
+let cancelledRecall = GoldgramOUArchiveSearch.Cancellation(); cancelledRecall.cancel()
+do { _ = try GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q42",recent:60,cancellation:cancelledRecall); preconditionFailure("cancelled recall accepted") } catch {}
 let prior = live.current!
 let branch = publish(live.fork(source:prior.id,keeping:137,now:now)!)
 precondition(branch.current?.count == 137 && branch.dialogues.count == 2 && branch.current?.memory == nil)
@@ -1975,3 +1990,12 @@ assert 'let skip = coreStore.read().maySkipConfirmation(document:document)' in o
 assert 'if skip && !document && !memoryIncluded' in ou_screen
 assert 'request.memoryCount == 0' in plugins
 assert 'replyKind:draftKind,writable:' in native_route
+
+# OU 3.0b2: bounded long-term recall and exact preview; no second paid request.
+assert 'GoldgramOUArchiveSearch.recall(archive:GoldgramOUPagedArchive(root:root),refs:refs,question:text,recent:limit,cancellation:work)' in ou_screen
+assert 'self.recallWork === work' in ou_screen and 'self.archiveSearchEpoch == epoch' in ou_screen
+assert 'if skip && !document && !memoryIncluded && included.isEmpty' in ou_screen
+assert 'Найденные старые пары, которые войдут в этот запрос:' in ou_screen
+assert 'let retained = min(recalled.count,max(0,pairs-tail.count/2))' in ou_screen
+assert 'range.count <= 128' in ou_screen
+assert 'GoldgramOUArchiveSearch.recall' not in native_route
