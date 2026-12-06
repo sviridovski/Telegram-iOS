@@ -484,13 +484,19 @@ struct GoldgramOUTelegramOptions: Codable, Equatable {
             return Self(rawValue:type)
         }
     }
+    struct ReplyTuning: Codable, Equatable {
+        var style = GoldgramOUResponseStyle()
+        var pairs = 12
+        var valid: Bool { style.valid && (0...18).contains(pairs) }
+    }
     struct ReplyPreference: Codable, Equatable {
         var request: Approval?
         var contextLimit: Int?
         var skipDraft = false
+        var tuning: ReplyTuning?
         var valid: Bool {
             (request?.valid ?? true) && (request == nil) == (contextLimit == nil) &&
-            (contextLimit.map { (0...60).contains($0) } ?? true)
+            (contextLimit.map { (0...60).contains($0) } ?? true) && (tuning?.valid ?? true)
         }
     }
     var replyPreferences: [String:ReplyPreference]?
@@ -502,6 +508,41 @@ struct GoldgramOUTelegramOptions: Codable, Equatable {
         var values = replyPreferences ?? [:]
         values[kind.rawValue] = preference
         replyPreferences = values
+    }
+    func replyTuning(_ kind: ReplyKind) -> ReplyTuning {
+        replyPreference(kind).tuning ?? ReplyTuning(pairs:kind == .timed ? 0 : 12)
+    }
+    func replyScope(_ base: Approval, kind: ReplyKind) -> Approval {
+        .init(model:base.model,profile:base.profile,revision:base.revision,style:replyTuning(kind).style)
+    }
+    // Snapshot the previous shared settings once; all later edits are independent.
+    mutating func migrateReplyTuning(style: GoldgramOUResponseStyle, limit: Int) {
+        for kind in ReplyKind.allCases {
+            var next = replyPreference(kind)
+            guard next.tuning == nil else { continue }
+            let tuning = ReplyTuning(style:style,pairs:kind == .timed ? 0 : min(18,max(0,limit)))
+            next.tuning = tuning
+            // A prior approval is reusable only for exactly the same effective scope.
+            if let request = next.request, request.style != tuning.style || next.contextLimit != tuning.pairs {
+                next.request = nil; next.contextLimit = nil
+            }
+            setReplyPreference(next,kind:kind)
+        }
+    }
+    mutating func setReplyTuning(_ tuning: ReplyTuning, kind: ReplyKind) -> Bool {
+        guard tuning.valid, kind != .timed || tuning.pairs == 0 else { return false }
+        var next = replyPreference(kind)
+        if replyTuning(kind) != tuning { next.request = nil; next.contextLimit = nil }
+        next.tuning = tuning
+        setReplyPreference(next,kind:kind)
+        return true
+    }
+    mutating func clearReplyApprovals() {
+        for kind in ReplyKind.allCases {
+            var next = replyPreference(kind)
+            next.request = nil; next.contextLimit = nil
+            setReplyPreference(next,kind:kind)
+        }
     }
     func maySkipReply(_ scope: Approval, kind: ReplyKind, limit: Int, document: Bool) -> Bool {
         let preference = replyPreference(kind)
@@ -560,7 +601,7 @@ struct GoldgramOUTelegramOptions: Codable, Equatable {
     }
     var valid: Bool {
         ["deepseek","ou"].contains(provider) && (approval?.valid ?? true) && (contextMenu?.valid ?? true) &&
-        (replyPreferences.map { $0.count <= ReplyKind.allCases.count && $0.allSatisfy { ReplyKind(rawValue:$0.key) != nil && $0.value.valid } } ?? true) &&
+        (replyPreferences.map { $0.count <= ReplyKind.allCases.count && $0.allSatisfy { ReplyKind(rawValue:$0.key) != nil && $0.value.valid && ($0.key != ReplyKind.timed.rawValue || ($0.value.tuning?.pairs ?? 0) == 0) } } ?? true) &&
         (chatBindings.map { $0.count <= Self.maxChatBindings && $0.allSatisfy { Self.validChatKey($0.key) && $0.value.valid } } ?? true)
     }
     func maySkip(_ scope: Approval, timed: Bool, document: Bool) -> Bool {
@@ -887,6 +928,7 @@ struct GoldgramOUCore: Codable, Equatable {
         // Preserve the model preference, never reuse the previous key's balance or consent.
         catalogue = nil; balance = nil; catalogueAttempt = nil; balanceAttempt = nil
         balanceDirty = false; directSend = false; profileApprovals = nil; telegramOptions?.approval = nil
+        telegramOptions?.clearReplyApprovals()
     }
     func maySkipConfirmation(document: Bool) -> Bool { directSend && !document }
 }
@@ -1583,6 +1625,9 @@ struct GoldgramOUCoreStore {
         var value = GoldgramOUCore.decode(UserDefaults.standard.data(forKey:key)) ?? GoldgramOUCore()
         // Read-only migration; the next normal settings/metadata save persists it.
         value.upgradeContext()
+        var telegram = value.telegram
+        telegram.migrateReplyTuning(style:value.style,limit:value.contextLimit)
+        value.telegramOptions = telegram
         return value
     }
     @discardableResult func write(_ value: GoldgramOUCore) -> Bool {

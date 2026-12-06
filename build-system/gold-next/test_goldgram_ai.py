@@ -1614,7 +1614,7 @@ assert '$0.id == id && $0.menu == true' in plugins
 assert 'guard customID == nil || custom != nil' in native_route
 assert 'GoldgramOUProtocol.customTelegramPayload' in native_route
 assert 'record.fileData != p.fileData || record.settings != p.settings' in native_route
-assert 'let skip = customID == nil && (replyKind.map' in native_route and 'core.telegram.maySkipReply(scope' in native_route
+assert 'let skip = customID == nil && (replyKind.map' in native_route and 'core.telegram.maySkipReply(replyApproval' in native_route
 assert 'customTitle:custom?.title,customPrompt:custom?.prompt' in native_route
 assert 'customActionID(event:"context.tap",key:local)' in plugins
 assert 'customActionID(event:"context.tap",key:id)' in plugins
@@ -1811,7 +1811,7 @@ assert 'replyInsert:local == "aicc_ctx_reply" ? replyInsert : nil' in s
 assert 'let deliver = replyInsert ?? insert' in s and '_ = deliver(draft, answer)' in s
 assert 'input.removeValue(forKey:"_goldOUContextRows")' in plugins
 assert 'source:replySource.text' in native_route and 'style:core.style' in native_route
-assert 'current.contextLimit == core.contextLimit' in native_route
+assert 'current.telegram.replyTuning(replyKind) == tuning' in native_route and 'current.telegram.replyScope(currentScope,kind:replyKind) == replyApproval' in native_route
 assert 'GoldgramOUTelegramOptions.ReplyKind.allCases.count' in plugins
 ou_reply_fixture = r'''
 var options = GoldgramOUTelegramOptions()
@@ -1839,3 +1839,42 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_reply_fixture)
     subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-reply-test")],check=True,timeout=90)
     subprocess.run([str(path.parent/"ou-reply-test")],check=True,timeout=30)
+
+# Independent OU reply tuning, isolated migration and consent invalidation.
+assert 'telegram.migrateReplyTuning(style:value.style,limit:value.contextLimit)' in s
+assert 'style:replyStyle,tool:tool' in native_route and 'limit:replyLimit,timed:expiry != nil' in native_route
+assert 'GoldgramOUReplyTuningScreen(kind:kind,tuning:options.replyTuning(kind))' in plugins
+assert 'telegramOptions?.clearReplyApprovals()' in ou_core
+ou_reply_tuning_fixture = r'''
+var options = GoldgramOUTelegramOptions()
+var style = GoldgramOUResponseStyle()
+style.liveliness = 9
+let scope = GoldgramOUTelegramOptions.Approval(model:"test-model",profile:nil,revision:nil,style:style)
+options.setReplyPreference(.init(request:scope,contextLimit:12,skipDraft:true),kind:.group)
+options.migrateReplyTuning(style:style,limit:12)
+precondition(options.valid && options.replyTuning(.group).style == style && options.replyTuning(.timed).pairs == 0)
+precondition(options.maySkipReply(options.replyScope(scope,kind:.group),kind:.group,limit:12,document:false))
+var comments = options.replyTuning(.comments)
+comments.style.liveliness = 2
+comments.pairs = 3
+precondition(options.setReplyTuning(comments,kind:.comments))
+precondition(options.replyTuning(.group).style.liveliness == 9 && options.replyTuning(.comments).pairs == 3)
+options.migrateReplyTuning(style:.init(),limit:60)
+precondition(options.replyTuning(.comments) == comments && options.replyTuning(.group).pairs == 12)
+var group = options.replyTuning(.group)
+group.style.emotion = 1
+precondition(options.setReplyTuning(group,kind:.group))
+precondition(!options.maySkipReply(options.replyScope(scope,kind:.group),kind:.group,limit:12,document:false))
+precondition(options.replyPreference(.group).skipDraft)
+precondition(!options.setReplyTuning(.init(pairs:1),kind:.timed))
+let encoded = try! JSONEncoder().encode(options)
+precondition(try! JSONDecoder().decode(GoldgramOUTelegramOptions.self,from:encoded) == options)
+options.clearReplyApprovals()
+precondition(options.replyTuning(.comments) == comments && options.replyTuning(.group) == group)
+print("OU independent reply tuning, migration and scoped consent fixtures passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_reply_tuning_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-reply-tuning-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"ou-reply-tuning-test")],check=True,timeout=30)
