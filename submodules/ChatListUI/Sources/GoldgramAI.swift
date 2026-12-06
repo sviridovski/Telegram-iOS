@@ -430,6 +430,8 @@ struct GoldgramOUTelegramOptions: Codable, Equatable {
     var provider = "deepseek"
     var streaming = true
     var approval: Approval?
+    // Explicit standing opt-in for manual standard tools across model/profile changes.
+    var persistentToolApproval: Bool?
     struct ChatBinding: Codable, Equatable {
         let provider: String
         let profile: UUID?
@@ -494,6 +496,8 @@ struct GoldgramOUTelegramOptions: Codable, Equatable {
         var contextLimit: Int?
         var skipDraft = false
         var tuning: ReplyTuning?
+        // Independent, explicit standing opt-in for this reply category.
+        var persistentRequest: Bool?
         var valid: Bool {
             (request?.valid ?? true) && (request == nil) == (contextLimit == nil) &&
             (contextLimit.map { (0...60).contains($0) } ?? true) && (tuning?.valid ?? true)
@@ -537,16 +541,48 @@ struct GoldgramOUTelegramOptions: Codable, Equatable {
         setReplyPreference(next,kind:kind)
         return true
     }
-    mutating func clearReplyApprovals() {
+    mutating func setPersistentReply(_ enabled: Bool, kind: ReplyKind) {
+        var next = replyPreference(kind)
+        next.request = nil; next.contextLimit = nil
+        next.persistentRequest = enabled ? true : nil
+        setReplyPreference(next,kind:kind)
+    }
+    mutating func setPersistentTools(_ enabled: Bool) {
+        approval = nil
+        persistentToolApproval = enabled ? true : nil
+    }
+    var allRoutineWindowsOff: Bool {
+        persistentToolApproval == true && ReplyKind.allCases.allSatisfy {
+            let preference = replyPreference($0)
+            return preference.persistentRequest == true && preference.skipDraft
+        }
+    }
+    // Called only after an explicit local user opt-in. No automatic migration of consent.
+    mutating func disableRoutineWindows() {
+        setPersistentTools(true)
         for kind in ReplyKind.allCases {
+            setPersistentReply(true,kind:kind)
             var next = replyPreference(kind)
-            next.request = nil; next.contextLimit = nil
+            next.skipDraft = true
             setReplyPreference(next,kind:kind)
         }
     }
+    mutating func clearReplyApprovals() {
+        persistentToolApproval = nil
+        for kind in ReplyKind.allCases {
+            setPersistentReply(false,kind:kind)
+        }
+    }
+    func maySkipPersistentTool(_ scope: Approval,timed: Bool,document: Bool) -> Bool {
+        persistentToolApproval == true && scope.valid && !timed && !document
+    }
     func maySkipReply(_ scope: Approval, kind: ReplyKind, limit: Int, document: Bool) -> Bool {
         let preference = replyPreference(kind)
-        return !document && scope.valid && preference.request == scope && preference.contextLimit == limit
+        guard !document, scope.valid else { return false }
+        if preference.persistentRequest == true {
+            return limit == replyTuning(kind).pairs && (kind != .timed || limit == 0)
+        }
+        return preference.request == scope && preference.contextLimit == limit
     }
     // Context is only visible, eligible ordinary text supplied by the native chat.
     // It is never sourced from personal OU history, and timed messages stay selected-text only.

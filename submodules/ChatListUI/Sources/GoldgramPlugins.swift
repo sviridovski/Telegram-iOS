@@ -5240,7 +5240,7 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
         alert.addAction(UIAlertAction(title:"OK",style:.default)); present(alert,animated:true)
     }
     override func numberOfSections(in tableView: UITableView) -> Int { 7 + GoldgramOUTelegramOptions.ReplyKind.allCases.count }
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { section >= 7 ? 3 : [2,2,2,2,2,standardRows.count,max(1,customRows.count)][section] }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { section >= 7 ? 3 : [2,2,2,3,2,standardRows.count,max(1,customRows.count)][section] }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         if section >= 7 { return GoldgramOUTelegramOptions.ReplyKind.allCases[section-7].title }
         return ["Провайдер ответов","Модель и профиль OU","Генерация","Приватность","Контекстное меню OU","Стандартные инструменты OU","Свои инструменты OU"][section]
@@ -5254,7 +5254,7 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
         case 4: return "Настройки только для OU, включая чаты с индивидуальным провайдером. Плавающая кнопка и отдельные действия DeepSeek не меняются. Нажмите «Сохранить»."
         case 5: return "Недоступные команды сначала включите в AI Commander. Настройки OU не расширяют разрешения плагина."
         case 6: return "Создавайте свои инструменты в AI Commander и включайте их регистрацию в меню. Здесь можно отдельно скрыть их для OU."
-        default: return section == 11 ? "Первое предупреждение об автоудалении остаётся обязательным. Здесь управляется второе окно OU и предпросмотр черновика." : "Только ответы OU в этой категории. Разрешение генерации связано с текущими моделью, профилем, стилем и длиной контекста; при изменении снова требуется подтверждение. Черновик никогда не отправляется автоматически."
+        default: return section == 11 ? "Первое предупреждение об автоудалении остаётся обязательным. Здесь управляется второе окно OU и предпросмотр черновика." : "Только ответы OU в этой категории. Постоянное разрешение сохраняется при смене модели, профиля, стиля и контекста. Смена API-ключа сбрасывает разрешение. Черновик никогда не отправляется автоматически."
         }
     }
     private func toggle(_ cell: UITableViewCell,title: String,on: Bool,enabled: Bool,change: @escaping (UISwitch)->Void) {
@@ -5284,15 +5284,19 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
         case (2,0): toggle(cell,title:"Потоковая генерация OU",on:options.streaming,enabled:options.provider == "ou") { [weak self] in self?.options.streaming = $0.isOn }
         case (2,1): cell.textLabel?.text = "Остановка запроса"; cell.detailTextLabel?.text = "Доступна в обоих режимах"
         case (3,0):
-            toggle(cell,title:"Подтверждать другие инструменты OU",on:options.approval == nil,enabled:options.provider == "ou" && hasKey && scope != nil) { [weak self] control in
-                guard let self, let scope = self.scope else { return }
-                if control.isOn { self.options.approval = nil; return }
+            toggle(cell,title:"Подтверждать другие инструменты OU",on:options.persistentToolApproval != true && options.approval == nil,enabled:hasKey && scope != nil) { [weak self] control in
+                guard let self, self.scope != nil else { return }
+                if control.isOn { self.options.setPersistentTools(false); return }
                 control.setOn(true,animated:true)
-                let alert = UIAlertController(title:"Разрешить платные запросы OU?",message:"При ручном выборе AI-действия обычный выбранный текст или ваш черновик будет передан OpenUncensored и обслуживающему провайдеру. Модель: "+scope.model+". Профиль: "+self.profileName+". История не передаётся. Текст может храниться внешним сервисом. Сообщения с автоудалением, документы и свои инструменты всё равно потребуют подтверждения. Результат никогда не отправляется автоматически.",preferredStyle:.alert)
-                alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in self?.options.approval = scope; self?.tableView.reloadData() })
+                let alert = UIAlertController(title:"Разрешить платные запросы OU?",message:"При ручном выборе AI-действия обычный выбранный текст или ваш черновик будет передан OpenUncensored и обслуживающему провайдеру. Разрешение действует и после смены модели и профиля. История не передаётся. Текст может храниться внешним сервисом. Сообщения с автоудалением, документы и свои инструменты всё равно потребуют подтверждения. Результат никогда не отправляется автоматически.",preferredStyle:.alert)
+                alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in self?.options.setPersistentTools(true); self?.tableView.reloadData() })
                 alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); self.present(alert,animated:true)
             }
         case (3,1): cell.textLabel?.text = "Стиль, контекст и подтверждения ответов"; cell.detailTextLabel?.text = "Настроить отдельно по типам чатов"; cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
+        case (3,2):
+            cell.textLabel?.text = options.allRoutineWindowsOff ? "Обычные окна отключены" : "Отключить все обычные окна"
+            cell.detailTextLabel?.text = "Одно постоянное разрешение для всех категорий"
+            cell.textLabel?.textColor = GoldgramOUAppearance.accent; cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
         case (4,0):
             toggle(cell,title:"Показывать меню OU",on:menu.enabled,enabled:true) { [weak self] control in
                 guard let self else { return }; self.menu.enabled = control.isOn; self.tableView.reloadData()
@@ -5324,16 +5328,14 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
             if indexPath.row == 0 {
                 let skip = scope.map { options.maySkipReply(options.replyScope($0,kind:kind),kind:kind,limit:options.replyTuning(kind).pairs,document:false) } ?? false
                 toggle(cell,title:"Подтверждать генерацию",on:!skip,enabled:hasKey && scope != nil) { [weak self] control in
-                    guard let self, let scope = self.scope else { return }
-                    var next = self.options.replyPreference(kind)
-                    if control.isOn { next.request = nil; next.contextLimit = nil; self.options.setReplyPreference(next,kind:kind); return }
+                    guard let self, self.scope != nil else { return }
+                    if control.isOn { self.options.setPersistentReply(false,kind:kind); return }
                     control.setOn(true,animated:true)
-                    let warning = kind == .timed ? "Отдельное предупреждение о передаче текста с автоудалением останется. " : "В OU передаётся выбранный текст и до \(self.options.replyTuning(kind).pairs * 2) видимых допустимых сообщений в рамках лимита 8000 байт. "
-                    let alert = UIAlertController(title:"Разрешить генерацию без второго подтверждения?",message:kind.title+" · "+scope.model+"\n"+warning+"Платный запрос; внешний сервис может хранить текст. Отправка в Telegram только вручную.",preferredStyle:.alert)
+                    let warning = kind == .timed ? "Отдельное предупреждение о передаче текста с автоудалением останется. " : "При ручном выборе ответа в OU передаётся выбранный текст и до 36 видимых допустимых сообщений в пределах 8000 байт, согласно настройкам категории. "
+                    let alert = UIAlertController(title:"Разрешить генерацию без второго подтверждения?",message:kind.title+"\n"+warning+"Разрешение сохраняется при смене модели, профиля, стиля и длины контекста. Запрос платный; внешний сервис и обслуживающий провайдер могут хранить текст. Отправка в Telegram только вручную.",preferredStyle:.alert)
                     alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in
                         guard let self else { return }
-                        var next = self.options.replyPreference(kind); next.request = self.options.replyScope(scope,kind:kind); next.contextLimit = self.options.replyTuning(kind).pairs
-                        self.options.setReplyPreference(next,kind:kind); self.tableView.reloadData()
+                        self.options.setPersistentReply(true,kind:kind); self.tableView.reloadData()
                     })
                     alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); self.present(alert,animated:true)
                 }
@@ -5356,6 +5358,16 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
     }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at:indexPath,animated:true)
+        if indexPath.section == 3 && indexPath.row == 2 {
+            guard hasKey, scope != nil else { notice("Сначала настройте ключ и доступную модель OU."); return }
+            if options.allRoutineWindowsOff { return }
+            let alert = UIAlertController(title:"Отключить обычные подтверждения OU?",message:"При ручном выборе ответа или стандартного текстового инструмента разрешаются платные запросы OpenUncensored и обслуживающему провайдеру. Для ответа может передаваться выбранный текст и до 36 видимых допустимых сообщений (до 8000 байт суммарно). Сервис может хранить копии. Разрешение сохраняется при смене модели, профиля, стиля и контекста, пока не включите подтверждения снова или не смените API-ключ. Черновики ответов вставляются без предпросмотра, но не отправляются. Первое предупреждение об автоудалении, подтверждения документов и своих инструментов остаются.",preferredStyle:.alert)
+            alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in
+                guard let self else { return }
+                self.options.disableRoutineWindows(); self.tableView.reloadData()
+            })
+            alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true); return
+        }
         if indexPath.section == 3 && indexPath.row == 1 {
             tableView.scrollToRow(at:IndexPath(row:0,section:7),at:.top,animated:true); return
         }
@@ -5403,7 +5415,7 @@ private final class GoldgramOUReplyTuningScreen: UITableViewController {
         switch section {
         case 0: return "Только для этой категории. Стиль задаётся инструкциями модели; результат зависит от модели и профиля."
         case 1: return kind == .timed ? "Для автоудаляемого сообщения доступен только выбранный текст; контекст отключён." : "0 — только выбранный текст. До 36 видимых допустимых предыдущих сообщений и 8000 байт общего текста. Больше контекста может увеличить расходы."
-        default: return "Изменение параметров отменяет разрешение генерации без подтверждения только для этой категории. Нажмите «Готово», затем «Сохранить» на экране Telegram · AI."
+        default: return "Постоянное разрешение генерации сохраняется при изменении параметров. Старое разовое разрешение может потребовать обновления. Нажмите «Готово», затем «Сохранить» на экране Telegram · AI."
         }
     }
     private func slider(_ cell: UITableViewCell,title: String,value: Int,range: ClosedRange<Int>,display: @escaping (Int)->String = { String($0) },change: @escaping (Int)->Void) {
@@ -7466,7 +7478,7 @@ final class GoldgramPluginChatRun {
                 return currentScope == scope
             }
             let document = String(data:body,encoding:.utf8).map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? true
-            let skip = customID == nil && (replyKind.map { core.telegram.maySkipReply(replyApproval,kind:$0,limit:replyLimit,document:document) } ?? (core.telegram.binding(routePeer) == nil && core.telegram.maySkip(scope,timed:expiry != nil,document:document)))
+            let skip = customID == nil && (replyKind.map { core.telegram.maySkipReply(replyApproval,kind:$0,limit:replyLimit,document:document) } ?? (core.telegram.maySkipPersistentTool(scope,timed:expiry != nil,document:document) || (core.telegram.binding(routePeer) == nil && core.telegram.maySkip(scope,timed:expiry != nil,document:document))))
             let runner = GoldgramOUTelegramRun(lease:lease,presenter:presenter,draftResult:draftResult,replyKind:replyKind,writable:context["draftWritable"] as? Bool == true,
                                                expiresAt:expiry,valid:nativeValid) { [weak self] output,error in
                 guard let self else { return }; self.ouRun = nil

@@ -1912,3 +1912,51 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_reply_tuning_fixture)
     subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-reply-tuning-test")],check=True,timeout=90)
     subprocess.run([str(path.parent/"ou-reply-tuning-test")],check=True,timeout=30)
+
+# Standing consent is explicitly enabled, independent of model/profile, and
+# never inferred from an old scoped approval. Documents and timed warnings remain protected.
+assert 'self.options.disableRoutineWindows(); self.tableView.reloadData()' in plugins
+assert 'core.telegram.maySkipPersistentTool(scope,timed:expiry != nil,document:document)' in native_route
+assert 'let skip = customID == nil &&' in native_route
+assert 'persistentToolApproval = nil' in ou
+ou_standing_fixture = r'''
+var options = GoldgramOUTelegramOptions()
+options.migrateReplyTuning(style:.init(),limit:60)
+let first = GoldgramOUTelegramOptions.Approval(model:"model-a",profile:nil,revision:nil,style:.init())
+let second = GoldgramOUTelegramOptions.Approval(model:"model-b",profile:UUID(),revision:UUID(),style:.init())
+precondition(!options.allRoutineWindowsOff && !options.maySkipReply(first,kind:.comments,limit:18,document:false))
+options.disableRoutineWindows()
+precondition(options.valid && options.allRoutineWindowsOff)
+for kind in GoldgramOUTelegramOptions.ReplyKind.allCases {
+    let count = options.replyTuning(kind).pairs
+    precondition(options.maySkipReply(first,kind:kind,limit:count,document:false))
+    precondition(options.maySkipReply(second,kind:kind,limit:count,document:false))
+    precondition(!options.maySkipReply(second,kind:kind,limit:count,document:true))
+    precondition(options.replyPreference(kind).skipDraft)
+}
+precondition(!options.maySkipReply(second,kind:.timed,limit:1,document:false))
+precondition(options.maySkipPersistentTool(second,timed:false,document:false))
+precondition(!options.maySkipPersistentTool(second,timed:true,document:false))
+precondition(!options.maySkipPersistentTool(second,timed:false,document:true))
+var tuning = options.replyTuning(.comments)
+tuning.style.liveliness = 10
+tuning.pairs = 3
+precondition(options.setReplyTuning(tuning,kind:.comments))
+precondition(options.maySkipReply(second,kind:.comments,limit:3,document:false))
+precondition(!options.maySkipReply(second,kind:.comments,limit:18,document:false))
+options.setPersistentReply(false,kind:.comments)
+precondition(!options.maySkipReply(second,kind:.comments,limit:3,document:false))
+precondition(options.maySkipReply(second,kind:.group,limit:18,document:false))
+let data = try! JSONEncoder().encode(options)
+precondition(try! JSONDecoder().decode(GoldgramOUTelegramOptions.self,from:data) == options)
+options.clearReplyApprovals()
+precondition(!options.maySkipReply(second,kind:.group,limit:18,document:false))
+precondition(!options.maySkipPersistentTool(second,timed:false,document:false))
+precondition(options.replyPreference(.group).skipDraft && options.replyTuning(.comments) == tuning)
+print("OU standing explicit consent, category isolation and credential reset passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_standing_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-standing-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"ou-standing-test")],check=True,timeout=30)
