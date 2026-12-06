@@ -3940,6 +3940,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private var recallWork: GoldgramOUArchiveSearch.Cancellation?
     private var archiveSearchEpoch = UUID()
     private let memoryButton = UIButton(type:.system)
+    private let continueButton = UIButton(type:.system)
     private let fileButton = UIButton(type:.system)
     private struct FileSelection {
         let epoch: UUID
@@ -4037,11 +4038,12 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         GoldgramOUAppearance.editor(question); question.accessibilityLabel = "Вопрос OpenUncensored"
         question.heightAnchor.constraint(equalToConstant:84).isActive = true
         let accent = GoldgramOUAppearance.accent
-        for button in [chatProfileButton,chatModelButton,contextButton,copyButton,templateButton,chatSettingsButton,chatHistoryButton,archivePagesButton,memoryButton,fileButton,clearButton,sendButton] { GoldgramOUAppearance.button(button) }
+        for button in [chatProfileButton,chatModelButton,contextButton,copyButton,templateButton,chatSettingsButton,chatHistoryButton,archivePagesButton,memoryButton,continueButton,fileButton,clearButton,sendButton] { GoldgramOUAppearance.button(button) }
         chatProfileButton.addTarget(self,action:#selector(chooseProfile),for:.touchUpInside)
         chatModelButton.addTarget(self,action:#selector(chooseModel),for:.touchUpInside)
         contextButton.addTarget(self,action:#selector(chooseContext),for:.touchUpInside)
         memoryButton.setTitle("Память",for:.normal); memoryButton.addTarget(self,action:#selector(openOUMemory),for:.touchUpInside)
+        continueButton.setTitle("Продолжить незавершённый ответ",for:.normal); continueButton.addTarget(self,action:#selector(prepareContinuation),for:.touchUpInside); continueButton.isHidden = true
         fileButton.setTitle("Файл",for:.normal); fileButton.addTarget(self,action:#selector(pickOUFile),for:.touchUpInside)
         copyButton.setTitle("Копировать",for:.normal); copyButton.addTarget(self,action:#selector(copyLatest),for:.touchUpInside)
         templateButton.setTitle("Шаблоны",for:.normal); templateButton.addTarget(self,action:#selector(showTemplates),for:.touchUpInside)
@@ -4118,7 +4120,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         chatHeader.isLayoutMarginsRelativeArrangement = true; chatHeader.layoutMargins = UIEdgeInsets(top:2,left:10,bottom:2,right:10)
         chatPanel.addArrangedSubview(chatHeader); chatPanel.addArrangedSubview(dialogActions); chatPanel.addArrangedSubview(archivePagesButton); chatPanel.addArrangedSubview(table)
         let tools = UIStackView(arrangedSubviews:[copyButton,templateButton,fileButton,chatSettingsButton]); tools.distribution = .fillEqually; tools.spacing = 4
-        chatPanel.addArrangedSubview(tools); chatPanel.addArrangedSubview(composer)
+        chatPanel.addArrangedSubview(continueButton); chatPanel.addArrangedSubview(tools); chatPanel.addArrangedSubview(composer)
         chatPanel.isHidden = true
         let stack = UIStackView(arrangedSubviews:[status,dashboardScroll,chatPanel])
         stack.axis = .vertical; stack.spacing = 6; stack.translatesAutoresizingMaskIntoConstraints = false
@@ -4199,6 +4201,8 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         let memory = dialogBook?.current?.memory
         memoryButton.setTitle("Память"+(memory.map { " · "+String($0.notes.count) } ?? ""),for:.normal)
         memoryButton.isEnabled = ready && !busy && compatibleDialog && dialogBook?.current != nil
+        continueButton.isHidden = !(ready && !busy && compatibleDialog && dialogBook?.tail.last?.truncated == true)
+        continueButton.isEnabled = !continueButton.isHidden
         question.isEditable = ready && !busy && compatibleDialog
         fileButton.isEnabled = ready && !busy && compatibleDialog
         sendButton.isEnabled = !importing && (generating || recallWork != nil || (!archiveSearchBusy && ready && hasKey && selectedAvailable && profileBook != nil && compatibleDialog))
@@ -4232,7 +4236,8 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         let cell = tableView.dequeueReusableCell(withIdentifier:"OUMessage") ?? UITableViewCell(style:.subtitle,reuseIdentifier:"OUMessage")
         guard rows.indices.contains(indexPath.row) else { return cell }
         let row = rows[indexPath.row]
-        cell.textLabel?.text = row.user ? "Вы" : (row.saved ? "OpenUncensored" : "OpenUncensored · ответ")
+        let truncated = row.saved && !row.user && (dialogBook?.tail.indices.contains(indexPath.row/2) ?? false) && dialogBook?.tail[indexPath.row/2].truncated == true
+        cell.textLabel?.text = row.user ? "Вы" : (truncated ? "OpenUncensored · обрыв по лимиту" : (row.saved ? "OpenUncensored" : "OpenUncensored · ответ"))
         cell.textLabel?.font = .preferredFont(forTextStyle:.caption1)
         cell.textLabel?.textColor = row.user ? .systemBlue : GoldgramOUAppearance.accent
         cell.textLabel?.adjustsFontForContentSizeCategory = true
@@ -4284,6 +4289,16 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private func localSnapshot(_ expected: Data?) -> Bool {
         guard valid(), dialogData == expected, let record = currentRecord() else { return false }
         return record.ouDialogData == expected && record.ouProfileData == profileData
+    }
+    @objc private func prepareContinuation() {
+        if metadataBusy { release() }
+        guard token == nil, recallWork == nil, compatibleDialog, localSnapshot(dialogData), let turn = dialogBook?.tail.last, turn.truncated == true else { return }
+        guard (question.text ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+            reportText = "Сначала отправьте или очистите текущий черновик."; render(); return
+        }
+        question.text = turn.continuationPrompt
+        reportText = "Продолжение подготовлено. Нажмите «Отправить» для нового платного запроса."
+        render(); question.becomeFirstResponder()
     }
     @objc private func copyLatest() {
         guard localSnapshot(dialogData), let answer = rows.last(where:{ !$0.user }) else { return }
@@ -4475,12 +4490,13 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             showArchivePageRange(book:book,dialog:dialog,range:0..<dialog.pages.count,expected:expected,expectedProfile:expectedProfile,scopeValid:scopeValid,includeSearch:true)
             return
         }
-        let options: [[String:Any]] = [search] + stride(from:0,to:dialog.pages.count,by:chunk).map { first in
+        let options: [[String:Any]] = [search,["value":"digest","title":"Сводка и факты","detail":"Локальные цитаты пользователя","icon":"list.bullet.rectangle"]] + stride(from:0,to:dialog.pages.count,by:chunk).map { first in
             ["value":String(first),"title":"Страницы "+String(first+1)+"–"+String(min(first+chunk,dialog.pages.count)),"icon":"folder"]
         }
         navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Архив OU · до 512 МиБ",options:options,selected:nil,ouStyle:true,scopeValid:scopeValid) { [weak self] value in
             guard let self, self.localSnapshot(expected), scopeValid(), let raw = value as? String else { return }
             if raw == "search" { self.promptArchiveSearch(expected:expected,expectedProfile:expectedProfile); return }
+            if raw == "digest" { self.showLocalDigest(dialog:dialog,scopeValid:scopeValid); return }
             guard let first = Int(raw), dialog.pages.indices.contains(first), first % chunk == 0 else { return }
             self.showArchivePageRange(book:book,dialog:dialog,range:first..<min(first+chunk,dialog.pages.count),expected:expected,expectedProfile:expectedProfile,scopeValid:scopeValid,includeSearch:false)
         },animated:true)
@@ -4488,7 +4504,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private func showArchivePageRange(book: GoldgramOULiveBook,dialog: GoldgramOULiveBook.Dialogue,range: Range<Int>,expected: Data?,expectedProfile: Data?,scopeValid: @escaping () -> Bool,includeSearch: Bool) {
         guard range.lowerBound >= 0, range.upperBound <= dialog.pages.count, range.count <= 128, scopeValid() else { return }
         var start = 1 + dialog.pages.prefix(range.lowerBound).reduce(0) { $0 + $1.count }
-        var options: [[String:Any]] = includeSearch ? [["value":"search","title":"Поиск по всему диалогу","detail":"Локально, без API и списаний","icon":"magnifyingglass"]] : []
+        var options: [[String:Any]] = includeSearch ? [["value":"search","title":"Поиск по всему диалогу","detail":"Локально, без API и списаний","icon":"magnifyingglass"],["value":"digest","title":"Сводка и факты","detail":"Локальные цитаты пользователя","icon":"list.bullet.rectangle"]] : []
         options += range.map { index in
             let end = start+dialog.pages[index].count-1
             let item: [String:Any] = ["value":String(index),"title":"Пары "+String(start)+"–"+String(end),"icon":"doc.text"]
@@ -4497,6 +4513,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Архив OU · страницы и поиск",options:options,selected:nil,ouStyle:true,scopeValid:scopeValid) { [weak self] value in
             guard let self, self.localSnapshot(expected), scopeValid(), let raw = value as? String else { return }
             if raw == "search" { self.promptArchiveSearch(expected:expected,expectedProfile:expectedProfile); return }
+            if raw == "digest" { self.showLocalDigest(dialog:dialog,scopeValid:scopeValid); return }
             guard let index = Int(raw), range.contains(index) else { return }
             do {
                 let turns = try book.archive.readPage(dialog.pages[index])
@@ -4508,6 +4525,27 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                     self.navigationController?.pushViewController(GoldgramOUArchiveTurnScreen(turn:turns[i],scopeValid:scopeValid),animated:true)
                 },animated:true)
             } catch { self.reportText = "Страница OU не читается. Данные не изменены."; self.render() }
+        },animated:true)
+    }
+    private func showLocalDigest(dialog: GoldgramOULiveBook.Dialogue,scopeValid: @escaping () -> Bool) {
+        guard scopeValid(), let book = dialogBook, book.active == dialog.id else { return }
+        let digest = dialog.digest
+        let facts = digest?.facts.reversed().map { $0 } ?? []
+        var items: [[String:Any]] = [["value":"info","title":"Обработано: "+String(digest?.through ?? 0)+" из "+String(dialog.count),"detail":digest == nil ? "Сводка появится после успешного запроса с автоматическим контекстом." : "Цитаты пользователя, не проверенные факты.","icon":"info.circle"]]
+        items += facts.enumerated().map { i,fact in ["value":String(i),"title":"#"+String(fact.ordinal)+" · "+fact.quote,"detail":"Открыть исходную пару","icon":"quote.bubble"] }
+        navigationController?.pushViewController(GoldgramPluginChoiceScreen(title:"Локальная сводка OU",options:items,selected:nil,ouStyle:true,scopeValid:scopeValid) { [weak self] value in
+            guard let self, scopeValid(), let raw = value as? String, let i = Int(raw), facts.indices.contains(i) else { return }
+            let fact = facts[i]
+            var offset = 0
+            for ref in dialog.pages {
+                if fact.ordinal <= offset+ref.count {
+                    guard let turns = try? book.archive.readPage(ref), turns.indices.contains(fact.ordinal-offset-1),
+                          turns[fact.ordinal-offset-1].question.contains(fact.quote) else { self.reportText = "Источник сводки не подтверждён."; self.render(); return }
+                    self.navigationController?.pushViewController(GoldgramOUArchiveTurnScreen(turn:turns[fact.ordinal-offset-1],scopeValid:scopeValid),animated:true)
+                    return
+                }
+                offset += ref.count
+            }
         },animated:true)
     }
     private func promptArchiveSearch(expected: Data?, expectedProfile: Data?) {
@@ -5061,7 +5099,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         if metadataBusy { release() }
         guard token == nil, valid() else { return }
         let initial = coreStore.read(), expectedProfile = profileData, expectedDialog = dialogData, expectedKey = credential.read()
-        let screen = GoldgramOUPreferencesScreen(core:initial) { [weak self] style,enabled,interval,auto in
+        let screen = GoldgramOUPreferencesScreen(core:initial) { [weak self] style,enabled,interval,auto,output in
             guard let self, UIApplication.shared.applicationState == .active, self.token == nil,
                   self.navigationController?.topViewController is GoldgramOUPreferencesScreen,
                   let acquired = GoldgramPluginRun.reserve(account:self.account,id:self.id) else { return false }
@@ -5070,11 +5108,13 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                   record.ouDialogData == expectedDialog, self.credential.read() == expectedKey else { return false }
             var next = self.coreStore.read()
             guard next.responseStyle == initial.responseStyle, next.personalContext == initial.personalContext,
+                  next.personalOutputTokens == initial.personalOutputTokens,
                   next.directSend == initial.directSend, next.profileApprovals == initial.profileApprovals,
                   next.interval == initial.interval, next.autoBalance == initial.autoBalance,
                   next.selectedModel == initial.selectedModel, GoldgramOUCore.intervals.contains(interval),
                   next.setStyle(style) else { return false }
             next.setPersonalContext(enabled)
+            next.personalOutputTokens = output
             next.interval = interval; next.autoBalance = auto
             next.directSend = true
             guard self.coreStore.write(next) else { return false }
@@ -5145,15 +5185,17 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         let expected = dialogData, expectedProfile = profileData, style = core.responseStyle, root = dialogs.archive.root, refs = dialogue.pages
         archiveSearchEpoch = UUID()
         let epoch = archiveSearchEpoch
+        let previousDigest = dialogue.digest, expectedOutput = core.personalOutputTokens
         let work = GoldgramOUArchiveSearch.Cancellation()
         recallWork = work; reportText = "Ищу старый контекст локально…"; render()
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             let archive = GoldgramOUPagedArchive(root:root)
-            let result: (recent: [[String:String]], recalled: [GoldgramOUArchiveSearch.Recall])?
+            let result: (recent: [[String:String]], recalled: [GoldgramOUArchiveSearch.Recall], digest: GoldgramOUPagedArchive.Digest)?
             do {
                 let recent = try GoldgramOUArchiveSearch.adaptiveRecent(archive:archive,refs:refs,budget:budget,cancellation:work)
-                let recalled = try GoldgramOUArchiveSearch.recall(archive:archive,refs:refs,question:text,recent:recent.count/2,cancellation:work,adaptive:true)
-                result = (recent,recalled)
+                let digest = try GoldgramOUArchiveSearch.buildDigest(archive:archive,refs:refs,existing:previousDigest,cancellation:work)
+                let recalled = try GoldgramOUArchiveSearch.recall(archive:archive,refs:refs,question:text,recent:recent.count/2,cancellation:work,adaptive:true,digest:digest)
+                result = (recent,recalled,digest)
             } catch { result = nil }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.recallWork === work else { return }
@@ -5162,23 +5204,23 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                       self.navigationController?.topViewController === self, self.token == nil, self.localSnapshot(expected), self.profileData == expectedProfile,
                       self.credential.read() == key, self.selected == selected, self.compatibleDialog,
                       self.question.text.trimmingCharacters(in:.whitespacesAndNewlines) == text,
-                      self.coreStore.read().personalContext == enabled, self.coreStore.read().responseStyle == style,
+                      self.coreStore.read().personalContext == enabled, self.coreStore.read().personalOutputTokens == expectedOutput, self.coreStore.read().responseStyle == style,
                       self.presentedViewController == nil else { self.render(); return }
                 if work.cancelled { self.reportText = "Поиск памяти отменён. Вопрос сохранён."; self.render(); return }
                 if let result {
                     self.reportText = result.recalled.isEmpty ? "Контекст подобран автоматически." : "Найдены старые пары: "+String(result.recalled.count)
-                    self.render(); self.prepareSend(recent:result.recent,recalled:result.recalled)
+                    self.render(); self.prepareSend(recent:result.recent,recalled:result.recalled,digest:result.digest)
                 } else {
                     self.reportText = "Старый архив не читается. Вопрос и данные сохранены."; self.render()
                     let alert = UIAlertController(title:"Поиск памяти не завершён",message:"Можно повторить поиск или отправить вопрос без истории. Архив не изменяется.",preferredStyle:.alert)
                     alert.addAction(UIAlertAction(title:"Без истории",style:.default) { [weak self] _ in
                         guard let self, self.valid(), self.localSnapshot(expected), self.profileData == expectedProfile,
                               self.credential.read() == key, self.selected == selected, self.question.text.trimmingCharacters(in:.whitespacesAndNewlines) == text,
-                              self.coreStore.read().personalContext == enabled, self.coreStore.read().responseStyle == style else { return }
+                              self.coreStore.read().personalContext == enabled, self.coreStore.read().personalOutputTokens == expectedOutput, self.coreStore.read().responseStyle == style else { return }
                         DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in
                             guard let self, self.archiveSearchEpoch == epoch, self.localSnapshot(expected), self.profileData == expectedProfile,
                                   self.credential.read() == key, self.selected == selected, self.question.text.trimmingCharacters(in:.whitespacesAndNewlines) == text,
-                                  self.coreStore.read().personalContext == enabled, self.coreStore.read().responseStyle == style else { return }
+                                  self.coreStore.read().personalContext == enabled, self.coreStore.read().personalOutputTokens == expectedOutput, self.coreStore.read().responseStyle == style else { return }
                             self.prepareSend(recent:[],recalled:[])
                         }
                     })
@@ -5187,7 +5229,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             }
         }
     }
-    private func prepareSend(recent: [[String:String]], recalled: [GoldgramOUArchiveSearch.Recall]) {
+    private func prepareSend(recent: [[String:String]], recalled: [GoldgramOUArchiveSearch.Recall], digest: GoldgramOUPagedArchive.Digest? = nil) {
         guard recallWork == nil, !archiveSearchBusy, fileSelection == nil, !fileReading, UIApplication.shared.applicationState == .active, presentedViewController == nil else { return }
 
         if metadataBusy { release() }
@@ -5201,14 +5243,14 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         let memory = dialogs.current?.memory
         let memoryIncluded = (memory?.includedCount ?? 0) > 0
         guard core.personalContext || (recent.isEmpty && recalled.isEmpty) else { render(); return }
-        guard let ordinary = GoldgramOUProtocol.payload(model:selected,history:recent,question:text,prompt:book.current?.prompt,style:core.responseStyle,memory:memory,adaptive:true) else { reportText = "Введите вопрос до 8000 байт или сократите диалог"; render(); return }
+        guard let ordinary = GoldgramOUProtocol.payload(model:selected,history:recent,question:text,prompt:book.current?.prompt,style:core.responseStyle,memory:memory,adaptive:true,personalOutputTokens:core.personalOutputTokens) else { reportText = "Введите вопрос до 8000 байт или сократите диалог"; render(); return }
         var candidateBody = ordinary, included: [GoldgramOUArchiveSearch.Recall] = []
         if !recalled.isEmpty && core.personalContext {
             let old = recalled.flatMap(\.messages)
             var tail = recent
             let fixedBytes = text.utf8.count + old.reduce(0) { $0 + ($1["content"] ?? "").utf8.count } + (memory?.promptSuffix()?.utf8.count ?? 0)
             while tail.count > 2 && tail.reduce(fixedBytes, { $0 + ($1["content"] ?? "").utf8.count }) > 28000 { tail.removeFirst(2) }
-            if let candidate = GoldgramOUProtocol.payload(model:selected,history:old+tail,question:text,prompt:book.current?.prompt,style:core.responseStyle,memory:memory,adaptive:true),
+            if let candidate = GoldgramOUProtocol.payload(model:selected,history:old+tail,question:text,prompt:book.current?.prompt,style:core.responseStyle,memory:memory,adaptive:true,personalOutputTokens:core.personalOutputTokens),
                let json = try? JSONSerialization.jsonObject(with:candidate) as? [String:Any], let messages = json["messages"] as? [[String:String]] {
                 let pairs = messages.filter { $0["role"] == "user" || $0["role"] == "assistant" }.count / 2
                 let retained = min(recalled.count,max(0,pairs-tail.count/2))
@@ -5223,37 +5265,37 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         let document = String(data:body,encoding:.utf8).map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? true
         let skip = coreStore.read().maySkipConfirmation(document:document)
         if skip && !document && !memoryIncluded && included.isEmpty {
-            stream(key:key,model:model,body:body,text:text); return
+            stream(key:key,model:model,body:body,text:text,digest:digest); return
         }
-        let expected = profileData, expectedDialogs = dialogData, expectedStyle = core.responseStyle, expectedContext = core.personalContext
-        let alert = UIAlertController(title:"Отправить в OpenUncensored?",message:"Модель: "+selected+"\nПрофиль: "+profileName+"\nМакс. токенов: "+String(core.style.maxTokens)+"\nПромпт профиля, настройки стиля (если сохранены), вопрос и автоматически выбранные недавние и найденные старые сообщения только этого диалога (до 28 КБ текста / 48 КБ JSON) будут отправлены OpenUncensored и обслуживающему модель провайдеру. Запрос платный. Не передавайте конфиденциальные данные."+(document ? "\n\nВ запросе есть фрагмент документа из вопроса или истории. Его текст и имя файла будут переданы провайдеру. Подтверждение обязательно." : "")+(memoryIncluded ? "\n\nДополнительно будут переданы выбранные заметки памяти (\(memory?.includedCount ?? 0)). Для памяти подтверждение обязательно каждый раз." : "")+(recallPreview.isEmpty ? "" : "\n\nНайденные старые пары, которые войдут в этот запрос:\n"+recallPreview),preferredStyle:.alert)
+        let expected = profileData, expectedDialogs = dialogData, expectedStyle = core.responseStyle, expectedContext = core.personalContext, expectedOutput = core.personalOutputTokens
+        let alert = UIAlertController(title:"Отправить в OpenUncensored?",message:"Модель: "+selected+"\nПрофиль: "+profileName+"\nМакс. токенов: "+String(core.effectivePersonalOutput)+"\nПромпт профиля, настройки стиля (если сохранены), вопрос и автоматически выбранные недавние и найденные старые сообщения только этого диалога (до 28 КБ текста / 48 КБ JSON) будут отправлены OpenUncensored и обслуживающему модель провайдеру. Запрос платный. Не передавайте конфиденциальные данные."+(document ? "\n\nВ запросе есть фрагмент документа из вопроса или истории. Его текст и имя файла будут переданы провайдеру. Подтверждение обязательно." : "")+(memoryIncluded ? "\n\nДополнительно будут переданы выбранные заметки памяти (\(memory?.includedCount ?? 0)). Для памяти подтверждение обязательно каждый раз." : "")+(recallPreview.isEmpty ? "" : "\n\nНайденные старые пары, которые войдут в этот запрос:\n"+recallPreview),preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Отправить",style:.default) { [weak self] _ in
             guard let self, self.valid(), self.credential.read() == key, self.selected == selected, self.profileData == expected, self.dialogData == expectedDialogs,
-                  self.scope == scope, UIApplication.shared.applicationState == .active, self.question.text.trimmingCharacters(in:.whitespacesAndNewlines) == text, self.coreStore.read().responseStyle == expectedStyle, self.coreStore.read().personalContext == expectedContext, let current = self.currentRecord(), current.ouProfileData == expected, current.ouDialogData == expectedDialogs else { return }
-            self.stream(key:key,model:model,body:body,text:text)
+                  self.scope == scope, UIApplication.shared.applicationState == .active, self.question.text.trimmingCharacters(in:.whitespacesAndNewlines) == text, self.coreStore.read().responseStyle == expectedStyle, self.coreStore.read().personalContext == expectedContext, self.coreStore.read().personalOutputTokens == expectedOutput, let current = self.currentRecord(), current.ouProfileData == expected, current.ouDialogData == expectedDialogs else { return }
+            self.stream(key:key,model:model,body:body,text:text,digest:digest)
         })
         if !included.isEmpty, !memoryIncluded, String(data:ordinary,encoding:.utf8).map(GoldgramPersonalChatRules.Document.requiresConfirmation) == false {
             alert.addAction(UIAlertAction(title:"Без старой памяти",style:.default) { [weak self] _ in
                 guard let self, self.valid(), self.credential.read() == key, self.selected == selected, self.profileData == expected, self.dialogData == expectedDialogs,
                       self.scope == scope, UIApplication.shared.applicationState == .active, self.question.text.trimmingCharacters(in:.whitespacesAndNewlines) == text,
-                      self.coreStore.read().responseStyle == expectedStyle, self.coreStore.read().personalContext == expectedContext,
+                      self.coreStore.read().responseStyle == expectedStyle, self.coreStore.read().personalContext == expectedContext, self.coreStore.read().personalOutputTokens == expectedOutput,
                       let current = self.currentRecord(), current.ouProfileData == expected, current.ouDialogData == expectedDialogs else { return }
-                self.stream(key:key,model:model,body:ordinary,text:text)
+                self.stream(key:key,model:model,body:ordinary,text:text,digest:digest)
             })
         }
         alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
     }
-    private func stream(key: String, model: GoldgramOUProtocol.Model, body: Data, text: String) {
+    private func stream(key: String, model: GoldgramOUProtocol.Model, body: Data, text: String, digest: GoldgramOUPagedArchive.Digest?) {
         guard let scope, compatibleDialog, let url = URL(string:GoldgramOUProtocol.completionURL), let op = start() else { return }
         let expectedProfileData = profileData, expectedDialogData = dialogData
         balanceRefreshEpoch = UUID()
         core.balanceDirty = true; saveCore()
         pendingQuestion = text; partial = ""; question.text = ""; question.resignFirstResponder(); reportText = "Ожидаю поток…"
-        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:90)
+        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:180)
         request.httpMethod = "POST"; request.httpBody = body
         request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
         request.setValue("application/json",forHTTPHeaderField:"Content-Type"); request.setValue("text/event-stream",forHTTPHeaderField:"Accept")
-        let transport = GoldgramSSETransport(providerName:"OpenUncensored",update:{ [weak self] value in
+        let transport = GoldgramSSETransport(providerName:"OpenUncensored",largeResponse:true,update:{ [weak self] value in
             guard let self, self.token == op else { return }
             guard self.valid(), self.credential.read() == key, self.scope == scope, self.profileData == expectedProfileData, self.dialogData == expectedDialogData, let record = self.currentRecord(), record.ouProfileData == expectedProfileData, record.ouDialogData == expectedDialogData else { self.cancel(); return }
             self.partial = value.text; self.reportText = "Генерация…"; self.render()
@@ -5262,25 +5304,29 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             guard self.valid(), self.credential.read() == key, self.scope == scope, self.profileData == expectedProfileData, self.dialogData == expectedDialogData, let record = self.currentRecord(), record.ouProfileData == expectedProfileData, record.ouDialogData == expectedDialogData else { self.cancel(); return }
             var unsavedAnswer: String?
             if let value, value.done, !value.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
-                if let next = self.dialogBook?.appending(scope:scope,question:text,answer:value.text,now:Date()), self.persistDialogs(next) {
+                if let next = self.dialogBook?.appending(scope:scope,question:text,answer:value.text,now:Date(),truncated:value.reason == "length",preparedDigest:digest), self.persistDialogs(next) {
                     self.pendingQuestion = ""; self.partial = ""
                 } else { unsavedAnswer = value.text }
                 let usage = value.usage
                 let tokens = usage["total_tokens"].map { String($0) } ?? "не сообщены"
                 let cost = GoldgramOUProtocol.listEstimate(model,usage:usage).map { String(format:"$%.6f (оценка по каталогу, без кэша)",$0) } ?? "неизвестна"
-                self.reportText = "Токены API (возможна оценка): "+tokens+". Стоимость: "+cost+"."
+                self.reportText = (value.reason == "length" ? "Ответ остановлен по лимиту API. Используйте «Продолжить незавершённый ответ».\n" : "")+"Токены API (возможна оценка): "+tokens+". Стоимость: "+cost+"."
             } else {
-                self.question.text = text; self.reportText = "Поток не завершён: "+(error ?? "пустой ответ")+". Повторите вручную."
+                self.question.text = text; self.reportText = value?.reason == "length" ? "Бюджет генерации исчерпан до появления видимого ответа. Увеличьте бюджет или смените модель." : "Поток не завершён: "+(error ?? "пустой ответ")+". Повторите вручную."
+                let received = value?.text ?? self.partial
+                if !received.isEmpty { unsavedAnswer = received }
             }
             self.release()
             if let unsavedAnswer {
                 self.pendingQuestion = text; self.partial = unsavedAnswer
-                self.reportText += "\nОтвет не сохранён (лимит или ошибка записи). Скопируйте его из чата; повторный запрос будет платным."
+                self.reportText += value?.done == true ? "\nОтвет не сохранён (лимит или ошибка записи)." : "\nОтвет не сохранён: поток не завершён."
+                self.reportText += " Скопируйте полученный текст; повторный запрос будет платным."
             } else { self.pendingQuestion = ""; self.partial = "" }
             self.render()
             self.refreshAfterPayment(key:key)
         })
-        let session = URLSession(configuration:config(),delegate:transport,delegateQueue:nil); self.session = session
+        let streamingConfig = config(); streamingConfig.timeoutIntervalForRequest = 180; streamingConfig.timeoutIntervalForResource = 600
+        let session = URLSession(configuration:streamingConfig,delegate:transport,delegateQueue:nil); self.session = session
         render(); session.dataTask(with:request).resume()
     }
 }
@@ -5583,10 +5629,11 @@ private final class GoldgramOUPreferencesScreen: UITableViewController {
     private var enabled: Bool
     private var interval: Int
     private var auto: Bool
-    private let onSave: (GoldgramOUResponseStyle,Bool,Int,Bool) -> Bool
-    init(core: GoldgramOUCore, onSave: @escaping (GoldgramOUResponseStyle,Bool,Int,Bool) -> Bool) {
+    private var output: Int?
+    private let onSave: (GoldgramOUResponseStyle,Bool,Int,Bool,Int?) -> Bool
+    init(core: GoldgramOUCore, onSave: @escaping (GoldgramOUResponseStyle,Bool,Int,Bool,Int?) -> Bool) {
         style = core.style; enabled = core.personalContext; interval = core.interval; auto = core.autoBalance
-        self.onSave = onSave
+        output = core.personalOutputTokens; self.onSave = onSave
         super.init(style:.insetGrouped)
     }
     required init?(coder: NSCoder) { return nil }
@@ -5597,7 +5644,7 @@ private final class GoldgramOUPreferencesScreen: UITableViewController {
         navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Сохранить",style:.done,target:self,action:#selector(savePreferences))
     }
     @objc private func savePreferences() {
-        if onSave(style,enabled,interval,auto) { navigationController?.popViewController(animated:true) }
+        if onSave(style,enabled,interval,auto,output) { navigationController?.popViewController(animated:true) }
         else {
             let alert = UIAlertController(title:"Настройки не сохранены",message:"Аккаунт, история, ключ или настройки изменились либо хранилище недоступно. Откройте настройки заново.",preferredStyle:.alert)
             alert.addAction(UIAlertAction(title:"OK",style:.default)); present(alert,animated:true)
@@ -5612,7 +5659,7 @@ private final class GoldgramOUPreferencesScreen: UITableViewController {
         switch section {
         case 0: return "Сохранённые настройки дополняют промпт OU. Креативность, тон и эмоции задаются инструкциями, а не неподтверждённым параметром temperature. Результат зависит от модели."
         case 1: return "Архив до 512 МиБ. Движок подбирает недавние сообщения по объёму, ищет старые совпадения по всему диалогу. Фиксированного числа пар нет. Передача старых найденных пар требует предпросмотра. Лимиты запроса: 28 КБ текста / 48 КБ JSON. Выключение не удаляет архив и не отключает отдельно включённые заметки."
-        case 2: return "OU использует потоковый API. Можно скрыть промежуточный текст до завершения; сохраняются только завершённые ответы."
+        case 2: return "OU использует потоковый API. Авто: короткий 4096, средний 8192, развёрнутый 16384 токенов. Обрыв по лимиту отмечается в истории; продолжение — отдельный ручной запрос. Незавершённый транспортный поток не сохраняется как готовый ответ."
         case 3: return "Интервал актуальности кэша и автообновление при открытии. Ручное обновление доступно в центре OU."
         default: return "Обычная ручная отправка в личном чате OU — без повторного окна для любого профиля. Документы и включённые заметки памяти требуют подтверждения."
         }
@@ -5657,7 +5704,7 @@ private final class GoldgramOUPreferencesScreen: UITableViewController {
         case (0,3): choice(cell,title:"Длина ответа",detail:["short":"Коротко","medium":"Средне","long":"Развёрнуто"][style.length] ?? "Средне")
         case (0,4): toggle(cell,title:"Эмодзи",value:style.emoji) { [weak self] in self?.style.emoji = $0.isOn }
         case (1,0): toggle(cell,title:"Автоматический контекст",value:enabled) { [weak self] in self?.enabled = $0.isOn; self?.tableView.reloadData() }
-        case (1,1): choice(cell,title:"Макс. токенов ответа",detail:String(style.maxTokens))
+        case (1,1): choice(cell,title:"Бюджет генерации",detail:output.map(String.init) ?? "Авто · "+String(GoldgramOUProtocol.personalOutputBudget(length:style.length)))
         case (1,2): cell.textLabel?.text = "Локальный архив"; cell.detailTextLabel?.text = "512 МиБ"
         case (1,3): cell.textLabel?.text = "Глубина поиска"; cell.detailTextLabel?.text = enabled ? "Весь диалог" : "Выключен"
         case (2,0): cell.textLabel?.text = "Потоковая генерация"; cell.detailTextLabel?.text = "Включена"
@@ -5682,9 +5729,10 @@ private final class GoldgramOUPreferencesScreen: UITableViewController {
                 alert.addAction(UIAlertAction(title:title,style:.default) { [weak self] _ in self?.style.length = value; self?.tableView.reloadData() })
             }
         case (1,1):
-            alert = UIAlertController(title:"Максимум токенов ответа",message:nil,preferredStyle:.alert)
-            for value in GoldgramOUResponseStyle.tokenLimits {
-                alert.addAction(UIAlertAction(title:String(value),style:.default) { [weak self] _ in self?.style.maxTokens = value; self?.tableView.reloadData() })
+            alert = UIAlertController(title:"Бюджет генерации",message:"Включает возможные скрытые рассуждения. Больший бюджет может увеличить стоимость; предел зависит от модели.",preferredStyle:.alert)
+            alert.addAction(UIAlertAction(title:"Автоматически (по длине)",style:.default) { [weak self] _ in self?.output = nil; self?.tableView.reloadData() })
+            for value in GoldgramOUProtocol.personalOutputLimits {
+                alert.addAction(UIAlertAction(title:String(value),style:.default) { [weak self] _ in self?.output = value; self?.tableView.reloadData() })
             }
         case (3,0):
             alert = UIAlertController(title:"Актуальность баланса",message:nil,preferredStyle:.alert)

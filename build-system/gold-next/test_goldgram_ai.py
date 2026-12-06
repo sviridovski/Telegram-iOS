@@ -205,6 +205,15 @@ let ordinaryMessage = (ordinaryParser.response(partial:false)["choices"] as! [[S
 precondition(ordinaryMessage["annotations"] == nil)
 var webLimit = GoldgramSSEParser(webSearch:true)
 precondition(!webLimit.feed(Data(repeating:10,count:2097153)))
+let longText = String(repeating:"x",count:96*1024)
+let longFrame = "data: "+String(data:try! JSONSerialization.data(withJSONObject:["choices":[["delta":["content":longText]]]]),encoding:.utf8)!+"\n\n"
+var longPersonal = GoldgramSSEParser(largeResponse:true)
+precondition(longPersonal.feed(Data(longFrame.utf8)) && longPersonal.text == longText)
+precondition(longPersonal.feed(Data("data: {\"choices\":[{\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n".utf8)) && longPersonal.done && longPersonal.reason == "length")
+var shortNative = GoldgramSSEParser()
+precondition(!shortNative.feed(Data(longFrame.utf8)))
+var hugePersonal = GoldgramSSEParser(largeResponse:true)
+precondition(!hugePersonal.feed(Data(repeating:65,count:8*1024*1024+1)))
 print("Goldgram #274 SSE parser and default options fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1242,6 +1251,17 @@ precondition(GoldgramOUProtocol.completion(Data(json.replacingOccurrences(of:"st
 precondition(GoldgramOUProtocol.completion(Data(json.replacingOccurrences(of:"stop",with:"tool_calls").utf8)) == nil)
 precondition(GoldgramOUProtocol.completion(Data(json.replacingOccurrences(of:"null",with:"[{}]").utf8)) == nil)
 precondition(GoldgramOUProtocol.completion(Data(repeating:65,count:512*1024+1)) == nil)
+for (length,budget) in [("short",4096),("medium",8192),("long",16384)] {
+    var personalStyle = GoldgramOUResponseStyle(); personalStyle.length = length
+    let body = GoldgramOUProtocol.payload(model:"text-1",history:[],question:"Next",style:personalStyle,adaptive:true)!
+    precondition((try! JSONSerialization.jsonObject(with:body) as! [String:Any])["max_tokens"] as? Int == budget)
+    let nativeBody = GoldgramOUProtocol.telegramPayload(model:"text-1",text:"Chosen",prompt:nil,style:personalStyle,tool:.reply,streaming:true)!
+    precondition((try! JSONSerialization.jsonObject(with:nativeBody) as! [String:Any])["max_tokens"] as? Int == 2048)
+}
+let customBudget = GoldgramOUProtocol.payload(model:"text-1",history:[],question:"Next",adaptive:true,personalOutputTokens:16384)!
+precondition((try! JSONSerialization.jsonObject(with:customBudget) as! [String:Any])["max_tokens"] as? Int == 16384)
+precondition(GoldgramOUProtocol.payload(model:"text-1",history:[],question:"Next",personalOutputTokens:8192) == nil)
+precondition(GoldgramOUProtocol.payload(model:"text-1",history:[],question:"Next",adaptive:true,personalOutputTokens:99999) == nil)
 print("OpenUncensored API fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1330,6 +1350,11 @@ legacyContext.setPersonalContext(true)
 precondition(legacyContext.personalContext && legacyContext.contextLimit == 60)
 var legacyOff = GoldgramOUCore(); precondition(legacyOff.setContext(0) && !legacyOff.personalContext)
 legacyOff.setPersonalContext(true); precondition(legacyOff.personalContext && legacyOff.contextLimit == 0)
+precondition(legacyOff.effectivePersonalOutput == 8192)
+legacyOff.personalOutputTokens = 16384
+precondition(GoldgramOUCore.decode(legacyOff.encode())?.effectivePersonalOutput == 16384)
+legacyOff.personalOutputTokens = 99999
+precondition(legacyOff.encode() == nil)
 var styleCore = GoldgramOUCore()
 styleCore.upgradeContext()
 styleCore.directSend = true
@@ -1577,7 +1602,7 @@ assert "func setStyle(" in ou_core and "responseStyle == nil" in ou_core
 assert "style:core.responseStyle" in ou_screen and "core.style.partial" in ou_screen
 assert "private final class GoldgramOUPreferencesScreen:" in ou_screen and "GoldgramOUPreferencesScreen(core:initial" in ou_screen
 assert "next.setPersonalContext(enabled)" in ou_screen and "self.credential.read() == expectedKey" in ou_screen
-assert "if onSave(style,enabled,interval,auto)" in ou_screen
+assert "if onSave(style,enabled,interval,auto,output)" in ou_screen
 assert "scopeValid:" in ou_screen and "showArchivePages()" in ou_screen
 assert "Шаблон вставлен. Отправьте вручную." in ou_screen and "self.question.text = text" in ou_screen
 assert 'input["responseStyle"]' not in plugins and 'input["ouDialogData"]' not in plugins
@@ -1616,7 +1641,7 @@ assert 'question.text = draft' in ou_fork_ui and 'sendOrStop' not in ou_fork_ui 
 assert 'struct GoldgramOUMemory: Codable, Equatable' in ou
 assert 'guard memory == nil || task == nil' in ou and 'notes.filter(\.included)' in ou
 assert 'var memory: GoldgramOUMemory?' in ou_dialogs and 'func settingMemory(' in ou_dialogs
-assert 'memory:memory,adaptive:true)' in ou_screen and 'if skip && !document && !memoryIncluded' in ou_screen
+assert 'memory:memory,adaptive:true,personalOutputTokens:core.personalOutputTokens)' in ou_screen and 'if skip && !document && !memoryIncluded' in ou_screen
 assert 'GoldgramPersonalMemoryScreen(memory:editorMemory,ouStyle:true' in ou_screen
 ou_mem_ui = ou_screen.split('    @objc private func openOUMemory()',1)[1].split('    @objc private func openCoreSettings()',1)[0]
 assert 'record.ouDialogData == expected' in ou_mem_ui and 'record.ouProfileData == expectedProfile' in ou_mem_ui
@@ -1833,6 +1858,29 @@ precondition((try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.curr
 precondition((try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q42",recent:0)).isEmpty)
 let cancelledRecall = GoldgramOUArchiveSearch.Cancellation(); cancelledRecall.cancel()
 do { _ = try GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q42",recent:60,cancellation:cancelledRecall); preconditionFailure("cancelled recall accepted") } catch {}
+var factDigest = try! GoldgramOUArchiveSearch.buildDigest(archive:archive,refs:live.current!.pages,existing:nil)
+precondition(factDigest.through == 160 && factDigest.facts.isEmpty)
+let newFact = live.appending(scope:scope,question:"Мы решили использовать тестовый архив",answer:"OK",now:now,truncated:true,preparedDigest:factDigest)!
+let factBook = publish(newFact)
+precondition(factBook.current?.digest?.through == 161 && factBook.current?.digest?.facts.last?.ordinal == 161)
+precondition(factBook.tail.last?.truncated == true && factBook.tail.last!.continuationPrompt.utf8.count <= 8000)
+let giantTurn = GoldgramOUDialogs.Turn(question:"GOLDGRAM_DOCUMENT_V1 "+String(repeating:"界",count:2000),answer:String(repeating:"界",count:40000),truncated:true)
+precondition(giantTurn.valid && giantTurn.continuationPrompt.utf8.count <= 8000 && giantTurn.continuationPrompt.contains("GOLDGRAM_DOCUMENT_V1"))
+let giantBook = publish(factBook.appending(scope:scope,question:giantTurn.question,answer:giantTurn.answer,now:now,truncated:true)!)
+let clipped = try! GoldgramOUArchiveSearch.adaptiveRecent(archive:archive,refs:giantBook.current!.pages,budget:28000)
+precondition(clipped.count == 2 && clipped[0]["content"] == giantTurn.question && clipped[1]["content"]!.contains("[Часть длинного ответа пропущена]"))
+precondition(clipped.reduce(0,{$0+($1["content"] ?? "").utf8.count}) < 28000)
+let giantReloaded = try! GoldgramOULiveBook.read(giantBook.encode(),archive:archive)
+precondition(giantReloaded.tail.last == giantTurn)
+
+let backfill = try! GoldgramOUArchiveSearch.buildDigest(archive:archive,refs:giantBook.current!.pages,existing:factDigest)
+precondition(backfill == giantBook.current!.digest)
+let remembered = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:giantBook.current!.pages,question:"Что мы решили",recent:0,adaptive:true,digest:backfill)
+precondition(remembered.contains(where:{$0.ordinal == 161}))
+precondition(GoldgramOUPagedArchive.Digest.quote("GOLDGRAM_DOCUMENT_V1 запомни текст") == nil)
+precondition(GoldgramOUPagedArchive.Digest.quote("У меня есть вопрос?") == nil)
+precondition(GoldgramOUPagedArchive.Digest.quote("Продолжи предыдущий незавершённый ответ. У меня проект") == nil)
+live = giantBook
 let prior = live.current!
 let branch = publish(live.fork(source:prior.id,keeping:137,now:now)!)
 precondition(branch.current?.count == 137 && branch.dialogues.count == 2 && branch.current?.memory == nil)
@@ -2020,7 +2068,7 @@ assert 'request.memoryCount == 0' in plugins
 assert 'replyKind:draftKind,writable:' in native_route
 
 # OU 3.0b2: bounded long-term recall and exact preview; no second paid request.
-assert 'GoldgramOUArchiveSearch.recall(archive:archive,refs:refs,question:text,recent:recent.count/2,cancellation:work,adaptive:true)' in ou_screen
+assert 'GoldgramOUArchiveSearch.recall(archive:archive,refs:refs,question:text,recent:recent.count/2,cancellation:work,adaptive:true,digest:digest)' in ou_screen
 assert 'self.recallWork === work' in ou_screen and 'self.archiveSearchEpoch == epoch' in ou_screen
 assert 'if skip && !document && !memoryIncluded && included.isEmpty' in ou_screen
 assert 'Найденные старые пары, которые войдут в этот запрос:' in ou_screen
@@ -2036,3 +2084,20 @@ assert 'Контекст: автоматически · весь диалог' i
 assert 'Предыдущих пар в контексте' not in ou_screen
 assert 'memory:memory,adaptive:true' in ou_screen
 assert 'GoldgramOUArchiveSearch.adaptiveRecent' not in native_route
+
+# OU 3.0c1: independent large personal output, explicit truncation and local extractive memory.
+assert 'personalOutputLimits = [4096,8192,16384]' in ou
+assert 'personalOutputTokens: Int?' in ou_core
+assert 'largeResponse:true,update:' in ou_screen
+assert 'truncated:value.reason == "length",preparedDigest:digest' in ou_screen
+assert 'Продолжить незавершённый ответ' in ou_screen
+assert 'question.text = turn.continuationPrompt' in ou_screen
+assert 'GoldgramOUArchiveSearch.buildDigest' in ou_screen and 'Сводка и факты' in ou_screen
+assert 'GoldgramOUArchiveSearch.buildDigest' not in native_route
+
+assert 'let document = question.contains("GOLDGRAM_DOCUMENT_V1") || answer.contains("GOLDGRAM_DOCUMENT_V1")' in ou_dialogs
+assert 'Часть длинного ответа пропущена' in ou_search
+assert 'turns[fact.ordinal-offset-1].question.contains(fact.quote)' in ou_screen
+
+assert 'finish(keepIncomplete ? parser : nil, "Поток прерван до завершения.")' in s
+assert 'let received = value?.text ?? self.partial' in ou_screen

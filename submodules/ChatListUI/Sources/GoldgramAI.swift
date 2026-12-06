@@ -708,6 +708,12 @@ struct GoldgramOUMemory: Codable, Equatable {
 }
 enum GoldgramOUProtocol {
     static let maxContextPairs = 60
+    static let personalOutputLimits = [4096,8192,16384]
+    static let personalAnswerBytes = 128 * 1024
+    static func personalOutputBudget(length: String, override: Int? = nil) -> Int {
+        if let override, personalOutputLimits.contains(override) { return override }
+        return length == "short" ? 4096 : length == "long" ? 16384 : 8192
+    }
     static let modelsURL = "https://api.openuncensored.com/v1/models?available=true"
     static let creditsURL = "https://api.openuncensored.com/v1/credits"
     static let completionURL = "https://api.openuncensored.com/v1/chat/completions"
@@ -774,9 +780,10 @@ enum GoldgramOUProtocol {
         return result.valid ? result : nil
     }
     static func credits(_ data: Data) -> Double? { creditSnapshot(data)?.remaining }
-    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil, customInstruction: String? = nil, adaptive: Bool = false) -> Data? {
+    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil, customInstruction: String? = nil, adaptive: Bool = false, personalOutputTokens: Int? = nil) -> Data? {
         // Every nonempty history message consumes at least one byte. Adaptive personal history is bounded by bytes, not a pair setting.
         guard !adaptive || (task == nil && customInstruction == nil) else { return nil }
+        guard personalOutputTokens.map({ adaptive && personalOutputLimits.contains($0) }) ?? true else { return nil }
         guard validID(model), !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               question.utf8.count <= 8000, history.count <= (adaptive ? 28000 : maxContextPairs * 2), history.count % 2 == 0 else { return nil }
         guard history.enumerated().allSatisfy({ index, row in
@@ -808,7 +815,7 @@ enum GoldgramOUProtocol {
         while true {
             var outgoing = messages
             if !system.isEmpty { outgoing.insert(["role":"system","content":system],at:0) }
-            var body: [String:Any] = ["model":model,"messages":outgoing,"stream":streaming,"max_tokens":style?.maxTokens ?? 2048,"routing":["allow_fallbacks":false]]
+            var body: [String:Any] = ["model":model,"messages":outgoing,"stream":streaming,"max_tokens":adaptive ? personalOutputBudget(length:style?.length ?? "medium",override:personalOutputTokens) : (style?.maxTokens ?? 2048),"routing":["allow_fallbacks":false]]
             if streaming { body["stream_options"] = ["include_usage":true] }
             guard let data = try? JSONSerialization.data(withJSONObject:body) else { return nil }
             if data.count <= 48000 { return data }
@@ -887,6 +894,8 @@ struct GoldgramOUCore: Codable, Equatable {
     var contextPairs: Int?
     // Existing zero stays off; all previously positive personal values become automatic.
     var personalContextEnabled: Bool?
+    var personalOutputTokens: Int?
+    var effectivePersonalOutput: Int { GoldgramOUProtocol.personalOutputBudget(length:style.length,override:personalOutputTokens) }
     var personalContext: Bool { personalContextEnabled ?? (contextLimit > 0) }
     mutating func setPersonalContext(_ enabled: Bool) { personalContextEnabled = enabled }
     var responseStyle: GoldgramOUResponseStyle?
@@ -915,6 +924,7 @@ struct GoldgramOUCore: Codable, Equatable {
     var valid: Bool {
         guard version == 1, Self.intervals.contains(interval),
               (0...GoldgramOUProtocol.maxContextPairs).contains(contextLimit), style.valid, telegram.valid,
+              personalOutputTokens.map(GoldgramOUProtocol.personalOutputLimits.contains) ?? true,
               selectedModel.map(GoldgramOUProtocol.validID) ?? true,
               catalogueAttempt.map(Self.stamp) ?? true, balanceAttempt.map(Self.stamp) ?? true else { return false }
         if let approvals = profileApprovals {
@@ -1108,9 +1118,16 @@ struct GoldgramOUDialogs: Codable, Equatable {
     struct Turn: Codable, Equatable {
         let question: String
         let answer: String
+        var truncated: Bool? = nil
         var valid: Bool {
             !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && question.utf8.count <= 8000 &&
-            !answer.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && answer.utf8.count <= 64 * 1024
+            !answer.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && answer.utf8.count <= GoldgramOUProtocol.personalAnswerBytes
+        }
+        var continuationPrompt: String {
+            let beginning = String(decoding:question.utf8.prefix(1600),as:UTF8.self)
+            let ending = String(decoding:answer.utf8.suffix(4000),as:UTF8.self)
+            let document = question.contains("GOLDGRAM_DOCUMENT_V1") || answer.contains("GOLDGRAM_DOCUMENT_V1")
+            return "Продолжи предыдущий незавершённый ответ с места остановки. Не повторяй написанное, заверши мысль.\nИсходный вопрос (начало): "+beginning+"\nПоследний фрагмент ответа:\n"+ending+(document ? "\nGOLDGRAM_DOCUMENT_V1" : "")
         }
     }
     struct Dialog: Codable, Equatable {
@@ -1230,6 +1247,42 @@ struct GoldgramOUPagedArchive {
         let turns: [Turn]
         var valid: Bool { (1...GoldgramOUPagedArchive.pageTurns).contains(turns.count) && turns.allSatisfy(\.valid) }
     }
+    // Extractive user-authored memory, never model-generated facts. Source ordinal is
+    // dialogue-local and is verified against the immutable source when recalled.
+    struct Digest: Codable, Equatable, Sendable {
+        struct Fact: Codable, Equatable, Sendable {
+            let ordinal: Int
+            let quote: String
+        }
+        var through = 0
+        var facts: [Fact] = []
+        var valid: Bool {
+            through >= 0 && facts.count <= 24 &&
+            Set(facts.map(\.ordinal)).count == facts.count &&
+            facts.allSatisfy { $0.ordinal > 0 && $0.ordinal <= through && !$0.quote.isEmpty && $0.quote.utf8.count <= 480 }
+        }
+        static func quote(_ question: String) -> String? {
+            guard !question.contains("GOLDGRAM_DOCUMENT_V1"), !question.hasPrefix("Продолжи предыдущий незавершённый ответ") else { return nil }
+            let cues = ["запомни","важно","мы решили","договорились","договоренность","договорённость","решил","решила","планирую","моя цель","мой проект","у меня","я использую","я работаю","я живу","мне нужно","мне нравится","мой бюджет","i use","i live","i prefer","we agreed","remember","my goal","my budget"]
+            for line in question.components(separatedBy:.newlines) {
+                let text = line.trimmingCharacters(in:.whitespacesAndNewlines)
+                let lower = text.lowercased()
+                guard !text.isEmpty, !text.hasSuffix("?"), cues.contains(where:{ lower.contains($0) }) else { continue }
+                var quote = String(text.prefix(480))
+                while quote.utf8.count > 480 { quote.removeLast() }
+                if !quote.isEmpty { return quote }
+            }
+            return nil
+        }
+        mutating func add(_ turn: Turn) {
+            through += 1
+            if let quote = Self.quote(turn.question) {
+                facts.removeAll { $0.quote == quote }
+                facts.append(Fact(ordinal:through,quote:quote))
+                if facts.count > 24 { facts.removeFirst(facts.count-24) }
+            }
+        }
+    }
     struct Dialogue: Codable, Equatable {
         let id: UUID
         let scope: GoldgramOUDialogs.Scope
@@ -1238,11 +1291,12 @@ struct GoldgramOUPagedArchive {
         var updated: Date
         var memory: GoldgramOUMemory?
         var pages: [Ref]
+        var digest: Digest? = nil
         var count: Int { pages.reduce(0) { $0 + $1.count } }
         var valid: Bool {
             scope.valid && !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty &&
             title.utf16.count <= 80 && title.utf8.count <= 320 && updated.timeIntervalSince1970.isFinite &&
-            (memory?.valid ?? true) && !pages.isEmpty && pages.count <= GoldgramOUPagedArchive.maxPages && pages.allSatisfy(\.valid)
+            (memory?.valid ?? true) && (digest.map { $0.valid && $0.through <= count } ?? true) && !pages.isEmpty && pages.count <= GoldgramOUPagedArchive.maxPages && pages.allSatisfy(\.valid)
         }
     }
     struct Index: Codable, Equatable {
@@ -1482,18 +1536,62 @@ enum GoldgramOUArchiveSearch {
             for turn in turns.reversed() {
                 if cancellation.cancelled { throw GoldgramOUPagedArchive.Failure.conflict }
                 let cost = turn.question.utf8.count + turn.answer.utf8.count + adaptivePairOverhead
-                guard cost <= remaining else { break pages }
+                if cost > remaining {
+                    // Preserve a bounded, explicitly labelled excerpt if the newest answer alone exceeds the budget.
+                    // Keep the original question and the document marker even when the answer is clipped.
+                    if newest.isEmpty {
+                        let marker = "\n[Часть длинного ответа пропущена]\n"
+                        let document = turn.answer.contains("GOLDGRAM_DOCUMENT_V1") ? "\nGOLDGRAM_DOCUMENT_V1" : ""
+                        let available = remaining-turn.question.utf8.count-adaptivePairOverhead-marker.utf8.count-document.utf8.count-8
+                        if available >= 256 {
+                            let head = String(decoding:turn.answer.utf8.prefix(available/2),as:UTF8.self)
+                            let end = String(decoding:turn.answer.utf8.suffix(available-available/2),as:UTF8.self)
+                            let excerpt = head+marker+end+document
+                            if turn.question.utf8.count+excerpt.utf8.count+adaptivePairOverhead <= remaining {
+                                newest.append(.init(question:turn.question,answer:excerpt,truncated:turn.truncated))
+                            }
+                        }
+                    }
+                    break pages
+                }
                 newest.append(turn); remaining -= cost
             }
         }
         return newest.reversed().flatMap { [["role":"user","content":$0.question],["role":"assistant","content":$0.answer]] }
     }
 
+    // Incremental backfill: read only pages not covered by the persisted digest.
+    static func buildDigest(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], existing: GoldgramOUPagedArchive.Digest?, cancellation: Cancellation = Cancellation()) throws -> GoldgramOUPagedArchive.Digest {
+        let total = refs.reduce(0) { $0 + $1.count }
+        var result = existing ?? .init()
+        guard result.valid, result.through <= total, refs.count <= GoldgramOUPagedArchive.maxPages,
+              Set(refs.map(\.id)).count == refs.count, refs.allSatisfy({ $0.valid && $0.checksum != nil }),
+              refs.reduce(0, { $0 + $1.bytes }) <= GoldgramOUPagedArchive.quotaBytes else { throw GoldgramOUPagedArchive.Failure.invalid }
+        var seen = 0
+        let through = result.through
+        for ref in refs {
+            if cancellation.cancelled { throw GoldgramOUPagedArchive.Failure.conflict }
+            if seen+ref.count <= through { seen += ref.count; continue }
+            let turns = try archive.readPage(ref)
+            for turn in turns {
+                if cancellation.cancelled { throw GoldgramOUPagedArchive.Failure.conflict }
+                seen += 1
+                if seen > through { result.add(turn) }
+            }
+        }
+        guard result.through == total else { throw GoldgramOUPagedArchive.Failure.invalid }
+        return result
+    }
+
     // Scan immutable, verified pages one at a time; retain a byte-bounded ranked set.
     // The latest context is excluded, even when it shares a page with older turns.
-    static func recall(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], question: String, recent: Int, cancellation: Cancellation = Cancellation(), adaptive: Bool = false) throws -> [Recall] {
+    static func recall(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], question: String, recent: Int, cancellation: Cancellation = Cancellation(), adaptive: Bool = false, digest: GoldgramOUPagedArchive.Digest? = nil) throws -> [Recall] {
         let words = recallTerms(question)
-        guard (adaptive ? recent >= 0 : (1...GoldgramOUProtocol.maxContextPairs).contains(recent)), !words.isEmpty else { return [] }
+        let lower = question.lowercased()
+        let generic = adaptive && (["что мы решили","о чём договорились","о чем договорились","what did we agree"].contains(where:{ lower.contains($0) }) ||
+            (words.isEmpty && ["помнишь","напомни","remember"].contains(where:{ lower.contains($0) })))
+        guard (adaptive ? recent >= 0 : (1...GoldgramOUProtocol.maxContextPairs).contains(recent)), !words.isEmpty || generic else { return [] }
+        let facts = Dictionary(uniqueKeysWithValues:(digest.flatMap { $0.valid ? $0.facts : nil } ?? []).map { ($0.ordinal,$0.quote) })
         guard refs.count <= GoldgramOUPagedArchive.maxPages, Set(refs.map(\.id)).count == refs.count,
               refs.allSatisfy({ $0.valid && $0.checksum != nil }),
               refs.reduce(0, { $0 + $1.bytes }) <= GoldgramOUPagedArchive.quotaBytes else { throw GoldgramOUPagedArchive.Failure.invalid }
@@ -1510,7 +1608,9 @@ enum GoldgramOUArchiveSearch {
                 let bytes = turn.question.utf8.count + turn.answer.utf8.count
                 guard bytes + (adaptive ? adaptivePairOverhead : 0) <= recallMaxBytes else { continue }
                 let q = folded(turn.question), a = folded(turn.answer)
-                let score = words.reduce(0) { $0 + (q.contains($1) ? 3 : 0) + (a.contains($1) ? 1 : 0) }
+                let lexical = words.reduce(0) { $0 + (q.contains($1) ? 3 : 0) + (a.contains($1) ? 1 : 0) }
+                let fact = facts[seen].map { turn.question.contains($0) } ?? false
+                let score = lexical + (fact && (lexical > 0 || generic) ? 2 : 0)
                 guard score > 0 else { continue }
                 hits.append(Recall(ordinal:seen,score:score,question:turn.question,answer:turn.answer))
                 hits.sort { $0.score == $1.score ? $0.ordinal > $1.ordinal : $0.score > $1.score }
@@ -1642,8 +1742,8 @@ struct GoldgramOULiveBook {
         guard result.encode() != nil else { throw Archive.Failure.quota }
         return result
     }
-    func appending(scope: GoldgramOUDialogs.Scope,question: String,answer: String,now: Date) -> Self? {
-        let turn = Turn(question:question,answer:answer)
+    func appending(scope: GoldgramOUDialogs.Scope,question: String,answer: String,now: Date,truncated: Bool = false,preparedDigest: Archive.Digest? = nil) -> Self? {
+        let turn = Turn(question:question,answer:answer,truncated:truncated ? true : nil)
         guard staged.isEmpty, scope.valid, turn.valid, now.timeIntervalSince1970.isFinite else { return nil }
         var next = self
         do {
@@ -1655,13 +1755,18 @@ struct GoldgramOULiveBook {
                 if old.count < Archive.pageTurns, let replacement = try? archive.stage(old+[turn]) {
                     page = replacement; next.index.dialogues[i].pages.removeLast()
                 } else { page = try archive.stage([turn]) }
+                let priorCount = index.dialogues[i].count
+                if var digest = preparedDigest ?? next.index.dialogues[i].digest, digest.valid, digest.through == priorCount {
+                    digest.add(turn); next.index.dialogues[i].digest = digest
+                }
                 next.index.dialogues[i].pages.append(page.ref)
                 next.index.dialogues[i].updated = now; next.staged = [page]
             } else {
                 var title = String(question.trimmingCharacters(in:.whitespacesAndNewlines).prefix(60))
                 while title.utf16.count > 80 || title.utf8.count > 320 { title.removeLast() }
                 let page = try archive.stage([turn])
-                let dialog = Dialogue(id:UUID(),scope:scope,title:title.isEmpty ? "Диалог OU" : title,pinned:false,updated:now,memory:nil,pages:[page.ref])
+                var digest = Archive.Digest(); digest.add(turn)
+                let dialog = Dialogue(id:UUID(),scope:scope,title:title.isEmpty ? "Диалог OU" : title,pinned:false,updated:now,memory:nil,pages:[page.ref],digest:digest)
                 next.index.dialogues.append(dialog); next.index.active = dialog.id; next.staged = [page]
             }
             next.tail = Array((tail+[turn]).suffix(Self.visiblePairs)); next.index.revision = UUID()
@@ -2293,10 +2398,11 @@ struct GoldgramStreamOptions: Codable, Equatable {
 
 struct GoldgramSSEParser {
     private let webSearch: Bool
+    private let largeResponse: Bool
     private var webCitations: [[String:String]] = []
-    init(webSearch: Bool = false) { self.webSearch = webSearch }
-    private var frameLimit: Int { webSearch ? 512 * 1024 : 64 * 1024 }
-    private var totalLimit: Int { webSearch ? 2 * 1024 * 1024 : 512 * 1024 }
+    init(webSearch: Bool = false, largeResponse: Bool = false) { self.webSearch = webSearch; self.largeResponse = largeResponse }
+    private var frameLimit: Int { webSearch ? 512 * 1024 : (largeResponse ? 256 * 1024 : 64 * 1024) }
+    private var totalLimit: Int { webSearch ? 2 * 1024 * 1024 : (largeResponse ? 8 * 1024 * 1024 : 512 * 1024) }
     private var buffer = Data()
     private var event: [String] = []
     private var eventBytes = 0
@@ -2363,7 +2469,7 @@ struct GoldgramSSEParser {
                 }
                 if let reasoning = delta["reasoning_content"] as? String, !reasoning.isEmpty { thinking = true }
                 if let content = delta["content"] as? String, !content.isEmpty {
-                    guard text.utf8.count + content.utf8.count <= 64 * 1024 else { return false }
+                    guard text.utf8.count + content.utf8.count <= (largeResponse ? 128 * 1024 : 64 * 1024) else { return false }
                     text += content; thinking = false
                 }
             }
@@ -2393,10 +2499,11 @@ final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked S
     private var finished = false
     private var lastUpdate = Date.distantPast
     private let providerName: String
+    private let keepIncomplete: Bool
     private let update: (GoldgramSSEParser) -> Void
     private let result: (GoldgramSSEParser?, String?) -> Void
-    init(webSearch: Bool = false, providerName: String = "DeepSeek", update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
-        self.providerName = providerName; self.parser = GoldgramSSEParser(webSearch:webSearch); self.update = update; self.result = result; super.init()
+    init(webSearch: Bool = false, providerName: String = "DeepSeek", largeResponse: Bool = false, update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
+        self.providerName = providerName; self.keepIncomplete = largeResponse; self.parser = GoldgramSSEParser(webSearch:webSearch,largeResponse:largeResponse); self.update = update; self.result = result; super.init()
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
@@ -2409,7 +2516,7 @@ final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked S
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard !finished else { return }
-        guard parser.feed(data) else { finish(nil, "Некорректный или слишком большой поток SSE."); dataTask.cancel(); return }
+        guard parser.feed(data) else { finish(keepIncomplete ? parser : nil, "Некорректный или слишком большой поток SSE."); dataTask.cancel(); return }
         if parser.done { finish(parser, nil); return }
         if Date().timeIntervalSince(lastUpdate) >= 0.15 {
             lastUpdate = Date()
@@ -2420,7 +2527,7 @@ final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked S
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard !finished else { return }
         if parser.done { finish(parser, nil) }
-        else { finish(nil, "Поток прерван до завершения.") }
+        else { finish(keepIncomplete ? parser : nil, "Поток прерван до завершения.") }
     }
     private func finish(_ value: GoldgramSSEParser?, _ error: String?) {
         guard !finished else { return }; finished = true
