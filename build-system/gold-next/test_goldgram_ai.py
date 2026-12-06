@@ -978,7 +978,12 @@ assert "GoldgramPluginStore.profileEngine(current)" in screen and "credential.re
 assert "personalConsent: @escaping () -> Bool = { false }" in s
 assert 'return (saved.directSend == true || GoldgramPluginStore.profileEngine(current)) && !documentConfirmation && request.memoryCount == 0' in screen and 'Rules.read(current.personalChatData)' in screen
 assert 'next.directSend = directSend' in screen and 'preferences.style' in screen
-assert 'control.setOn(true,animated:true)' in screen and 'Отправлять без повторного подтверждения?' in screen
+# Routine personal send is direct; the independent web-search opt-in remains explicit.
+personal_preferences = screen.split("private final class GoldgramPersonalPreferencesScreen:",1)[1]
+assert 'toggle(cell,title:"Подтверждать отправку",value:false) { _ in }' in personal_preferences
+assert '(cell.accessoryView as? UISwitch)?.isEnabled = false' in personal_preferences
+assert 'Отправлять без повторного подтверждения?' not in personal_preferences
+assert 'control.setOn(true,animated:true)' in personal_preferences and 'Веб-поиск без повторного подтверждения?' in personal_preferences
 assert 'options.enabled = web || preferences.streaming; options.partial = preferences.partial' in screen
 assert "record.personalChatData == storedData" in screen and "current.personalChatData == expected" in screen
 assert "next.threads[index].memory = memory" in screen and "next.notes.append(.init(text:text,included:false))" in screen
