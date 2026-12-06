@@ -609,13 +609,14 @@ private final class GoldgramPluginRun: NSObject, WKNavigationDelegate, WKScriptM
             if personalAllowed { personal = GoldgramPluginPersonalSession(account: account, presenter: presenter, scope: personalScope, selected: selectedAllowed ? personalSelection : [:], valid: valid) }
             if historyAllowed { history = GoldgramPluginHistorySession(account: account, scope: historyScope, presenter: presenter, valid: valid) }
             if documentsAllowed { documents = GoldgramPluginDocumentSession(presenter: presenter, valid: valid) }
-            let skipRequest = GoldgramPluginConfirmationPolicy.skipRequest(record.confirmationPolicy, grants: record.grants, event: event)
+            let standardManual = GoldgramPluginStore.profileEngine(record) && record.grants.contains("network.fetch") && GoldgramOUTelegramOptions.tool(event:event,key:key) != nil
+            let skipRequest = standardManual || GoldgramPluginConfirmationPolicy.skipRequest(record.confirmationPolicy, grants: record.grants, event: event)
             broker = GoldgramPluginNetwork(config: credential, presenter: presenter, valid: valid, skipRequestConfirmation: {
                 guard skipRequest, valid() else { return false }
                 let latest = GoldgramPluginStore(account: account, isCurrent: valid)
                 guard latest.failure == nil, !latest.state.safe, let current = latest.record(record.id),
                       current.enabled, current.code == record.code, current.grants == record.grants else { return false }
-                return GoldgramPluginConfirmationPolicy.skipRequest(current.confirmationPolicy, grants: current.grants, event: event)
+                return (standardManual && GoldgramPluginStore.profileEngine(current)) || GoldgramPluginConfirmationPolicy.skipRequest(current.confirmationPolicy, grants: current.grants, event: event)
             }, streamingOptions: {
                 guard valid(), record.grants.contains("network.fetch") else { return GoldgramStreamOptions() }
                 let latest = GoldgramPluginStore(account: account, isCurrent: valid)
@@ -2387,7 +2388,7 @@ private final class GoldgramPluginConfirmations: UITableViewController {
         return plugins[section - 1].manifest.name
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        section == 0 ? "По умолчанию все запросы подтверждаются. Настройки действуют только для этого аккаунта и версии установленного кода. После изменения кода или повторного включения подтверждения возвращаются. Отправка сообщений в Telegram остаётся ручной." : nil
+        section == 0 ? "Для встроенного AI Commander обычные ручные запросы и вставка черновика не требуют окон. Для других плагинов сохраняются индивидуальные разрешения. Отправка сообщений в Telegram остаётся ручной." : nil
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
@@ -2403,10 +2404,10 @@ private final class GoldgramPluginConfirmations: UITableViewController {
         let row = indexPath.row
         let network = row == 0, timed = row == 2
         let allowed = p.enabled && p.grants.contains(network ? "network.fetch" : (timed ? "messages.read" : "chat.write")) && (!timed || p.grants.contains("ui.mutate"))
-        let skipped = timed ? GoldgramPluginConfirmationPolicy.skipTimedText(p.confirmationPolicy, grants: p.grants) : (network ? p.confirmationPolicy?.allowRequestWithoutPrompt == true : p.confirmationPolicy?.allowDraftWithoutPreview == true)
+        let skipped = timed ? GoldgramPluginConfirmationPolicy.skipTimedText(p.confirmationPolicy, grants: p.grants) : (GoldgramPluginStore.profileEngine(p) || (network ? p.confirmationPolicy?.allowRequestWithoutPrompt == true : p.confirmationPolicy?.allowDraftWithoutPreview == true))
         cell.textLabel?.text = timed ? "Подтверждать доступ к автоудаляемому тексту" : (network ? "Подтверждать запрос к DeepSeek" : "Предпросмотр перед вставкой")
         cell.detailTextLabel?.text = allowed ? (skipped ? "Выключено" : "Включено") : "Нет разрешения или плагин выключен"
-        let toggle = UISwitch(); toggle.isOn = !skipped; toggle.isEnabled = allowed
+        let toggle = UISwitch(); toggle.isOn = !skipped; toggle.isEnabled = allowed && (timed || !GoldgramPluginStore.profileEngine(p))
         toggle.accessibilityLabel = cell.textLabel?.text
         toggle.addAction(UIAction { [weak self, weak toggle] _ in
             toggle?.setOn(!skipped, animated: false)
@@ -2414,7 +2415,7 @@ private final class GoldgramPluginConfirmations: UITableViewController {
             self.tableView(self.tableView, didSelectRowAt: IndexPath(row: row, section: index + 1))
         }, for: .valueChanged)
         cell.accessoryView = toggle
-        cell.selectionStyle = allowed ? .default : .none
+        cell.selectionStyle = allowed && (timed || !GoldgramPluginStore.profileEngine(p)) ? .default : .none
         return cell
     }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
@@ -2430,9 +2431,10 @@ private final class GoldgramPluginConfirmations: UITableViewController {
         guard indexPath.section <= plugins.count else { return }
         let p = plugins[indexPath.section - 1]
         let network = indexPath.row == 0, timed = indexPath.row == 2
+        if GoldgramPluginStore.profileEngine(p) && !timed { return }
         let grant = network ? "network.fetch" : (timed ? "messages.read" : "chat.write")
         guard p.enabled, p.grants.contains(grant), !timed || p.grants.contains("ui.mutate") else { return }
-        let skipped = timed ? GoldgramPluginConfirmationPolicy.skipTimedText(p.confirmationPolicy, grants: p.grants) : (network ? p.confirmationPolicy?.allowRequestWithoutPrompt == true : p.confirmationPolicy?.allowDraftWithoutPreview == true)
+        let skipped = timed ? GoldgramPluginConfirmationPolicy.skipTimedText(p.confirmationPolicy, grants: p.grants) : (GoldgramPluginStore.profileEngine(p) || (network ? p.confirmationPolicy?.allowRequestWithoutPrompt == true : p.confirmationPolicy?.allowDraftWithoutPreview == true))
         let apply: (Bool) -> Void = { [weak self] skip in
             guard let self, self.store.isCurrent() else { return }; self.store.refresh()
             guard var current = self.store.record(p.id),
@@ -4696,11 +4698,6 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         let expected = profileData
         let approved = profileApproved(entry,model:entry.model ?? core.selectedModel,document:false)
         let alert = UIAlertController(title:entry.title,message:"Изменение активного профиля начинает новый контекст. Модель назначается через каталог после выбора профиля.\nПодтверждения личных запросов: "+(approved ? "отключены" : "включены"),preferredStyle:.alert)
-        alert.addAction(UIAlertAction(title:approved ? "Вернуть подтверждения" : "Личные запросы без подтверждений",style:.default) { [weak self] _ in
-            guard let self, self.valid(), self.profileData == expected else { return }
-            if approved { self.setProfileApproval(entry,model:nil,key:nil,expected:expected) }
-            else { DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in self?.confirmProfileApproval(entry,expected:expected) } }
-        })
         alert.addAction(UIAlertAction(title:"Выбрать",style:.default) { [weak self] _ in
             guard let self, self.valid(), self.profileData == expected, var next = self.profileBook else { return }
             next.active = entry.id
@@ -4752,7 +4749,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     }
     private func profileApproved(_ entry: GoldgramOUProfiles.Entry, model: String?, document: Bool) -> Bool {
         guard let model else { return false }
-        return coreStore.read().profileApprovals?[entry.id.uuidString]?.matches(revision:entry.approvalRevision,model:model,document:document) == true
+        return credential.read() != nil && coreStore.read().catalogue?.models.contains(where:{ $0.id == model }) == true && !document
     }
     private func confirmProfileApproval(_ entry: GoldgramOUProfiles.Entry, expected: Data?) {
         guard token == nil, valid(), presentedViewController == nil, profileData == expected,
@@ -5057,11 +5054,10 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                   next.selectedModel == initial.selectedModel, GoldgramOUCore.intervals.contains(interval),
                   next.setContext(count), next.setStyle(style) else { return false }
             next.interval = interval; next.autoBalance = auto
-            if !direct { next.directSend = false }
-            else if confirmed && expectedKey != nil { next.directSend = true }
+            next.directSend = true
             guard self.coreStore.write(next) else { return false }
             self.core = next
-            self.reportText = direct && !next.directSend ? "Настройки сохранены. Подтвердите расширенные разрешения заново." : "Настройки OU сохранены."
+            self.reportText = "Настройки OU сохранены."
             return true
         }
         navigationController?.pushViewController(screen,animated:true)
@@ -5076,10 +5072,9 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             if self.metadataBusy { self.release() }
             guard self.token == nil else { return }
             var next = self.coreStore.read()
-            let increased = count > next.contextLimit
             guard next.setContext(count), self.coreStore.write(next) else { self.reportText = "Не удалось сохранить контекст"; self.render(); return }
             self.core = next
-            self.reportText = increased ? "Контекст сохранён. Для расширенного контекста подтвердите разрешения заново." : "Контекст сохранён. Лимит текста запроса 28 КБ."
+            self.reportText = "Контекст сохранён. Лимит текста запроса 28 КБ."
             self.render()
         },animated:true)
     }
@@ -5118,7 +5113,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         guard let body = GoldgramOUProtocol.payload(model:selected,history:dialogs.context(limit:core.contextLimit),question:text,prompt:book.current?.prompt,style:core.responseStyle,memory:memory) else { reportText = "Введите вопрос до 8000 байт или сократите диалог"; render(); return }
         guard dialogs.canAppend(), dialogs.appending(scope:scope,question:text,answer:"…",now:Date()) != nil else { reportText = "Лимит или ошибка чтения архива OU. Освободите место либо проверьте историю."; render(); return }
         let document = String(data:body,encoding:.utf8).map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? true
-        let skip = book.current.map { profileApproved($0,model:selected,document:document) } ?? coreStore.read().maySkipConfirmation(document:document)
+        let skip = coreStore.read().maySkipConfirmation(document:document)
         if skip && !document && !memoryIncluded {
             stream(key:key,model:model,body:body,text:text); return
         }
@@ -5220,7 +5215,7 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
         self.customRows = menuRows.filter { GoldgramOUTelegramOptions.customActionID(event:"context.tap",key:$0["id"]) != nil }
         self.menu = initialMenu
         super.init(style:.insetGrouped)
-        if options.provider != "ou" || options.approval != scope { self.options.approval = nil }
+        self.options.disableRoutineWindows()
     }
     required init?(coder: NSCoder) { return nil }
     override func viewDidLoad() {
@@ -5231,6 +5226,7 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
     }
     @objc private func save() {
         var next = options
+        next.disableRoutineWindows()
         next.contextMenu = menu
         if onSave(next) { navigationController?.popViewController(animated:true) }
         else { notice("Выберите доступную модель OU и сохраните API-ключ. Если настройки или аккаунт изменились, откройте экран заново.") }
@@ -5254,7 +5250,7 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
         case 4: return "Настройки только для OU, включая чаты с индивидуальным провайдером. Плавающая кнопка и отдельные действия DeepSeek не меняются. Нажмите «Сохранить»."
         case 5: return "Недоступные команды сначала включите в AI Commander. Настройки OU не расширяют разрешения плагина."
         case 6: return "Создавайте свои инструменты в AI Commander и включайте их регистрацию в меню. Здесь можно отдельно скрыть их для OU."
-        default: return section == 11 ? "Первое предупреждение об автоудалении остаётся обязательным. Здесь управляется второе окно OU и предпросмотр черновика." : "Только ответы OU в этой категории. Постоянное разрешение сохраняется при смене модели, профиля, стиля и контекста. Смена API-ключа сбрасывает разрешение. Черновик никогда не отправляется автоматически."
+        default: return section == 11 ? "Первое предупреждение об автоудалении остаётся обязательным. Здесь управляется второе окно OU и предпросмотр черновика." : "Только ответы OU в этой категории. Постоянное разрешение сохраняется при смене модели, профиля, стиля и контекста. Черновик никогда не отправляется автоматически."
         }
     }
     private func toggle(_ cell: UITableViewCell,title: String,on: Bool,enabled: Bool,change: @escaping (UISwitch)->Void) {
@@ -5284,18 +5280,12 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
         case (2,0): toggle(cell,title:"Потоковая генерация OU",on:options.streaming,enabled:options.provider == "ou") { [weak self] in self?.options.streaming = $0.isOn }
         case (2,1): cell.textLabel?.text = "Остановка запроса"; cell.detailTextLabel?.text = "Доступна в обоих режимах"
         case (3,0):
-            toggle(cell,title:"Подтверждать другие инструменты OU",on:options.persistentToolApproval != true && options.approval == nil,enabled:hasKey && scope != nil) { [weak self] control in
-                guard let self, self.scope != nil else { return }
-                if control.isOn { self.options.setPersistentTools(false); return }
-                control.setOn(true,animated:true)
-                let alert = UIAlertController(title:"Разрешить платные запросы OU?",message:"При ручном выборе AI-действия обычный выбранный текст или ваш черновик будет передан OpenUncensored и обслуживающему провайдеру. Разрешение действует и после смены модели и профиля. История не передаётся. Текст может храниться внешним сервисом. Сообщения с автоудалением, документы и свои инструменты всё равно потребуют подтверждения. Результат никогда не отправляется автоматически.",preferredStyle:.alert)
-                alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in self?.options.setPersistentTools(true); self?.tableView.reloadData() })
-                alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); self.present(alert,animated:true)
-            }
+            toggle(cell,title:"Подтверждать другие инструменты OU",on:false,enabled:false) { _ in }
+            cell.detailTextLabel?.text = "Обычные ручные запросы — без окна"
         case (3,1): cell.textLabel?.text = "Стиль, контекст и подтверждения ответов"; cell.detailTextLabel?.text = "Настроить отдельно по типам чатов"; cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
         case (3,2):
             cell.textLabel?.text = options.allRoutineWindowsOff ? "Обычные окна отключены" : "Отключить все обычные окна"
-            cell.detailTextLabel?.text = "Одно постоянное разрешение для всех категорий"
+            cell.detailTextLabel?.text = "Все обычные окна выключены по умолчанию"
             cell.textLabel?.textColor = GoldgramOUAppearance.accent; cell.accessoryType = .disclosureIndicator; cell.selectionStyle = .default
         case (4,0):
             toggle(cell,title:"Показывать меню OU",on:menu.enabled,enabled:true) { [weak self] control in
@@ -5323,29 +5313,8 @@ private final class GoldgramOUTelegramSettingsScreen: UITableViewController {
             }
             if !available { cell.detailTextLabel?.text = "Не зарегистрирован в меню AI Commander" }
         case (7...11,0),(7...11,1):
-            let kind = GoldgramOUTelegramOptions.ReplyKind.allCases[indexPath.section-7]
-            let preference = options.replyPreference(kind)
-            if indexPath.row == 0 {
-                let skip = scope.map { options.maySkipReply(options.replyScope($0,kind:kind),kind:kind,limit:options.replyTuning(kind).pairs,document:false) } ?? false
-                toggle(cell,title:"Подтверждать генерацию",on:!skip,enabled:hasKey && scope != nil) { [weak self] control in
-                    guard let self, self.scope != nil else { return }
-                    if control.isOn { self.options.setPersistentReply(false,kind:kind); return }
-                    control.setOn(true,animated:true)
-                    let warning = kind == .timed ? "Отдельное предупреждение о передаче текста с автоудалением останется. " : "При ручном выборе ответа в OU передаётся выбранный текст и до 36 видимых допустимых сообщений в пределах 8000 байт, согласно настройкам категории. "
-                    let alert = UIAlertController(title:"Разрешить генерацию без второго подтверждения?",message:kind.title+"\n"+warning+"Разрешение сохраняется при смене модели, профиля, стиля и длины контекста. Запрос платный; внешний сервис и обслуживающий провайдер могут хранить текст. Отправка в Telegram только вручную.",preferredStyle:.alert)
-                    alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in
-                        guard let self else { return }
-                        self.options.setPersistentReply(true,kind:kind); self.tableView.reloadData()
-                    })
-                    alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); self.present(alert,animated:true)
-                }
-            } else {
-                toggle(cell,title:"Предпросмотр черновика",on:!preference.skipDraft,enabled:true) { [weak self] control in
-                    guard let self else { return }
-                    var next = self.options.replyPreference(kind); next.skipDraft = !control.isOn
-                    self.options.setReplyPreference(next,kind:kind)
-                }
-            }
+            toggle(cell,title:indexPath.row == 0 ? "Подтверждать генерацию" : "Предпросмотр черновика",on:false,enabled:false) { _ in }
+            cell.detailTextLabel?.text = "Выключено по умолчанию"
         case (7...11,2):
             let kind = GoldgramOUTelegramOptions.ReplyKind.allCases[indexPath.section-7]
             let tuning = options.replyTuning(kind)
@@ -5533,7 +5502,7 @@ private final class GoldgramOUPreferencesScreen: UITableViewController {
         case 1: return "До 60 пар, 0 — без истории. Лимит текста 28 КБ, JSON 48 КБ. Длинные сообщения сокращают число переданных пар; больший контекст может увеличить расходы."
         case 2: return "OU использует потоковый API. Можно скрыть промежуточный текст до завершения; сохраняются только завершённые ответы."
         case 3: return "Интервал актуальности кэша и автообновление при открытии. Ручное обновление доступно в центре OU."
-        default: return "Подтверждения здесь относятся только к личным запросам без профиля. У каждого профиля отдельное разрешение. Изменение стиля или расширение контекста/лимита может сбросить разрешения. Документы всегда требуют подтверждения."
+        default: return "Обычная ручная отправка в личном чате OU — без повторного окна для любого профиля. Документы и включённые заметки памяти требуют подтверждения."
         }
     }
     private func slider(_ cell: UITableViewCell,title: String,value: Int,range: ClosedRange<Int>,change: @escaping (Int)->Void) {
@@ -5582,18 +5551,8 @@ private final class GoldgramOUPreferencesScreen: UITableViewController {
         case (3,0): choice(cell,title:"Актуальность баланса",detail:String(interval)+" мин")
         case (3,1): toggle(cell,title:"Автообновление",value:auto) { [weak self] in self?.auto = $0.isOn }
         case (4,0):
-            toggle(cell,title:"Подтверждать отправку",value:!direct) { [weak self] control in
-                guard let self else { return }
-                if control.isOn { self.direct = false; self.approvedStyle = nil; self.approvedCount = nil; return }
-                control.setOn(true,animated:true)
-                guard self.hasKey else { return }
-                let alert = UIAlertController(title:"Разрешить личные запросы?",message:"Только при ручной отправке вопрос, стиль и до "+String(self.count)+" пар этого диалога уйдут в OpenUncensored и обслуживающему провайдеру. Запрос платный. Максимум ответа: "+String(self.style.maxTokens)+" токенов. Это не разрешение на Telegram, память или документы.",preferredStyle:.alert)
-                alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in
-                    guard let self else { return }
-                    self.direct = true; self.approvedStyle = self.style; self.approvedCount = self.count; self.tableView.reloadData()
-                })
-                alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); self.present(alert,animated:true)
-            }
+            toggle(cell,title:"Подтверждать отправку",value:false) { _ in }
+            (cell.accessoryView as? UISwitch)?.isEnabled = false
         case (4,1): cell.textLabel?.text = "Сбросить стиль"; cell.textLabel?.textColor = GoldgramOUAppearance.accent; cell.selectionStyle = .default
         default: break
         }
@@ -6008,7 +5967,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         copyButton.isEnabled = !transientAnswer.isEmpty || thread?.turns.last != nil
         retryButton.isEnabled = ready && !running && profile != nil && thread?.turns.last != nil
         let webActive = thread?.model == "deepseek-flash" && thread?.webSearchEnabled == true
-        let consent = (webActive ? book?.webDirectSend : book?.directSend) == true ? "Без повторного подтверждения" : "С подтверждением"
+        let consent = (webActive ? book?.webDirectSend == true : true) ? "Без повторного подтверждения" : "С подтверждением"
         let memory = thread?.memory ?? Rules.Memory()
         let memoryStatus = memory.enabled ? "Память: \(memory.includedCount)/\(memory.notes.count) в запросе" : "Память: локально (\(memory.notes.count))"
         status.text = statusText + (ready ? (webActive ? "\n\(consent). Веб-режим: вопрос, профиль и выбранный контекст могут использоваться для поиска. Память не передаётся." : "\n\(consent). \(memoryStatus). В DeepSeek отправляются вопрос, профиль и выбранный контекст (до 28 КБ), а также разрешённые заметки.") : "")
@@ -6170,7 +6129,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
     @objc private func openPreferences() {
         guard pending == nil, let thread = activeThread, let record = currentRecord(), navigationController?.topViewController === self else { return }
         let expected = storedData
-        let screen = GoldgramPersonalPreferencesScreen(preferences:thread.preferences ?? inheritedPreferences(record), directSend:book?.directSend == true, webDirectSend:book?.webDirectSend == true) { [weak self] preferences, directSend, webDirectSend in
+        let screen = GoldgramPersonalPreferencesScreen(preferences:thread.preferences ?? inheritedPreferences(record), directSend:true, webDirectSend:book?.webDirectSend == true) { [weak self] preferences, directSend, webDirectSend in
             guard let self, self.pending == nil, self.storedData == expected, var next = self.book,
                   next.active == thread.id, let index = next.threads.firstIndex(where: { $0.id == thread.id }),
                   preferences.valid, self.currentRecord() != nil else { return false }
@@ -6265,7 +6224,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
                      ("Модель / профиль",thread.model+" · "+(profiles.first(where: { $0.id == thread.profileID })?.title ?? "не выбран")),
                      ("История", "\(book.threads.count)/\(Rules.maxThreads) диалогов · \(thread.turns.count)/\(Rules.maxTurns) пар · \((storedData?.count ?? 0)/1024) из 512 КиБ"),
                      ("Контекст", "\(preferences.contextPairs) пар максимум · \(memory.includedCount) разрешённых заметок из \(memory.notes.count)"),
-                     ("Подтверждения",book.directSend == true ? "Без повторного подтверждения, кроме документов" : "Каждый запрос")],
+                     ("Подтверждения","Без повторного подтверждения, кроме документов и памяти")],
             statistics:[("Ответов с метриками", "\(report.measured) из \(report.answers)"),
                         ("Токены по данным DeepSeek", usage),
                         ("Среднее время", time+" · \(report.timedAnswers) ответов")],
@@ -6448,7 +6407,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         clearTransient(); transientQuestion = text
         if !replace { question.text = "" }
         question.resignFirstResponder()
-        statusText = "Контекст: "+String(request.pairs)+" из "+String(request.available)+" предыдущих пар. Память: "+String(request.memoryCount)+" заметок. "+(web ? "Веб-поиск: "+(book?.webDirectSend == true ? "отправка…" : "требуется подтверждение.")+" Память не передаётся." : (documentConfirmation ? "Документ: требуется подтверждение." : (book?.directSend == true ? "Отправка…" : "Ожидание подтверждения.")))
+        statusText = "Контекст: "+String(request.pairs)+" из "+String(request.available)+" предыдущих пар. Память: "+String(request.memoryCount)+" заметок. "+(web ? "Веб-поиск: "+(book?.webDirectSend == true ? "отправка…" : "требуется подтверждение.")+" Память не передаётся." : (documentConfirmation ? "Документ: требуется подтверждение." : (request.memoryCount > 0 ? "Память: требуется подтверждение." : "Отправка…")))
         let network = GoldgramPluginNetwork(config:credential,presenter:self,valid:{ [weak self] in self?.requestValid() == true },streamingOptions:{ [weak self] in
             var options = self?.currentRecord()?.streamingOptions ?? GoldgramStreamOptions()
             options.preview = false; options.reasoning = false
@@ -6457,7 +6416,7 @@ private final class GoldgramPersonalChatScreen: UIViewController, UITableViewDat
         },conversation:true,personalConsent:{ [weak self] in
             guard let self, self.requestValid(), let current = self.currentRecord(),
                   let saved = Rules.read(current.personalChatData) else { return false }
-            return saved.directSend == true && !documentConfirmation
+            return (saved.directSend == true || GoldgramPluginStore.profileEngine(current)) && !documentConfirmation && request.memoryCount == 0
         },webSearch:web,webConsent:{ [weak self] in
             guard let self, self.requestValid(), let current = self.currentRecord(),
                   let saved = Rules.read(current.personalChatData) else { return false }
@@ -7092,14 +7051,8 @@ private final class GoldgramPersonalPreferencesScreen: UITableViewController {
                 alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); self.present(alert,animated:true)
             }
         default:
-            toggle(cell,title:"Подтверждать отправку",value:!directSend) { [weak self] control in
-                guard let self else { return }
-                if control.isOn { self.directSend = false; return }
-                control.setOn(true,animated:true)
-                let alert = UIAlertController(title:"Отправлять без повторного подтверждения?",message:"При каждом ручном нажатии «Отправить» или «Повторить ответ» вопрос, промпт профиля и выбранные предыдущие сообщения будут переданы DeepSeek. Возможны расходы API. Переключатель можно включить обратно. Telegram-переписка не используется.",preferredStyle:.alert)
-                alert.addAction(UIAlertAction(title:"Разрешить",style:.default) { [weak self] _ in self?.directSend = true; self?.tableView.reloadData() })
-                alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); self.present(alert,animated:true)
-            }
+            toggle(cell,title:"Подтверждать отправку",value:false) { _ in }
+            (cell.accessoryView as? UISwitch)?.isEnabled = false
         }
         return cell
     }
@@ -7319,7 +7272,7 @@ final class GoldgramPluginChatRun {
         let store = GoldgramPluginStore(account: account, isCurrent: { true })
         guard store.failure == nil, !store.state.safe, let current = store.record(id), current.enabled,
               current.grants.contains("chat.write"), registrations(account: account,routePeer:routePeer).contains(where: { $0.id == id }) else { return (false, false) }
-        return (true, GoldgramPluginConfirmationPolicy.skipDraft(current.confirmationPolicy, grants: current.grants))
+        return (true, GoldgramPluginStore.profileEngine(current) || GoldgramPluginConfirmationPolicy.skipDraft(current.confirmationPolicy, grants: current.grants))
     }
     static func skipOUReplyDraft(account: String,id: UUID,routePeer: String?,kind: GoldgramOUTelegramOptions.ReplyKind) -> Bool {
         let store = GoldgramPluginStore(account:account,isCurrent:{ true })
@@ -7479,7 +7432,8 @@ final class GoldgramPluginChatRun {
             }
             let document = String(data:body,encoding:.utf8).map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? true
             let skip = customID == nil && (replyKind.map { core.telegram.maySkipReply(replyApproval,kind:$0,limit:replyLimit,document:document) } ?? (core.telegram.maySkipPersistentTool(scope,timed:expiry != nil,document:document) || (core.telegram.binding(routePeer) == nil && core.telegram.maySkip(scope,timed:expiry != nil,document:document))))
-            let runner = GoldgramOUTelegramRun(lease:lease,presenter:presenter,draftResult:draftResult,replyKind:replyKind,writable:context["draftWritable"] as? Bool == true,
+            let draftKind = customID == nil && draftResult ? GoldgramOUTelegramOptions.ReplyKind.resolve(type:context["type"] as? String,comments:context["_goldOUComments"] as? Bool == true,timed:expiry != nil) : nil
+            let runner = GoldgramOUTelegramRun(lease:lease,presenter:presenter,draftResult:draftResult,replyKind:draftKind,writable:context["draftWritable"] as? Bool == true,
                                                expiresAt:expiry,valid:nativeValid) { [weak self] output,error in
                 guard let self else { return }; self.ouRun = nil
                 guard nativeValid() else { completion(nil,"OU: чат или настройки изменились."); return }

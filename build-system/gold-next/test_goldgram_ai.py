@@ -65,7 +65,7 @@ assert "confirmReplacement(previous, expected: p.code, rollback: true)" in plugi
 assert "_ = self.applyReplacement(code, expected: expected)" in plugins
 assert "p.confirmationPolicy = nil" in plugins
 assert "current.code == record.code" in plugins and "current.grants == record.grants" in plugins
-assert "personalConsent: self.conversation ? self.personalConsent() : false) { send(); return }" in s
+assert "personalConsent: self.conversation ? self.personalConsent() : false) && !(payload.flatMap { String(data:$0,encoding:.utf8) }.map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? false) { send(); return }" in s
 assert "policy.skip && !forcePreview" in s and "let deliver = replyInsert ?? insert" in s
 assert "snapshot() == draft" in s and "completionHandler(nil)" in s
 print("Goldgram #270 confirmation consent source contracts passed")
@@ -976,7 +976,7 @@ assert 'chat.currentChatInfo' not in screen and 'setDraftText' not in screen and
 assert 'input["personalChatData"]' not in plugins
 assert "GoldgramPluginStore.profileEngine(current)" in screen and "credential.readKey()" in screen
 assert "personalConsent: @escaping () -> Bool = { false }" in s
-assert 'return saved.directSend == true && !documentConfirmation' in screen and 'Rules.read(current.personalChatData)' in screen
+assert 'return (saved.directSend == true || GoldgramPluginStore.profileEngine(current)) && !documentConfirmation && request.memoryCount == 0' in screen and 'Rules.read(current.personalChatData)' in screen
 assert 'next.directSend = directSend' in screen and 'preferences.style' in screen
 assert 'control.setOn(true,animated:true)' in screen and 'Отправлять без повторного подтверждения?' in screen
 assert 'options.enabled = web || preferences.streaming; options.partial = preferences.partial' in screen
@@ -1414,7 +1414,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # OU 2.1b: separate local transfer and per-profile paid confirmation.
 assert 'profileApprovals = nil' in s and 'approvalRevision' in s
-assert 'coreStore.read().profileApprovals?' in ou_screen and 'if skip && !document' in ou_screen
+assert 'let skip = coreStore.read().maySkipConfirmation(document:document)' in ou_screen and 'if skip && !document' in ou_screen
 assert 'currentRecord()?.ouProfileData == expected' in ou_screen and 'credential.read() == key' in ou_screen
 assert 'UIDocumentPickerViewController(forOpeningContentTypes:[.json,.plainText],asCopy:true)' in ou_screen
 assert 'book.importing(items)' in ou_screen and 'read(upToCount:GoldgramOUProfiles.maxBytes+1)' in ou_screen
@@ -1960,3 +1960,13 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_standing_fixture)
     subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-standing-test")],check=True,timeout=90)
     subprocess.run([str(path.parent/"ou-standing-test")],check=True,timeout=30)
+
+# Owner's routine defaults are applied at read time, not only after saving UI.
+assert 'telegram.disableRoutineWindows()' in s and 'value.directSend = true' in s
+assert 'standardManual = GoldgramPluginStore.profileEngine(record)' in plugins
+assert 'standardManual && GoldgramPluginStore.profileEngine(current)' in plugins
+assert 'GoldgramPluginStore.profileEngine(current) || GoldgramPluginConfirmationPolicy.skipDraft' in plugins
+assert 'let skip = coreStore.read().maySkipConfirmation(document:document)' in ou_screen
+assert 'if skip && !document && !memoryIncluded' in ou_screen
+assert 'request.memoryCount == 0' in plugins
+assert 'replyKind:draftKind,writable:' in native_route

@@ -1675,6 +1675,10 @@ struct GoldgramOUCoreStore {
         value.upgradeContext()
         var telegram = value.telegram
         telegram.migrateReplyTuning(style:value.style,limit:value.contextLimit)
+        // Goldgram owner policy: ordinary manual actions are direct, independent of stored profile consent.
+        // Special-data guards, active scope, key and grants remain enforced at dispatch.
+        telegram.disableRoutineWindows()
+        value.directSend = true
         value.telegramOptions = telegram
         return value
     }
@@ -2801,7 +2805,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
             if isWeb {
                 if self.webConsent() { send(); return }
             } else if route != .balance {
-                if GoldgramPersonalChatRules.canSkipConfirmation(conversation: self.conversation, completion: route == .completion, ordinaryConsent: self.conversation ? false : self.skipRequestConfirmation(), personalConsent: self.conversation ? self.personalConsent() : false) { send(); return }
+                if GoldgramPersonalChatRules.canSkipConfirmation(conversation: self.conversation, completion: route == .completion, ordinaryConsent: self.conversation ? false : self.skipRequestConfirmation(), personalConsent: self.conversation ? self.personalConsent() : false) && !(payload.flatMap { String(data:$0,encoding:.utf8) }.map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? false) { send(); return }
             }
             guard presenter.presentedViewController == nil else { self.busy = false; completion(["error":"Закройте открытое окно и повторите запрос."]); return }
             let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
