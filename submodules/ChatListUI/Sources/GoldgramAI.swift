@@ -774,9 +774,11 @@ enum GoldgramOUProtocol {
         return result.valid ? result : nil
     }
     static func credits(_ data: Data) -> Double? { creditSnapshot(data)?.remaining }
-    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil, customInstruction: String? = nil) -> Data? {
+    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil, customInstruction: String? = nil, adaptive: Bool = false) -> Data? {
+        // Every nonempty history message consumes at least one byte. Adaptive personal history is bounded by bytes, not a pair setting.
+        guard !adaptive || (task == nil && customInstruction == nil) else { return nil }
         guard validID(model), !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
-              question.utf8.count <= 8000, history.count <= maxContextPairs * 2, history.count % 2 == 0 else { return nil }
+              question.utf8.count <= 8000, history.count <= (adaptive ? 28000 : maxContextPairs * 2), history.count % 2 == 0 else { return nil }
         guard history.enumerated().allSatisfy({ index, row in
             Set(row.keys) == Set(["role","content"]) && row["role"] == (index % 2 == 0 ? "user" : "assistant") &&
             !(row["content"] ?? "").isEmpty
@@ -883,6 +885,10 @@ struct GoldgramOUCore: Codable, Equatable {
     var profileApprovals: [String:GoldgramOUApproval]?
     // nil denotes legacy 12-pair consent. Re-confirm once for the wider context.
     var contextPairs: Int?
+    // Existing zero stays off; all previously positive personal values become automatic.
+    var personalContextEnabled: Bool?
+    var personalContext: Bool { personalContextEnabled ?? (contextLimit > 0) }
+    mutating func setPersonalContext(_ enabled: Bool) { personalContextEnabled = enabled }
     var responseStyle: GoldgramOUResponseStyle?
     var telegramOptions: GoldgramOUTelegramOptions?
     var telegram: GoldgramOUTelegramOptions { telegramOptions ?? GoldgramOUTelegramOptions() }
@@ -1460,16 +1466,39 @@ enum GoldgramOUArchiveSearch {
         return Array(folded(String(question.prefix(2000))).components(separatedBy:CharacterSet.alphanumerics.inverted)
             .filter { $0.count >= 3 && $0.count <= 80 && !stop.contains($0) && seen.insert($0).inserted }.prefix(12))
     }
-    // Scan immutable, verified pages one at a time; keep only a few complete matches.
+
+    // Read a contiguous suffix from disk, independent of the 60-pair display cache.
+    // A conservative per-pair structural allowance also bounds small-message metadata.
+    static let adaptivePairOverhead = 64
+    static func adaptiveRecent(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], budget: Int, cancellation: Cancellation = Cancellation()) throws -> [[String:String]] {
+        guard (0...28000).contains(budget), refs.count <= GoldgramOUPagedArchive.maxPages,
+              Set(refs.map(\.id)).count == refs.count, refs.allSatisfy({ $0.valid && $0.checksum != nil }),
+              refs.reduce(0, { $0 + $1.bytes }) <= GoldgramOUPagedArchive.quotaBytes else { throw GoldgramOUPagedArchive.Failure.invalid }
+        var remaining = budget, newest: [GoldgramOUPagedArchive.Turn] = []
+        pages: for ref in refs.reversed() {
+            if cancellation.cancelled { throw GoldgramOUPagedArchive.Failure.conflict }
+            if remaining <= adaptivePairOverhead { break }
+            let turns = try archive.readPage(ref)
+            for turn in turns.reversed() {
+                if cancellation.cancelled { throw GoldgramOUPagedArchive.Failure.conflict }
+                let cost = turn.question.utf8.count + turn.answer.utf8.count + adaptivePairOverhead
+                guard cost <= remaining else { break pages }
+                newest.append(turn); remaining -= cost
+            }
+        }
+        return newest.reversed().flatMap { [["role":"user","content":$0.question],["role":"assistant","content":$0.answer]] }
+    }
+
+    // Scan immutable, verified pages one at a time; retain a byte-bounded ranked set.
     // The latest context is excluded, even when it shares a page with older turns.
-    static func recall(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], question: String, recent: Int, cancellation: Cancellation = Cancellation()) throws -> [Recall] {
+    static func recall(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], question: String, recent: Int, cancellation: Cancellation = Cancellation(), adaptive: Bool = false) throws -> [Recall] {
         let words = recallTerms(question)
-        guard (1...GoldgramOUProtocol.maxContextPairs).contains(recent), !words.isEmpty else { return [] }
+        guard (adaptive ? recent >= 0 : (1...GoldgramOUProtocol.maxContextPairs).contains(recent)), !words.isEmpty else { return [] }
         guard refs.count <= GoldgramOUPagedArchive.maxPages, Set(refs.map(\.id)).count == refs.count,
               refs.allSatisfy({ $0.valid && $0.checksum != nil }),
               refs.reduce(0, { $0 + $1.bytes }) <= GoldgramOUPagedArchive.quotaBytes else { throw GoldgramOUPagedArchive.Failure.invalid }
         let older = max(0,refs.reduce(0) { $0 + $1.count } - recent)
-        var seen = 0, hits: [Recall] = []
+        var seen = 0, hits: [Recall] = [], rankedBytes = 0
         for ref in refs {
             if cancellation.cancelled { throw GoldgramOUPagedArchive.Failure.conflict }
             if seen >= older { break }
@@ -1479,13 +1508,16 @@ enum GoldgramOUArchiveSearch {
                 seen += 1
                 if seen > older { break }
                 let bytes = turn.question.utf8.count + turn.answer.utf8.count
-                guard bytes <= recallMaxBytes else { continue }
+                guard bytes + (adaptive ? adaptivePairOverhead : 0) <= recallMaxBytes else { continue }
                 let q = folded(turn.question), a = folded(turn.answer)
                 let score = words.reduce(0) { $0 + (q.contains($1) ? 3 : 0) + (a.contains($1) ? 1 : 0) }
                 guard score > 0 else { continue }
                 hits.append(Recall(ordinal:seen,score:score,question:turn.question,answer:turn.answer))
                 hits.sort { $0.score == $1.score ? $0.ordinal > $1.ordinal : $0.score > $1.score }
-                if hits.count > recallMaxPairs { hits.removeLast() }
+                if adaptive {
+                    rankedBytes += bytes + adaptivePairOverhead
+                    while rankedBytes > recallMaxBytes, let worst = hits.popLast() { rankedBytes -= worst.bytes + adaptivePairOverhead }
+                } else if hits.count > recallMaxPairs { hits.removeLast() }
             }
         }
         var bytes = 0
