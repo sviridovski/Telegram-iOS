@@ -1550,7 +1550,10 @@ assert 'current.telegram == core.telegram' in native_route and 'record.ouProfile
 assert 'selected.removeValue(forKey: "_goldOUTimedUntil")' in plugins and 'selected["_goldOUTimedUntil"] = Double' in chat
 assert 'GoldgramOUTelegramOptions.eligibleExpiry(expiresAt' in s and 'forcePreview: output["provider"] as? String == "ou"' in s
 assert 'GoldgramOUJSONTransport' in s and 'GoldgramOUJSONTransport(result:' in plugins
-assert 'if native && mediaOnly { return nil }' in plugins and 'if policy.skip && !forcePreview' in s
+assert 'if native && mediaOnly { return nil }' in plugins
+# DeepSeek and OU use separate draft-preview permissions; neither can bypass the native writable/scope checks.
+assert 'guard policy.allowed else { return }' in s
+assert 'if (policy.skip && !forcePreview) || (forcePreview && ouKind.map { GoldgramPluginChatRun.skipOUReplyDraft(account:config.account,id:pluginId,routePeer:routePeer,kind:$0) } == true) { _ = deliver(draft, answer); return }' in s
 assert 'GoldgramOUTelegramRun' in plugins and 'GoldgramSSETransport(providerName:"OpenUncensored"' in plugins
 
 # OU 2.2d: explicit local dialogue branches and editable retry; never send automatically.
