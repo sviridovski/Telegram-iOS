@@ -2265,3 +2265,50 @@ assert 'turns[fact.ordinal-offset-1].question.contains(fact.quote)' in ou_screen
 
 assert 'finish(keepIncomplete ? parser : nil, "Поток прерван до завершения.")' in s
 assert 'let received = value?.text ?? self.partial' in ou_screen
+
+# OU financial center: bounded and credential-epoch scoped local personal request ledger.
+ou_finance = s.split("// BEGIN GOLDGRAM_OU_FINANCE_V1\n",1)[1].split("// END GOLDGRAM_OU_FINANCE_V1",1)[0]
+ou_finance_fixture = r'''
+var ledger = GoldgramOUFinanceLedger(epoch:UUID())
+let epoch = ledger.epoch, now = Date(timeIntervalSince1970:1_800_000_000), op = UUID(), stopped = UUID(), pending = UUID(), profile = UUID()
+precondition(ledger.begin(id:op,now:now,model:"model-a",profile:profile))
+precondition(!ledger.begin(id:op,now:now,model:"model-a",profile:nil))
+precondition(ledger.begin(id:stopped,now:now,model:"model-a",profile:nil))
+precondition(ledger.begin(id:pending,now:now,model:"model-b",profile:nil))
+precondition(ledger.finish(id:op,outcome:.truncated,usage:["prompt_tokens":100,"completion_tokens":20,"reasoning_tokens":5],estimateUSD:0.123))
+precondition(!ledger.finish(id:op,outcome:.completed,usage:[:],estimateUSD:nil))
+precondition(ledger.finish(id:stopped,outcome:.stopped,usage:["total_tokens":10],estimateUSD:0.5))
+let totals = GoldgramOUFinanceLedger.totals(ledger.selected(.today,now:now))
+precondition(totals.requests == 3 && totals.finished == 1 && totals.truncated == 1 && totals.stopped == 1 && totals.unconfirmed == 1)
+precondition(totals.tokens == 120 && totals.knownTokens == 1 && totals.reasoning == 5 && totals.knownReasoning == 1 && totals.knownCost == 1 && totals.estimateUSD == 0.123)
+precondition(GoldgramOUFinanceLedger.decode(ledger.encode(),epoch:epoch) == ledger)
+precondition(GoldgramOUFinanceLedger.decode(ledger.encode(),epoch:UUID())?.entries.isEmpty == true)
+precondition(GoldgramOUFinanceLedger.decode(Data("broken".utf8),epoch:epoch) == nil)
+precondition(ledger.selected(.all,now:now.addingTimeInterval(-1)).isEmpty)
+let invalid = UUID(); precondition(ledger.begin(id:invalid,now:now,model:"m",profile:nil))
+precondition(ledger.finish(id:invalid,outcome:.completed,usage:["prompt_tokens":-1,"completion_tokens":2,"total_tokens":100_000_001],estimateUSD:Double.infinity))
+precondition(ledger.entries.last?.knownTotal == nil && ledger.entries.last?.estimateUSD == nil)
+var bounded = GoldgramOUFinanceLedger(epoch:UUID())
+for _ in 0...GoldgramOUFinanceLedger.maxRecords { precondition(bounded.begin(id:UUID(),now:now,model:"m",profile:nil)) }
+precondition(bounded.entries.count == 1024 && bounded.dropped == 1 && bounded.encode() != nil)
+var worst = GoldgramOUFinanceLedger(epoch:UUID())
+for _ in 0..<GoldgramOUFinanceLedger.maxRecords {
+    let id = UUID()
+    precondition(worst.begin(id:id,now:now,model:String(repeating:"/",count:160),profile:UUID()))
+    precondition(worst.finish(id:id,outcome:.completed,usage:["prompt_tokens":100_000_000,"completion_tokens":100_000_000,"total_tokens":100_000_000,"reasoning_tokens":100_000_000],estimateUSD:200_000_000_000_000))
+}
+precondition(worst.encode() != nil && GoldgramOUFinanceLedger.decode(worst.encode(),epoch:worst.epoch) == worst)
+print("OU finance ledger fixtures passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_finance+ou_finance_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-finance-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"ou-finance-test")],check=True)
+assert 'financeEpoch = nil' in ou_core
+assert 'GoldgramAI.OpenUncensored.finance.v1.' in s
+assert 'beginOUFinance(op,model:model.id,profile:scope.profile)' in ou_screen
+assert 'finishOUFinance(op,outcome:' in ou_screen
+assert 'gold.ai.usage' in ou_screen
+assert 'GoldgramOUFinanceScreen' in ou_screen and 'GoldgramOUFinanceScreen' not in native_route
+assert 'beginOUFinance' not in native_route and 'writeFinance' not in native_route

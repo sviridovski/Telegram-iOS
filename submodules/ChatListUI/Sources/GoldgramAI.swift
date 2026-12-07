@@ -1023,6 +1023,108 @@ enum GoldgramOUProtocol {
 }
 // END GOLDGRAM_OU_V1
 
+// BEGIN GOLDGRAM_OU_FINANCE_V1
+struct GoldgramOUFinanceLedger: Codable, Equatable {
+    enum Outcome: String, Codable { case started, completed, truncated, incomplete, stopped }
+    enum Period: Int, CaseIterable {
+        case today, week, month, all
+        var title: String {
+            switch self { case .today: return "Сегодня"; case .week: return "Неделя"; case .month: return "Месяц"; case .all: return "Всё" }
+        }
+        func includes(_ timestamp: Double, now: Date, calendar: Calendar) -> Bool {
+            let date = Date(timeIntervalSince1970:timestamp)
+            guard date <= now else { return false }
+            switch self {
+            case .today: return calendar.isDate(date,inSameDayAs:now)
+            case .week: return calendar.dateInterval(of:.weekOfYear,for:now)?.contains(date) == true
+            case .month: return calendar.dateInterval(of:.month,for:now)?.contains(date) == true
+            case .all: return true
+            }
+        }
+    }
+    struct Entry: Codable, Equatable {
+        let id: UUID
+        let timestamp: Double
+        let model: String
+        let profile: UUID?
+        var outcome: Outcome = .started
+        var prompt: Int?
+        var completion: Int?
+        var total: Int?
+        var reasoning: Int?
+        var estimateUSD: Double?
+        var valid: Bool {
+            timestamp.isFinite && timestamp > 0 && GoldgramOUProtocol.validID(model) &&
+            [prompt,completion,total,reasoning].allSatisfy { $0.map { (0...100_000_000).contains($0) } ?? true } &&
+            (estimateUSD.map { $0.isFinite && $0 >= 0 && $0 <= 200_000_000_000_000 && prompt != nil && completion != nil } ?? true) &&
+            ((outcome == .completed || outcome == .truncated) || (prompt == nil && completion == nil && total == nil && reasoning == nil && estimateUSD == nil))
+        }
+        var knownTotal: Int? { total ?? prompt.flatMap { p in completion.map { p + $0 } } }
+    }
+    struct Totals {
+        var requests = 0, finished = 0, truncated = 0, incomplete = 0, stopped = 0, unconfirmed = 0
+        var knownTokens = 0, knownCost = 0, knownReasoning = 0
+        var tokens: Int64 = 0, reasoning: Int64 = 0
+        var estimateUSD: Double = 0
+        mutating func add(_ entry: Entry) {
+            requests += 1
+            switch entry.outcome {
+            case .started: unconfirmed += 1
+            case .completed: finished += 1
+            case .truncated: finished += 1; truncated += 1
+            case .incomplete: incomplete += 1
+            case .stopped: stopped += 1
+            }
+            if let value = entry.knownTotal { knownTokens += 1; tokens += Int64(value) }
+            if let value = entry.reasoning { knownReasoning += 1; reasoning += Int64(value) }
+            if let value = entry.estimateUSD { knownCost += 1; estimateUSD += value }
+        }
+    }
+    static let maxRecords = 1024
+    static let maxBytes = 512 * 1024
+    var version = 1
+    let epoch: UUID
+    private(set) var entries: [Entry] = []
+    private(set) var dropped = 0
+    var valid: Bool {
+        version == 1 && dropped >= 0 && entries.count <= Self.maxRecords && Set(entries.map(\.id)).count == entries.count && entries.allSatisfy(\.valid)
+    }
+    static func decode(_ data: Data?, epoch: UUID) -> Self? {
+        guard let data else { return Self(epoch:epoch) }
+        guard data.count <= maxBytes, let ledger = try? JSONDecoder().decode(Self.self,from:data), ledger.valid else { return nil }
+        return ledger.epoch == epoch ? ledger : Self(epoch:epoch)
+    }
+    func encode() -> Data? {
+        let encoder = JSONEncoder(); encoder.outputFormatting = .withoutEscapingSlashes
+        guard valid, let data = try? encoder.encode(self), data.count <= Self.maxBytes else { return nil }
+        return data
+    }
+    mutating func begin(id: UUID, now: Date, model: String, profile: UUID?) -> Bool {
+        let entry = Entry(id:id,timestamp:now.timeIntervalSince1970,model:model,profile:profile)
+        guard entry.valid, !entries.contains(where: { $0.id == id }) else { return false }
+        if entries.count == Self.maxRecords { entries.removeFirst(); if dropped < Int.max { dropped += 1 } }
+        entries.append(entry); return true
+    }
+    mutating func finish(id: UUID, outcome: Outcome, usage: [String:Int], estimateUSD: Double?) -> Bool {
+        guard outcome != .started, let i = entries.firstIndex(where: { $0.id == id && $0.outcome == .started }) else { return false }
+        var entry = entries[i]; entry.outcome = outcome
+        if outcome == .completed || outcome == .truncated {
+            func count(_ key: String) -> Int? { usage[key].flatMap { (0...100_000_000).contains($0) ? $0 : nil } }
+            entry.prompt = count("prompt_tokens"); entry.completion = count("completion_tokens")
+            entry.total = count("total_tokens"); entry.reasoning = count("reasoning_tokens")
+            if let estimateUSD, entry.prompt != nil, entry.completion != nil, estimateUSD.isFinite, (0...200_000_000_000_000).contains(estimateUSD) { entry.estimateUSD = estimateUSD }
+        }
+        guard entry.valid else { return false }; entries[i] = entry; return true
+    }
+    func selected(_ period: Period, now: Date = Date(), calendar: Calendar = .current) -> [Entry] {
+        entries.filter { period.includes($0.timestamp,now:now,calendar:calendar) }
+    }
+    static func totals(_ entries: [Entry]) -> Totals {
+        entries.reduce(into:Totals()) { $0.add($1) }
+    }
+}
+// END GOLDGRAM_OU_FINANCE_V1
+
 // BEGIN GOLDGRAM_OU_CORE_V2
 // Native provider state only; no key, prompt, history, Telegram data or permission grants.
 struct GoldgramOUCore: Codable, Equatable {
@@ -1061,6 +1163,8 @@ struct GoldgramOUCore: Codable, Equatable {
         maySkipConfirmation(document:document) && !manualMemory && (!recalled || (personalContext && allowsPersonalRecallDirect))
     }
     var personalOutputTokens: Int?
+    // Rotated on credential invalidation; no key or key fingerprint in the usage ledger.
+    var financeEpoch: UUID?
     // Personal-only extension; legacy shared style and native Telegram limits remain unchanged.
     var personalLengthOverride: String?
     var effectivePersonalLength: String { personalLengthOverride ?? style.length }
@@ -1195,7 +1299,7 @@ struct GoldgramOUCore: Codable, Equatable {
     mutating func resetCredentialScope() {
         // Preserve the model preference, never reuse the previous key's balance or consent.
         catalogue = nil; balance = nil; catalogueAttempt = nil; balanceAttempt = nil
-        balanceDirty = false; directSend = false; profileApprovals = nil; personalRecallDirect = nil; personalContextBytes = nil; personalManualModels = nil; telegramOptions?.approval = nil
+        balanceDirty = false; directSend = false; profileApprovals = nil; personalRecallDirect = nil; personalContextBytes = nil; personalManualModels = nil; financeEpoch = nil; telegramOptions?.approval = nil
         telegramOptions?.clearReplyApprovals()
     }
     func maySkipConfirmation(document: Bool) -> Bool { directSend && !document }
@@ -2280,6 +2384,17 @@ struct GoldgramOULiveBook {
 struct GoldgramOUCoreStore {
     let account: String
     private var key: String { "GoldgramAI.OpenUncensored.core.v1." + account }
+    private var financeKey: String { "GoldgramAI.OpenUncensored.finance.v1." + account }
+    func financeLedger(epoch: UUID) -> GoldgramOUFinanceLedger? {
+        guard read().financeEpoch == epoch else { return nil }
+        return GoldgramOUFinanceLedger.decode(UserDefaults.standard.data(forKey:financeKey),epoch:epoch)
+    }
+    @discardableResult func writeFinance(_ ledger: GoldgramOUFinanceLedger) -> Bool {
+        guard read().financeEpoch == ledger.epoch, let data = ledger.encode() else { return false }
+        UserDefaults.standard.set(data,forKey:financeKey)
+        return UserDefaults.standard.data(forKey:financeKey) == data
+    }
+    func clearFinance() { UserDefaults.standard.removeObject(forKey:financeKey) }
     func read() -> GoldgramOUCore {
         var value = GoldgramOUCore.decode(UserDefaults.standard.data(forKey:key)) ?? GoldgramOUCore()
         // Read-only migration; the next normal settings/metadata save persists it.

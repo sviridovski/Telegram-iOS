@@ -3904,6 +3904,8 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private var models: [GoldgramOUProtocol.Model] { core.personalModels }
     private var pageIndex = GoldgramOUArchiveSearch.PageIndex()
     private var lastCatalogueReport: GoldgramOUProtocol.CatalogueReport?
+    private var pendingFinance: (id: UUID, epoch: UUID)?
+    private var financeWarning = ""
     private var lastPrepared: (model: String, estimate: GoldgramOUProtocol.RequestEstimate, pairs: Int, recalled: [Int], notes: Int)?
     private let contextDetail = UILabel()
     private let contextProgress = UIProgressView(progressViewStyle:.default)
@@ -3920,6 +3922,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private let chatButton = UIButton(type:.system)
     private let settingsButton = UIButton(type:.system)
     private let telegramButton = UIButton(type:.system)
+    private let financeButton = UIButton(type:.system)
     private var metadataBusy = false
     private var metadataFailure = ""
     private var balanceFailure = ""
@@ -4060,6 +4063,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         chatButton.addTarget(self,action:#selector(toggleChat),for:.touchUpInside)
         settingsButton.addTarget(self,action:#selector(openCoreSettings),for:.touchUpInside)
         telegramButton.addTarget(self,action:#selector(openTelegramSettings),for:.touchUpInside)
+        financeButton.addTarget(self,action:#selector(openOUFinance),for:.touchUpInside)
         func tile(_ button: UIButton, _ title: String, _ symbol: String) {
             button.backgroundColor = GoldgramOUAppearance.panel; button.layer.cornerRadius = 16
             if #available(iOS 15.0, *) {
@@ -4081,6 +4085,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         tile(settingsButton,"Настройки","slider.horizontal.3")
         tile(telegramButton,"Telegram · AI","paperplane")
         tile(keyButton,"API-ключ","key")
+        tile(financeButton,"Финансы OU","chart.bar")
         let subtitle = UILabel(); subtitle.text = "Goldgram · Personal AI"; subtitle.textColor = .secondaryLabel
         subtitle.font = .preferredFont(forTextStyle:.subheadline); subtitle.adjustsFontForContentSizeCategory = true
         let balanceHeading = UILabel(); balanceHeading.text = "Доступно · нажмите для обновления"; balanceHeading.font = .preferredFont(forTextStyle:.footnote); balanceHeading.textColor = .secondaryLabel; balanceHeading.numberOfLines = 0
@@ -4102,7 +4107,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         }
         let dashboard = UIStackView(arrangedSubviews:[subtitle,balanceCard,modelCard])
         dashboard.axis = .vertical; dashboard.spacing = 12; dashboard.translatesAutoresizingMaskIntoConstraints = false
-        let tiles = [chatButton,profilesButton,historyButton,telegramButton,refreshButton,keyButton,settingsButton]
+        let tiles = [chatButton,profilesButton,historyButton,telegramButton,financeButton,refreshButton,keyButton,settingsButton]
         let columns = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 1 : 2
         for offset in stride(from:0,to:tiles.count,by:columns) {
             let row = UIStackView(arrangedSubviews:Array(tiles[offset..<min(offset+columns,tiles.count)]))
@@ -4188,6 +4193,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         profileButton.isEnabled = ready && !busy && profileBook != nil
         profilesButton.isEnabled = ready && !busy && profileBook != nil
         chatButton.isEnabled = ready && !busy; settingsButton.isEnabled = ready && !busy; telegramButton.isEnabled = ready && !busy
+        financeButton.isEnabled = ready && !busy && hasKey && (expectedGrants.contains("gold.ai.usage") || expectedGrants.contains("gold.ai.balance"))
         let telegramTitle = "Telegram · "+(core.telegram.provider == "ou" ? "OU" : "DeepSeek")
         if #available(iOS 15.0, *), var configuration = telegramButton.configuration { configuration.title = telegramTitle; telegramButton.configuration = configuration }
         else { telegramButton.setTitle(telegramTitle,for:.normal) }
@@ -4222,6 +4228,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         let catalogState = GoldgramOUCore.fresh(core.catalogue?.updated,now:Date().timeIntervalSince1970,seconds:3600) ? "" : " · каталог требует обновления"
         status.text = reportText+catalogState+(metadataBusy ? "\nОбновление данных…" : "")+(metadataFailure.isEmpty ? "" : "\n"+metadataFailure)+(profileBook == nil ? "\nБиблиотека OU повреждена; не перезаписана." : "")
         if archiveCleanupWarning { status.text = (status.text ?? "")+"\nНе все старые файлы архива удалось удалить. Повторите сохранение для очистки." }
+        if !financeWarning.isEmpty { status.text = (status.text ?? "")+"\n"+financeWarning }
         if dialogBook == nil { status.text = (status.text ?? "")+"\nИстория OU не читается. Исходные данные сохранены." }
         else if showingChat {
             let dialogTitle = dialogBook?.current?.title ?? "Новый диалог"
@@ -4404,6 +4411,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         recallWork?.cancel()
         guard token != nil else { return }
         if metadataBusy { release(); render(); return }
+        if let op = token { finishOUFinance(op,outcome:.stopped,usage:[:],estimate:nil) }
         if !pendingQuestion.isEmpty { question.text = pendingQuestion; core.balanceDirty = true; saveCore() }
         partial = ""; pendingQuestion = ""; release(); reportText = "Остановлено. Частичный ответ не добавлен."; render()
     }
@@ -4416,7 +4424,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     @objc private func editKey() {
         if metadataBusy { release() }
         guard token == nil, valid() else { return }
-        let alert = UIAlertController(title:"API-ключ OpenUncensored",message:"Формат ou-cus_. Ключ хранится только в Keychain этого устройства.",preferredStyle:.alert)
+        let alert = UIAlertController(title:"API-ключ OpenUncensored",message:"Формат ou-cus_. Ключ хранится только в Keychain этого устройства. Замена или удаление сбрасывает локальную статистику OU текущего ключа; история диалогов сохраняется.",preferredStyle:.alert)
         alert.addTextField { field in field.placeholder = "ou-cus_…"; field.isSecureTextEntry = true; field.autocorrectionType = .no; field.autocapitalizationType = .none }
         alert.addAction(UIAlertAction(title:"Сохранить",style:.default) { [weak self,weak alert] _ in
             guard let self, self.valid(), let key = alert?.textFields?.first?.text?.trimmingCharacters(in:.whitespacesAndNewlines) else { return }
@@ -4441,7 +4449,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         guard coreStore.write(next) else { reportText = "Не удалось очистить состояние прежнего ключа"; render(); return false }
         core = next; pageIndex = GoldgramOUArchiveSearch.PageIndex(); lastPrepared = nil; lastCatalogueReport = nil; return true
     }
-    private func resetProvider() { pageIndex = GoldgramOUArchiveSearch.PageIndex(); lastPrepared = nil; lastCatalogueReport = nil; core.resetCredentialScope(); saveCore(); partial = ""; pendingQuestion = ""; question.text = ""; metadataFailure = ""; balanceFailure = ""; balanceRefreshEpoch = UUID() }
+    private func resetProvider() { coreStore.clearFinance(); pendingFinance = nil; financeWarning = ""; pageIndex = GoldgramOUArchiveSearch.PageIndex(); lastPrepared = nil; lastCatalogueReport = nil; core.resetCredentialScope(); saveCore(); partial = ""; pendingQuestion = ""; question.text = ""; metadataFailure = ""; balanceFailure = ""; balanceRefreshEpoch = UUID() }
     @objc private func clearChat() {
         if metadataBusy { release() }
         guard token == nil, valid(), dialogBook != nil, detachDialog() else { render(); return }
@@ -5597,6 +5605,50 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         }
         alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
     }
+    // Record a local attempt once, only under the current usage grant and credential epoch.
+    private func beginOUFinance(_ op: UUID, model: String, profile: UUID?) {
+        guard currentRecord()?.grants.contains("gold.ai.usage") == true else { return }
+        var state = coreStore.read()
+        if state.financeEpoch == nil {
+            state.financeEpoch = UUID()
+            guard coreStore.write(state) else { financeWarning = "Не удалось создать журнал OU; статистика неполна."; return }
+            core = state
+        }
+        guard let epoch = state.financeEpoch, var ledger = coreStore.financeLedger(epoch:epoch),
+              ledger.begin(id:op,now:Date(),model:model,profile:profile), coreStore.writeFinance(ledger) else {
+            financeWarning = "Журнал OU недоступен; запрос не учтён. Диалоги не изменены."; return
+        }
+        pendingFinance = (op,epoch)
+    }
+    private func finishOUFinance(_ op: UUID,outcome: GoldgramOUFinanceLedger.Outcome,usage: [String:Int],estimate: Double?) {
+        guard let pending = pendingFinance, pending.id == op else { return }
+        pendingFinance = nil
+        guard currentRecord()?.grants.contains("gold.ai.usage") == true, coreStore.read().financeEpoch == pending.epoch else { return }
+        guard var ledger = coreStore.financeLedger(epoch:pending.epoch),
+              ledger.finish(id:op,outcome:outcome,usage:usage,estimateUSD:estimate), coreStore.writeFinance(ledger) else {
+            financeWarning = "Не удалось завершить запись статистики OU; списание неизвестно."; return
+        }
+    }
+    @objc private func openOUFinance() {
+        if metadataBusy { release() }
+        guard token == nil, recallWork == nil, valid(), let key = credential.read(), let record = currentRecord() else { return }
+        let canUsage = record.grants.contains("gold.ai.usage"), canBalance = record.grants.contains("gold.ai.balance")
+        guard canUsage || canBalance else { return }
+        let epoch = coreStore.read().financeEpoch
+        let screen = GoldgramOUFinanceScreen(canUsage:canUsage,canBalance:canBalance,snapshot:{ [weak self] in
+            guard let self, UIApplication.shared.applicationState == .active, self.credential.read() == key,
+                  self.navigationController?.viewControllers.contains(where:{ $0 === self }) == true,
+                  let current = self.currentRecord(), (!canUsage || current.grants.contains("gold.ai.usage")),
+                  (!canBalance || current.grants.contains("gold.ai.balance")) else { return nil }
+            let state = self.coreStore.read()
+            guard state.financeEpoch == epoch else { return nil }
+            let ledger = canUsage ? (epoch == nil ? GoldgramOUFinanceLedger(epoch:UUID()) : epoch.flatMap { self.coreStore.financeLedger(epoch:$0) }) : nil
+            let profiles = GoldgramOUProfiles.read(current.ouProfileData)?.entries ?? []
+            let names = canUsage ? Dictionary(uniqueKeysWithValues:profiles.map { ($0.id.uuidString,$0.title) }) : [:]
+            return .init(ledger:ledger,balance:canBalance ? state.balance : nil,balanceFresh:state.balanceFresh(now:Date().timeIntervalSince1970),profiles:names,warning:canUsage ? self.financeWarning : "")
+        })
+        navigationController?.pushViewController(screen,animated:true)
+    }
     private func stream(key: String, model: GoldgramOUProtocol.Model, body: Data, text: String, digest: GoldgramOUPagedArchive.Digest?, recalledOrdinals: [Int] = []) {
         guard let scope, compatibleDialog, let url = URL(string:GoldgramOUProtocol.completionURL), let op = start() else { return }
         let expectedProfileData = profileData, expectedDialogData = dialogData
@@ -5620,6 +5672,10 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         },result:{ [weak self] value,error in
             guard let self, self.token == op else { return }
             guard self.valid(), self.credential.read() == key, self.scope == scope, self.profileData == expectedProfileData, self.dialogData == expectedDialogData, let record = self.currentRecord(), record.ouProfileData == expectedProfileData, record.ouDialogData == expectedDialogData else { self.cancel(); return }
+            let done = value?.done == true
+            let usage = done ? (value?.usage ?? [:]) : [:]
+            let outcome: GoldgramOUFinanceLedger.Outcome = done ? (value?.reason == "length" ? .truncated : .completed) : .incomplete
+            self.finishOUFinance(op,outcome:outcome,usage:usage,estimate:GoldgramOUProtocol.listEstimate(model,usage:usage))
             var unsavedAnswer: String?
             if let value, value.done, !value.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
                 if let next = self.dialogBook?.appending(scope:scope,question:text,answer:value.text,now:Date(),truncated:value.reason == "length",preparedDigest:digest), self.persistDialogs(next) {
@@ -5645,12 +5701,136 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         })
         let streamingConfig = config(); streamingConfig.timeoutIntervalForRequest = extended ? 300 : 180; streamingConfig.timeoutIntervalForResource = extended ? 1200 : 600
         let session = URLSession(configuration:streamingConfig,delegate:transport,delegateQueue:nil); self.session = session
-        render(); session.dataTask(with:request).resume()
+        let task = session.dataTask(with:request)
+        beginOUFinance(op,model:model.id,profile:scope.profile)
+        render()
+        guard token == op, valid(), credential.read() == key, self.scope == scope, profileData == expectedProfileData, dialogData == expectedDialogData else {
+            task.cancel(); if token == op { cancel() }; return
+        }
+        task.resume()
     }
 }
 
 // Separate OU settings: native grouped layout matching Personal AI, no DeepSeek state.
 // Separate Telegram routing settings. Personal-chat consent is never inherited.
+@MainActor
+private final class GoldgramOUFinanceScreen: UITableViewController {
+    struct Snapshot {
+        let ledger: GoldgramOUFinanceLedger?
+        let balance: GoldgramOUCore.Balance?
+        let balanceFresh: Bool
+        let profiles: [String:String]
+        let warning: String
+    }
+    private let canUsage: Bool
+    private let canBalance: Bool
+    private let snapshot: () -> Snapshot?
+    private var period = GoldgramOUFinanceLedger.Period.today
+    private var sections: [(title:String,rows:[(String,String)])] = []
+    private let periods = UISegmentedControl(items:GoldgramOUFinanceLedger.Period.allCases.map(\.title))
+    init(canUsage: Bool,canBalance: Bool,snapshot: @escaping () -> Snapshot?) {
+        self.canUsage = canUsage; self.canBalance = canBalance; self.snapshot = snapshot
+        super.init(style:.insetGrouped)
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func viewDidLoad() {
+        super.viewDidLoad(); title = "Финансовый центр OU"
+        view.tintColor = GoldgramOUAppearance.accent; tableView.backgroundColor = GoldgramOUAppearance.canvas
+        tableView.rowHeight = UITableView.automaticDimension; tableView.estimatedRowHeight = 72
+        if canUsage {
+            let header = UIView(frame:CGRect(x:0,y:0,width:tableView.bounds.width,height:52))
+            periods.selectedSegmentIndex = period.rawValue; periods.translatesAutoresizingMaskIntoConstraints = false
+            periods.addTarget(self,action:#selector(changePeriod),for:.valueChanged)
+            header.addSubview(periods)
+            NSLayoutConstraint.activate([periods.leadingAnchor.constraint(equalTo:header.leadingAnchor,constant:16),periods.trailingAnchor.constraint(equalTo:header.trailingAnchor,constant:-16),periods.centerYAnchor.constraint(equalTo:header.centerYAnchor)])
+            tableView.tableHeaderView = header
+        }
+        NotificationCenter.default.addObserver(self,selector:#selector(refreshFinance),name:.goldgramPluginsChanged,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(refreshFinance),name:UIApplication.didBecomeActiveNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(refreshFinance),name:UIApplication.didEnterBackgroundNotification,object:nil)
+        refreshFinance()
+    }
+    deinit { NotificationCenter.default.removeObserver(self) }
+    override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); refreshFinance() }
+    @objc private func changePeriod() {
+        guard let next = GoldgramOUFinanceLedger.Period(rawValue:periods.selectedSegmentIndex) else { return }
+        period = next; refreshFinance()
+    }
+    private func usd(_ value: Double) -> String { String(format:"$%.6f",value) }
+    private func summary(_ entries: [GoldgramOUFinanceLedger.Entry]) -> String {
+        let t = GoldgramOUFinanceLedger.totals(entries)
+        let cost = t.knownCost == 0 ? "неизвестна" : usd(t.estimateUSD)
+        let tokens = t.knownTokens == 0 ? "нет данных" : String(t.tokens)
+        return "\(t.requests) попыток · токены \(tokens) (\(t.knownTokens)/\(t.requests)) · оценка \(cost) (\(t.knownCost)/\(t.requests))"
+    }
+    @objc private func refreshFinance() {
+        sections = []
+        guard let state = snapshot() else {
+            periods.isEnabled = false
+            sections = [("Доступ", [("Статистика скрыта","Аккаунт, ключ или разрешения изменились либо приложение неактивно.")])]
+            tableView.reloadData(); return
+        }
+        periods.isEnabled = true
+        if canBalance {
+            let details: [(String,String)]
+            if let balance = state.balance {
+                let stamp = DateFormatter.localizedString(from:Date(timeIntervalSince1970:balance.updated),dateStyle:.short,timeStyle:.short)
+                details = [("Доступный баланс",usd(balance.usd)),("Получено от API",stamp+(state.balanceFresh ? "" : " · требует обновления"))]
+            } else { details = [("Баланс","Не получен. Обновите на главном экране OU.")] }
+            sections.append(("Баланс провайдера",details))
+        }
+        if canUsage {
+            if let ledger = state.ledger {
+                let rows = ledger.selected(period), totals = GoldgramOUFinanceLedger.totals(rows)
+                let cost = totals.knownCost == 0 ? "Нет данных" : usd(totals.estimateUSD)
+                let tokens = totals.knownTokens == 0 ? "Нет данных" : String(totals.tokens)
+                let reason = totals.knownReasoning == 0 ? "Нет данных" : String(totals.reasoning)
+                sections.append(("Личный чат · "+period.title,[
+                    ("Попытки отправки",String(totals.requests)+" · не подтверждённое число запросов у провайдера"),
+                    ("Завершено",String(totals.finished)+" · из них по лимиту "+String(totals.truncated)),
+                    ("Не завершено","Ошибки \(totals.incomplete) · стоп \(totals.stopped) · без финального статуса \(totals.unconfirmed)"),
+                    ("Токены API",tokens+" · есть данные у \(totals.knownTokens)/\(totals.requests)"),
+                    ("Токены рассуждений",reason+" · часть токенов ответа; отдельно не прибавляются"),
+                    ("Оценка стоимости",cost+" · по каталогу для \(totals.knownCost)/\(totals.requests), не фактические списания"),
+                    ("Без оценки стоимости",String(totals.requests-totals.knownCost)+" попыток · неизвестная стоимость не равна нулю")
+                ]))
+                let modelGroups = Dictionary(grouping:rows,by:{ $0.model }).sorted { lhs,rhs in lhs.value.count == rhs.value.count ? lhs.key < rhs.key : lhs.value.count > rhs.value.count }
+                let profileGroups = Dictionary(grouping:rows,by:{ $0.profile?.uuidString ?? "" }).sorted { lhs,rhs in lhs.value.count == rhs.value.count ? lhs.key < rhs.key : lhs.value.count > rhs.value.count }
+                func grouped(_ groups: [(key:String,value:[GoldgramOUFinanceLedger.Entry])],name:(String)->String) -> [(String,String)] {
+                    var items = groups.prefix(50).map { (name($0.key),summary($0.value)) }
+                    if groups.count > 50 { items.append(("Остальные",summary(groups.dropFirst(50).flatMap { $0.value }))) }
+                    return items.isEmpty ? [("Нет записей","Статистика появится после новых ручных запросов OU.")] : items
+                }
+                sections.append(("По моделям",grouped(modelGroups,name:{ $0 })))
+                sections.append(("По профилям",grouped(profileGroups,name:{ $0.isEmpty ? "Без профиля" : (state.profiles[$0] ?? "Удалённый профиль") })))
+                let retained = "\(ledger.entries.count) из \(GoldgramOUFinanceLedger.maxRecords) · удалено по лимиту \(ledger.dropped)"
+                sections.append(("О журнале",[
+                    ("Локальное покрытие",retained),
+                    ("Периоды","Календарные день, неделя и месяц устройства; «Всё» — только сохранённые записи."),
+                    ("Ограничения","Только личный чат после установки этой версии. Без Telegram, DeepSeek и других клиентов. Баланс API может учитывать другие расходы. Ключ, тексты и промпты не записываются."),
+                    ("Стоимость","Оценка по цене каталога на момент запроса и финальным данным usage, без скидок кэша. Неполные попытки могут быть платными.")
+                ]))
+            } else { sections.append(("Журнал OU",[("Не читается","Данные не перезаписаны. Статистика недоступна.")])) }
+            if !state.warning.isEmpty { sections.append(("Предупреждение",[("Неполная статистика",state.warning)])) }
+        }
+        tableView.reloadData()
+    }
+    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+    override func tableView(_ tableView: UITableView,numberOfRowsInSection section: Int) -> Int { sections[section].rows.count }
+    override func tableView(_ tableView: UITableView,titleForHeaderInSection section: Int) -> String? { sections[section].title }
+    override func tableView(_ tableView: UITableView,cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style:.subtitle,reuseIdentifier:nil)
+        let item = sections[indexPath.section].rows[indexPath.row]
+        cell.backgroundColor = GoldgramOUAppearance.panel; cell.selectionStyle = .none
+        cell.textLabel?.text = item.0; cell.detailTextLabel?.text = item.1
+        cell.textLabel?.numberOfLines = 0; cell.detailTextLabel?.numberOfLines = 0
+        cell.textLabel?.font = .preferredFont(forTextStyle:.body); cell.detailTextLabel?.font = .preferredFont(forTextStyle:.footnote)
+        cell.textLabel?.adjustsFontForContentSizeCategory = true; cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
+        cell.detailTextLabel?.textColor = .secondaryLabel
+        return cell
+    }
+}
+
 private final class GoldgramOUArchiveTurnScreen: UIViewController {
     private let turn: GoldgramOUDialogs.Turn
     private let scopeValid: () -> Bool
