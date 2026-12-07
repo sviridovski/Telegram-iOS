@@ -1277,6 +1277,29 @@ for (length,target) in [("short","20–60"),("medium","100–200"),("long","350�
 }
 let defaultPersonal = GoldgramOUProtocol.payload(model:"text-1",history:[],question:"Q",adaptive:true)!
 precondition(String(data:defaultPersonal,encoding:.utf8)!.contains("100–200"))
+let meta = #"{"object":"list","data":[{"id":"large","name":"Large model","base_model":"base/model","modality":"text","context_length":1048576,"max_output_tokens":8192,"available":true,"providers":[{"name":"a"}],"input_modalities":["text","image"]},{"id":"bad","modality":"text","context_length":true},{"id":"offline","modality":"text","available":false},{"id":"img","modality":"image"}]}"#
+let report = GoldgramOUProtocol.catalogueReport(Data(meta.utf8))!
+precondition(report.total == 4 && report.rejected == 2 && report.models.count == 2)
+let large = report.models.first(where:{$0.id == "large"})!
+precondition(large.contextLength == 1048576 && large.maxOutput == 8192 && large.providerCount == 1 && large.imageInput == true && large.baseModel == "base/model")
+precondition(report.models.first(where:{$0.id == "bad"})!.contextLength == nil)
+precondition(report.models.sorted(by:GoldgramOUProtocol.catalogueOrder).first?.id == "large")
+precondition(GoldgramOUProtocol.modelIDURL("../bad") == nil && GoldgramOUProtocol.modelIDURL("a/b")?.contains("%2F") == true)
+let largePlan = GoldgramOUProtocol.contextPlan(model:large,fresh:true,requestedBytes:512000,output:16384)
+precondition(largePlan.textBytes == 512000 && largePlan.outputTokens == 8192 && largePlan.expanded)
+precondition(GoldgramOUProtocol.contextPlan(model:large,fresh:false,requestedBytes:512000,output:16384).textBytes == 28000)
+precondition(GoldgramOUProtocol.contextPlan(model:nil,fresh:true,requestedBytes:512000,output:16384).textBytes == 28000)
+var small = large; small.contextLength = 8192
+let smallPlan = GoldgramOUProtocol.contextPlan(model:small,fresh:true,requestedBytes:512000,output:16384)
+precondition(smallPlan.outputTokens == 4096 && smallPlan.inputLimit == 3840 && !smallPlan.expanded)
+let longHistory = Array(repeating:[["role":"user","content":String(repeating:"я",count:1000)],["role":"assistant","content":String(repeating:"x",count:1000)]],count:40).flatMap{$0}
+let bigBody = GoldgramOUProtocol.payload(model:"large",history:longHistory,question:"Q",adaptive:true,personalPlan:largePlan)!
+let bigEstimate = GoldgramOUProtocol.requestEstimate(bigBody,model:large)!
+precondition(bigBody.count > 48000 && bigEstimate.input > 28000 && bigEstimate.output == 8192)
+let smallBody = GoldgramOUProtocol.payload(model:"large",history:longHistory,question:"Q",adaptive:true,personalPlan:smallPlan)!
+precondition(GoldgramOUProtocol.requestEstimate(smallBody,model:small)!.input <= smallPlan.inputLimit!)
+precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:String(repeating:"я",count:2000),adaptive:true,personalPlan:smallPlan) == nil)
+precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:"Q",personalPlan:largePlan) == nil)
 print("OpenUncensored API fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1415,6 +1438,15 @@ recallConsent.setPersonalContext(false)
 precondition(!recallConsent.maySendPersonal(document:false,manualMemory:false,recalled:true))
 recallConsent.setPersonalContext(true); recallConsent.resetCredentialScope()
 precondition(!recallConsent.allowsPersonalRecallDirect)
+var manualCore = GoldgramOUCore()
+precondition(manualCore.saveManualModel(.init(id:"ergo-uncensored",input:nil,output:nil),checked:nil))
+precondition(manualCore.personalModels.count == 1 && manualCore.isManualPersonal("ergo-uncensored") && !manualCore.selectedAvailable)
+manualCore.selectedModel = "ergo-uncensored"; manualCore.personalContextBytes = 512000
+precondition(!manualCore.selectedAvailable && manualCore.personalPlan(for:"ergo-uncensored").textBytes == 28000)
+precondition(GoldgramOUCore.decode(manualCore.encode())?.personalContextBytes == 512000)
+precondition(!manualCore.saveManualModel(.init(id:"../bad",input:nil,output:nil),checked:nil))
+manualCore.resetCredentialScope()
+precondition(manualCore.personalModels.isEmpty && manualCore.personalContextBytes == nil)
 print("OpenUncensored core v2 functional fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1621,7 +1653,7 @@ assert "self.persistDialogs(next)" in ou_screen and "guard detachDialog()" in ou
 assert "history.append" not in ou_screen and "Ответ не сохранён" in ou_screen
 
 # OU 2.2b: 60 context pairs, bounded JSON, native rich chat and opt-in styled choices.
-assert "static let maxContextPairs = 60" in ou and "messages.removeFirst(2)" in ou
+assert "static let maxContextPairs = 60" in ou and "Array(history.dropFirst(first))" in ou
 assert "func upgradeContext()" in ou_core and "if value > contextLimit" in ou_core
 assert "GoldgramPersonalRichText.render(row.text)" in ou_screen and "UITableViewDataSource, UITableViewDelegate" in ou_screen
 assert "ouStyle:true" in ou_screen and "GoldgramOUAppearance.editor" in ou_screen
@@ -1634,7 +1666,7 @@ assert "func setStyle(" in ou_core and "responseStyle == nil" in ou_core
 assert "style:core.responseStyle" in ou_screen and "core.style.partial" in ou_screen
 assert "private final class GoldgramOUPreferencesScreen:" in ou_screen and "GoldgramOUPreferencesScreen(core:initial" in ou_screen
 assert "next.setPersonalContext(enabled)" in ou_screen and "self.credential.read() == expectedKey" in ou_screen
-assert "if onSave(style,enabled,interval,auto,output,recallDirect)" in ou_screen
+assert "if onSave(style,enabled,interval,auto,output,recallDirect,contextBytes)" in ou_screen
 assert "scopeValid:" in ou_screen and "showArchivePages()" in ou_screen
 assert "Шаблон вставлен. Отправьте вручную." in ou_screen and "self.question.text = text" in ou_screen
 assert 'input["responseStyle"]' not in plugins and 'input["ouDialogData"]' not in plugins
@@ -1673,7 +1705,7 @@ assert 'question.text = draft' in ou_fork_ui and 'sendOrStop' not in ou_fork_ui 
 assert 'struct GoldgramOUMemory: Codable, Equatable' in ou
 assert 'guard memory == nil || task == nil' in ou and 'notes.filter(\.included)' in ou
 assert 'var memory: GoldgramOUMemory?' in ou_dialogs and 'func settingMemory(' in ou_dialogs
-assert 'memory:memory,adaptive:true,personalOutputTokens:core.personalOutputTokens)' in ou_screen and 'if core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen
+assert 'memory:memory,adaptive:true,personalOutputTokens:core.personalOutputTokens,personalPlan:plan)' in ou_screen and 'if core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen
 assert 'GoldgramPersonalMemoryScreen(memory:editorMemory,ouStyle:true' in ou_screen
 ou_mem_ui = ou_screen.split('    @objc private func openOUMemory()',1)[1].split('    @objc private func openCoreSettings()',1)[0]
 assert 'record.ouDialogData == expected' in ou_mem_ui and 'record.ouProfileData == expectedProfile' in ou_mem_ui
@@ -1861,6 +1893,12 @@ precondition(escapedBody.count <= 48000)
 
 let adaptiveRecall = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q10",recent:100,adaptive:true)
 precondition(adaptiveRecall.contains(where:{$0.ordinal == 11}) && adaptiveRecall.allSatisfy({$0.ordinal <= 60}))
+let pageIndex = GoldgramOUArchiveSearch.PageIndex()
+let indexedFirst = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q42",recent:0,adaptive:true,index:pageIndex)
+let indexedSecond = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q42",recent:0,adaptive:true,index:pageIndex)
+precondition(indexedFirst.map(\.ordinal) == indexedSecond.map(\.ordinal))
+let indexedMiss = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"unfindableterm",recent:0,adaptive:true,index:pageIndex)
+precondition(indexedMiss.isEmpty)
 let allOld = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q10",recent:0,adaptive:true)
 precondition(allOld.count > 4 && allOld.reduce(0,{$0+$1.bytes+GoldgramOUArchiveSearch.adaptivePairOverhead}) <= GoldgramOUArchiveSearch.recallMaxBytes)
 
@@ -2100,7 +2138,7 @@ assert 'request.memoryCount == 0' in plugins
 assert 'replyKind:draftKind,writable:' in native_route
 
 # OU 3.0b2: bounded long-term recall and exact preview; no second paid request.
-assert 'GoldgramOUArchiveSearch.recall(archive:archive,refs:refs,question:text,recent:recent.count/2,cancellation:work,adaptive:true,digest:digest)' in ou_screen
+assert 'GoldgramOUArchiveSearch.recall(archive:archive,refs:refs,question:text,recent:recent.count/2,cancellation:work,adaptive:true,digest:digest,index:index,byteLimit:plan.expanded ? min(64000,plan.textBytes/4) : 8000)' in ou_screen
 assert 'self.recallWork === work' in ou_screen and 'self.archiveSearchEpoch == epoch' in ou_screen
 assert 'if core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen
 assert 'Найденные старые пары, которые войдут в этот запрос:' in ou_screen
@@ -2123,6 +2161,12 @@ assert 'GoldgramOUArchiveSearch.adaptiveRecent' not in native_route
 # OU 3.0c1: independent large personal output, explicit truncation and local extractive memory.
 assert 'personalOutputLimits = [4096,8192,16384]' in ou
 assert 'personalOutputTokens: Int?' in ou_core
+assert 'personalContextBytes: Int?' in ou_core and 'personalManualModels' in ou_core
+assert 'Диагностика каталога' in ou_screen and 'Добавить / проверить ID модели' in ou_screen
+assert 'core.isManualPersonal(selected)' in ou_screen and '&& !manual' in ou_screen
+assert 'contextProgress.progress' in ou_screen and 'personalPlan:plan' in ou_screen
+assert 'class PageIndex' in ou_search and 'index.mightMatch(ref,words:words)' in ou_search
+assert 'personalManualModels' not in native_route and 'personalPlan:' not in native_route
 assert 'largeResponse:true,update:' in ou_screen
 assert 'truncated:value.reason == "length",preparedDigest:digest' in ou_screen
 assert 'Продолжить незавершённый ответ' in ou_screen

@@ -725,10 +725,133 @@ enum GoldgramOUProtocol {
     static let modelsURL = "https://api.openuncensored.com/v1/models?available=true"
     static let creditsURL = "https://api.openuncensored.com/v1/credits"
     static let completionURL = "https://api.openuncensored.com/v1/chat/completions"
+    static let allModelsURL = "https://api.openuncensored.com/v1/models"
+    static let personalContextBudgets = [28000,128000,256000,512000]
+    static let maxPersonalContextBytes = 512000
     struct Model: Codable, Equatable {
         let id: String
         let input: Double?
         let output: Double?
+        var name: String? = nil
+        var baseModel: String? = nil
+        var contextLength: Int? = nil
+        var maxOutput: Int? = nil
+        var providerCount: Int? = nil
+        var imageInput: Bool? = nil
+        var preview: Bool? = nil
+        var releaseDate: String? = nil
+        var knowledgeCutoff: String? = nil
+        var available: Bool? = nil
+        var title: String { name ?? id }
+        var contextLabel: String { contextLength.map { String($0)+" ток." } ?? "неизвестен" }
+        var valid: Bool {
+            GoldgramOUProtocol.validID(id) &&
+            [name,baseModel,releaseDate,knowledgeCutoff].allSatisfy { $0.map { GoldgramOUProtocol.metadataText($0) == $0 } ?? true } &&
+            (contextLength.map { (1024...100_000_000).contains($0) } ?? true) &&
+            (maxOutput.map { (1...100_000_000).contains($0) } ?? true) &&
+            (providerCount.map { (0...1024).contains($0) } ?? true) &&
+            [input,output].allSatisfy { $0.map { $0.isFinite && $0 >= 0 && $0 <= 1_000_000 } ?? true }
+        }
+    }
+    static func metadataText(_ raw: Any?) -> String? {
+        guard let value = raw as? String, !value.isEmpty, value.utf8.count <= 256,
+              !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
+        return value
+    }
+    private static func metadataInt(_ raw: Any?, range: ClosedRange<Int>) -> Int? {
+        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.isFinite, number.doubleValue.rounded() == number.doubleValue,
+              number.doubleValue >= Double(range.lowerBound), number.doubleValue <= Double(range.upperBound) else { return nil }
+        return number.intValue
+    }
+    private static func metadataBool(_ raw: Any?) -> Bool? {
+        guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+    static func modelIDURL(_ id: String) -> String? {
+        guard validID(id), !id.split(separator:"/",omittingEmptySubsequences:false).contains(where:{ $0.isEmpty || $0 == "." || $0 == ".." }),
+              let segment = id.addingPercentEncoding(withAllowedCharacters:CharacterSet.alphanumerics.union(CharacterSet(charactersIn:"-_.:"))) else { return nil }
+        return allModelsURL+"/"+segment
+    }
+    static func modelMetadata(_ row: [String:Any]) -> Model? {
+        guard let id = row["id"] as? String, validID(id), row["modality"] as? String == "text" else { return nil }
+        let price = row["pricing"] as? [String:Any]
+        var model = Model(id:id,input:amount(price?["prompt"]),output:amount(price?["completion"]))
+        model.name = metadataText(row["name"])
+        model.baseModel = metadataText(row["base_model"])
+        model.contextLength = metadataInt(row["context_length"],range:1024...100_000_000)
+        model.maxOutput = metadataInt(row["max_output_tokens"],range:1...100_000_000)
+        if let providers = row["providers"] as? [[String:Any]], providers.count <= 1024 { model.providerCount = providers.count }
+        model.imageInput = metadataBool(row["image_input"])
+        if model.imageInput == nil, let inputs = row["input_modalities"] as? [String], !inputs.isEmpty, inputs.count <= 16 { model.imageInput = inputs.contains("image") }
+        model.preview = metadataBool(row["preview"])
+        model.releaseDate = metadataText(row["release_date"])
+        model.knowledgeCutoff = metadataText(row["knowledge_cutoff"])
+        model.available = metadataBool(row["available"])
+        return model.valid ? model : nil
+    }
+    struct CatalogueReport {
+        let models: [Model]
+        let total: Int
+        let excluded: [String]
+        let rejected: Int
+    }
+    static func catalogueReport(_ data: Data) -> CatalogueReport? {
+        guard data.count <= 2 * 1024 * 1024, let root = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              root["object"] as? String == "list", let rows = root["data"] as? [[String:Any]], rows.count <= 1024 else { return nil }
+        var result: [Model] = [], seen = Set<String>(), excluded: [String] = [], rejected = 0
+        for row in rows {
+            let id = (row["id"] as? String).flatMap { validID($0) ? $0 : nil }
+            let reason: String?
+            if row["available"] != nil && metadataBool(row["available"]) != true { reason = metadataBool(row["available"]) == false ? "недоступна" : "неизвестный available" }
+            else if row["modality"] as? String != "text" { reason = "не text / modality отсутствует" }
+            else if id == nil { reason = "некорректный ID" }
+            else if let id, !seen.insert(id).inserted { reason = "дубликат" }
+            else if let model = modelMetadata(row) { result.append(model); reason = nil }
+            else { reason = "некорректные данные" }
+            if let reason {
+                rejected += 1
+                if excluded.count < 64 { excluded.append((id ?? "без ID")+" · "+reason) }
+            }
+        }
+        return .init(models:result.sorted { $0.id < $1.id },total:rows.count,excluded:excluded,rejected:rejected)
+    }
+    static func catalogueOrder(_ lhs: Model,_ rhs: Model) -> Bool {
+        let a = lhs.contextLength ?? 0, b = rhs.contextLength ?? 0
+        return a == b ? (lhs.title == rhs.title ? lhs.id < rhs.id : lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending) : a > b
+    }
+    struct ContextPlan: Equatable, Sendable {
+        let window: Int?
+        let textBytes: Int
+        let jsonBytes: Int
+        let inputLimit: Int?
+        let outputTokens: Int
+        var expanded: Bool { textBytes > 28000 }
+    }
+    static func contextPlan(model: Model?, fresh: Bool, requestedBytes: Int, output: Int) -> ContextPlan {
+        let window = model?.contextLength
+        let maxOutput = model?.maxOutput ?? output
+        let reserve = max(1,min(output,maxOutput,window.map { max(1,$0/2) } ?? output))
+        let inputLimit = window.map { max(0,$0-reserve-256) }
+        let requested = personalContextBudgets.contains(requestedBytes) ? requestedBytes : 28000
+        let allowed = fresh && window != nil ? requested : min(requested,28000)
+        let bytes = max(0,min(allowed,inputLimit ?? allowed))
+        return .init(window:window,textBytes:bytes,jsonBytes:bytes > 28000 ? bytes*2+20000 : 48000,inputLimit:inputLimit,outputTokens:reserve)
+    }
+    // UTF-8 bytes + message framing is deliberately conservative, not a tokenizer.
+    static func inputEstimate(_ messages: [[String:String]]) -> Int {
+        messages.reduce(64) { $0 + ($1["content"] ?? "").utf8.count + 16 }
+    }
+    struct RequestEstimate {
+        let input: Int
+        let output: Int
+        let cost: Double?
+    }
+    static func requestEstimate(_ body: Data, model: Model) -> RequestEstimate? {
+        guard let json = try? JSONSerialization.jsonObject(with:body) as? [String:Any],
+              let rows = json["messages"] as? [[String:String]], let output = json["max_tokens"] as? Int else { return nil }
+        let input = inputEstimate(rows)
+        return .init(input:input,output:output,cost:listEstimate(model,usage:["prompt_tokens":input,"completion_tokens":output]))
     }
     static func validKey(_ key: String) -> Bool {
         key.hasPrefix("ou-cus_") && key.utf8.count > 7 && key.utf8.count <= 512 &&
@@ -746,17 +869,9 @@ enum GoldgramOUProtocol {
         return number
     }
     static func catalog(_ data: Data) -> [Model]? {
-        guard data.count <= 2 * 1024 * 1024, let root = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
-              root["object"] as? String == "list", let rows = root["data"] as? [[String:Any]], rows.count <= 1024 else { return nil }
-        var result: [Model] = [], seen = Set<String>()
-        for row in rows {
-            guard row["modality"] as? String == "text", row["available"] as? Bool != false,
-                  let id = row["id"] as? String, validID(id), seen.insert(id).inserted else { continue }
-            let price = row["pricing"] as? [String:Any]
-            result.append(Model(id:id,input:amount(price?["prompt"]),output:amount(price?["completion"])))
-        }
-        // An explicitly empty available catalogue is authoritative; malformed nonempty responses are not.
-        return rows.isEmpty ? [] : (result.isEmpty ? nil : result.sorted { $0.id < $1.id })
+        guard let report = catalogueReport(data) else { return nil }
+        // Keep the previous catalogue if a nonempty response cannot be interpreted.
+        return report.total == 0 ? [] : (report.models.isEmpty ? nil : report.models)
     }
     struct CreditSnapshot: Equatable {
         let remaining: Double
@@ -788,9 +903,9 @@ enum GoldgramOUProtocol {
         return result.valid ? result : nil
     }
     static func credits(_ data: Data) -> Double? { creditSnapshot(data)?.remaining }
-    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil, customInstruction: String? = nil, adaptive: Bool = false, personalOutputTokens: Int? = nil) -> Data? {
+    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil, customInstruction: String? = nil, adaptive: Bool = false, personalOutputTokens: Int? = nil, personalPlan: ContextPlan? = nil) -> Data? {
         // Every nonempty history message consumes at least one byte. Adaptive personal history is bounded by bytes, not a pair setting.
-        guard !adaptive || (task == nil && customInstruction == nil) else { return nil }
+        guard !adaptive || (task == nil && customInstruction == nil), personalPlan == nil || adaptive else { return nil }
         guard personalOutputTokens.map({ adaptive && personalOutputLimits.contains($0) }) ?? true else { return nil }
         guard validID(model), !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               question.utf8.count <= 8000, history.count <= (adaptive ? 28000 : maxContextPairs * 2), history.count % 2 == 0 else { return nil }
@@ -818,19 +933,30 @@ enum GoldgramOUProtocol {
             memorySuffix = suffix
         } else { memorySuffix = "" }
         let system = baseSystem + memorySuffix
-        var messages = history
-        messages.append(["role":"user","content":question])
-        while messages.reduce(memorySuffix.utf8.count, { $0 + ($1["content"] ?? "").utf8.count }) > 28000 && messages.count > 1 { messages.removeFirst(2) }
-        // Preserve the newest complete pairs even when JSON escaping expands the request.
+        let textCap = personalPlan?.textBytes ?? 28000
+        let jsonCap = personalPlan?.jsonBytes ?? 48000
+        let output = personalPlan?.outputTokens ?? (adaptive ? personalOutputBudget(length:style?.length ?? "medium",override:personalOutputTokens) : (style?.maxTokens ?? 2048))
+        guard (0...maxPersonalContextBytes).contains(textCap), (1...1_044_000).contains(jsonCap), output > 0 else { return nil }
+        let current = ["role":"user","content":question]
+        let systemRows: [[String:String]] = system.isEmpty ? [] : [["role":"system","content":system]]
+        let baseEstimate = inputEstimate(systemRows+[current])
+        var first = 0
+        var textBytes = history.reduce(memorySuffix.utf8.count+question.utf8.count) { $0 + ($1["content"] ?? "").utf8.count }
+        var estimated = baseEstimate + history.reduce(0) { $0 + ($1["content"] ?? "").utf8.count + 16 }
+        while first < history.count && (textBytes > textCap || estimated > (personalPlan?.inputLimit ?? Int.max)) {
+            let pair = (history[first]["content"] ?? "").utf8.count + (history[first+1]["content"] ?? "").utf8.count
+            textBytes -= pair; estimated -= pair+32; first += 2
+        }
+        guard textBytes <= textCap, estimated <= (personalPlan?.inputLimit ?? Int.max) else { return nil }
+        // Preserve complete newest pairs; only serialize bounded suffixes, never quadratic removeFirst.
         while true {
-            var outgoing = messages
-            if !system.isEmpty { outgoing.insert(["role":"system","content":system],at:0) }
-            var body: [String:Any] = ["model":model,"messages":outgoing,"stream":streaming,"max_tokens":adaptive ? personalOutputBudget(length:style?.length ?? "medium",override:personalOutputTokens) : (style?.maxTokens ?? 2048),"routing":["allow_fallbacks":false]]
+            let outgoing = systemRows + Array(history.dropFirst(first)) + [current]
+            var body: [String:Any] = ["model":model,"messages":outgoing,"stream":streaming,"max_tokens":output,"routing":["allow_fallbacks":false]]
             if streaming { body["stream_options"] = ["include_usage":true] }
             guard let data = try? JSONSerialization.data(withJSONObject:body) else { return nil }
-            if data.count <= 48000 { return data }
-            guard messages.count > 1 else { return nil }
-            messages.removeFirst(2)
+            if data.count <= jsonCap { return data }
+            guard first < history.count else { return nil }
+            first += personalPlan?.expanded == true ? max(2,((history.count-first)/8)*2) : 2
         }
     }
     // Reply length controls the final visible draft, not hidden reasoning tokens.
@@ -911,6 +1037,39 @@ struct GoldgramOUCore: Codable, Equatable {
         maySkipConfirmation(document:document) && !manualMemory && (!recalled || (personalContext && allowsPersonalRecallDirect))
     }
     var personalOutputTokens: Int?
+    var personalContextBytes: Int?
+    struct ManualModel: Codable, Equatable {
+        let model: GoldgramOUProtocol.Model
+        let checked: Double?
+    }
+    var personalManualModels: [ManualModel]?
+    var personalModels: [GoldgramOUProtocol.Model] {
+        let listed = catalogue?.models ?? []
+        let ids = Set(listed.map(\.id))
+        return listed + (personalManualModels ?? []).map(\.model).filter { !ids.contains($0.id) }
+    }
+    func isManualPersonal(_ id: String) -> Bool {
+        !(catalogue?.models.contains(where:{ $0.id == id }) ?? false) && (personalManualModels?.contains(where:{ $0.model.id == id }) ?? false)
+    }
+    func metadataFresh(_ id: String, now: Double = Date().timeIntervalSince1970) -> Bool {
+        if let catalogue, catalogue.models.contains(where:{ $0.id == id }) { return Self.fresh(catalogue.updated,now:now,seconds:3600) && (catalogueAttempt ?? 0) <= catalogue.updated }
+        return Self.fresh(personalManualModels?.first(where:{ $0.model.id == id })?.checked,now:now,seconds:3600)
+    }
+    func personalPlan(for id: String, now: Double = Date().timeIntervalSince1970) -> GoldgramOUProtocol.ContextPlan {
+        GoldgramOUProtocol.contextPlan(model:personalModels.first(where:{ $0.id == id }),fresh:metadataFresh(id,now:now),requestedBytes:personalContextBytes ?? 28000,output:effectivePersonalOutput)
+    }
+    mutating func saveManualModel(_ model: GoldgramOUProtocol.Model, checked: Double?) -> Bool {
+        guard model.valid, model.available != false, GoldgramOUProtocol.modelIDURL(model.id) != nil else { return false }
+        var next = self
+        var entries = next.personalManualModels ?? []
+        entries.removeAll { $0.model.id == model.id }
+        entries.append(.init(model:model,checked:checked))
+        guard entries.count <= 32 else { return false }
+        next.personalManualModels = entries
+        guard next.encode() != nil else { return false }
+        self = next
+        return true
+    }
     var effectivePersonalOutput: Int { GoldgramOUProtocol.personalOutputBudget(length:style.length,override:personalOutputTokens) }
     var personalContext: Bool { personalContextEnabled ?? (contextLimit > 0) }
     mutating func setPersonalContext(_ enabled: Bool) { personalContextEnabled = enabled }
@@ -941,19 +1100,20 @@ struct GoldgramOUCore: Codable, Equatable {
         guard version == 1, Self.intervals.contains(interval),
               (0...GoldgramOUProtocol.maxContextPairs).contains(contextLimit), style.valid, telegram.valid,
               personalOutputTokens.map(GoldgramOUProtocol.personalOutputLimits.contains) ?? true,
+              personalContextBytes.map(GoldgramOUProtocol.personalContextBudgets.contains) ?? true,
               selectedModel.map(GoldgramOUProtocol.validID) ?? true,
               catalogueAttempt.map(Self.stamp) ?? true, balanceAttempt.map(Self.stamp) ?? true else { return false }
         if let approvals = profileApprovals {
             guard approvals.count <= 64, approvals.allSatisfy({ UUID(uuidString:$0.key) != nil && $0.value.valid }) else { return false }
         }
+        if let entries = personalManualModels {
+            guard entries.count <= 32, Set(entries.map { $0.model.id }).count == entries.count,
+                  entries.allSatisfy({ $0.model.valid && $0.model.available != false && GoldgramOUProtocol.modelIDURL($0.model.id) != nil && ($0.checked.map(Self.stamp) ?? true) }) else { return false }
+        }
         if let catalogue {
             guard Self.stamp(catalogue.updated), catalogue.models.count <= 1024,
                   Set(catalogue.models.map(\.id)).count == catalogue.models.count,
-                  catalogue.models.allSatisfy({ model in
-                      GoldgramOUProtocol.validID(model.id) &&
-                      (model.input.map { $0.isFinite && $0 >= 0 && $0 <= 1_000_000 } ?? true) &&
-                      (model.output.map { $0.isFinite && $0 >= 0 && $0 <= 1_000_000 } ?? true)
-                  }) else { return false }
+                  catalogue.models.allSatisfy({ $0.valid && $0.available != false }) else { return false }
         }
         if let balance {
             guard Self.stamp(balance.updated), balance.snapshot.valid else { return false }
@@ -1007,7 +1167,7 @@ struct GoldgramOUCore: Codable, Equatable {
     mutating func resetCredentialScope() {
         // Preserve the model preference, never reuse the previous key's balance or consent.
         catalogue = nil; balance = nil; catalogueAttempt = nil; balanceAttempt = nil
-        balanceDirty = false; directSend = false; profileApprovals = nil; personalRecallDirect = nil; telegramOptions?.approval = nil
+        balanceDirty = false; directSend = false; profileApprovals = nil; personalRecallDirect = nil; personalContextBytes = nil; personalManualModels = nil; telegramOptions?.approval = nil
         telegramOptions?.clearReplyApprovals()
     }
     func maySkipConfirmation(document: Bool) -> Bool { directSend && !document }
@@ -1528,6 +1688,53 @@ enum GoldgramOUArchiveSearch {
         func cancel() { lock.lock(); stopped = true; lock.unlock() }
         var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
     }
+    // Bounded per-screen page index: no plaintext copies, no disk schema changes.
+    // Immutable page refs bind the fingerprint to the checked source page.
+    final class PageIndex: @unchecked Sendable {
+        private struct Entry {
+            let ref: GoldgramOUPagedArchive.Ref
+            let bits: [UInt64]
+        }
+        private let lock = NSLock()
+        private var entries: [UUID:Entry] = [:]
+        private static let wordsCount = 256
+        private static let limit = 2048
+        private static func hash(_ a: UInt32,_ b: UInt32,_ c: UInt32) -> Int {
+            Int(((UInt64(a) &* 73856093) ^ (UInt64(b) &* 19349663) ^ (UInt64(c) &* 83492791)) % UInt64(wordsCount*64))
+        }
+        private static func grams(_ value: String,_ visit: (Int) -> Void) {
+            var a: UInt32 = 0, b: UInt32 = 0, n = 0
+            for scalar in value.precomposedStringWithCanonicalMapping.unicodeScalars {
+                if n >= 2 { visit(hash(a,b,scalar.value)) }
+                a = b; b = scalar.value; n += 1
+            }
+        }
+        func store(_ ref: GoldgramOUPagedArchive.Ref, turns: [GoldgramOUPagedArchive.Turn]) {
+            lock.lock()
+            let room = entries[ref.id]?.ref != ref && (entries.count < Self.limit || entries[ref.id] != nil)
+            lock.unlock()
+            guard room else { return }
+            var bits = [UInt64](repeating:0,count:Self.wordsCount)
+            for turn in turns {
+                for value in [GoldgramOUArchiveSearch.folded(turn.question),GoldgramOUArchiveSearch.folded(turn.answer)] {
+                    Self.grams(value) { index in bits[index/64] |= UInt64(1) << (index%64) }
+                }
+            }
+            lock.lock(); defer { lock.unlock() }
+            if entries.count < Self.limit || entries[ref.id] != nil { entries[ref.id] = Entry(ref:ref,bits:bits) }
+        }
+        // nil = not indexed. False is safe only for simple ASCII/Cyrillic lexical terms.
+        func mightMatch(_ ref: GoldgramOUPagedArchive.Ref, words: [String]) -> Bool? {
+            guard words.allSatisfy({ $0.unicodeScalars.allSatisfy { (48...57).contains($0.value) || (97...122).contains($0.value) || (0x430...0x44f).contains($0.value) || $0.value == 0x451 } }) else { return nil }
+            lock.lock(); let entry = entries[ref.id]; lock.unlock()
+            guard let entry, entry.ref == ref else { return nil }
+            return words.contains { word in
+                var possible = true
+                Self.grams(word) { index in if entry.bits[index/64] & (UInt64(1) << (index%64)) == 0 { possible = false } }
+                return possible
+            }
+        }
+    }
     static let recallMaxPairs = 4
     static let recallMaxBytes = 8000
     static func recallTerms(_ question: String) -> [String] {
@@ -1541,7 +1748,7 @@ enum GoldgramOUArchiveSearch {
     // A conservative per-pair structural allowance also bounds small-message metadata.
     static let adaptivePairOverhead = 64
     static func adaptiveRecent(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], budget: Int, cancellation: Cancellation = Cancellation()) throws -> [[String:String]] {
-        guard (0...28000).contains(budget), refs.count <= GoldgramOUPagedArchive.maxPages,
+        guard (0...GoldgramOUProtocol.maxPersonalContextBytes).contains(budget), refs.count <= GoldgramOUPagedArchive.maxPages,
               Set(refs.map(\.id)).count == refs.count, refs.allSatisfy({ $0.valid && $0.checksum != nil }),
               refs.reduce(0, { $0 + $1.bytes }) <= GoldgramOUPagedArchive.quotaBytes else { throw GoldgramOUPagedArchive.Failure.invalid }
         var remaining = budget, newest: [GoldgramOUPagedArchive.Turn] = []
@@ -1601,7 +1808,8 @@ enum GoldgramOUArchiveSearch {
 
     // Scan immutable, verified pages one at a time; retain a byte-bounded ranked set.
     // The latest context is excluded, even when it shares a page with older turns.
-    static func recall(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], question: String, recent: Int, cancellation: Cancellation = Cancellation(), adaptive: Bool = false, digest: GoldgramOUPagedArchive.Digest? = nil) throws -> [Recall] {
+    static func recall(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], question: String, recent: Int, cancellation: Cancellation = Cancellation(), adaptive: Bool = false, digest: GoldgramOUPagedArchive.Digest? = nil, index: PageIndex? = nil, byteLimit: Int = recallMaxBytes) throws -> [Recall] {
+        let cap = adaptive ? max(recallMaxBytes,min(64000,byteLimit)) : recallMaxBytes
         let words = recallTerms(question)
         let lower = question.lowercased()
         let generic = adaptive && (["что мы решили","о чём договорились","о чем договорились","what did we agree"].contains(where:{ lower.contains($0) }) ||
@@ -1616,13 +1824,15 @@ enum GoldgramOUArchiveSearch {
         for ref in refs {
             if cancellation.cancelled { throw GoldgramOUPagedArchive.Failure.conflict }
             if seen >= older { break }
+            if adaptive, let index, !generic, index.mightMatch(ref,words:words) == false { seen += ref.count; continue }
             let turns = try archive.readPage(ref)
+            if adaptive { index?.store(ref,turns:turns) }
             for turn in turns {
                 if cancellation.cancelled { throw GoldgramOUPagedArchive.Failure.conflict }
                 seen += 1
                 if seen > older { break }
                 let bytes = turn.question.utf8.count + turn.answer.utf8.count
-                guard bytes + (adaptive ? adaptivePairOverhead : 0) <= recallMaxBytes else { continue }
+                guard bytes + (adaptive ? adaptivePairOverhead : 0) <= cap else { continue }
                 let q = folded(turn.question), a = folded(turn.answer)
                 let lexical = words.reduce(0) { $0 + (q.contains($1) ? 3 : 0) + (a.contains($1) ? 1 : 0) }
                 let fact = facts[seen].map { turn.question.contains($0) } ?? false
@@ -1632,13 +1842,13 @@ enum GoldgramOUArchiveSearch {
                 hits.sort { $0.score == $1.score ? $0.ordinal > $1.ordinal : $0.score > $1.score }
                 if adaptive {
                     rankedBytes += bytes + adaptivePairOverhead
-                    while rankedBytes > recallMaxBytes, let worst = hits.popLast() { rankedBytes -= worst.bytes + adaptivePairOverhead }
+                    while rankedBytes > cap, let worst = hits.popLast() { rankedBytes -= worst.bytes + adaptivePairOverhead }
                 } else if hits.count > recallMaxPairs { hits.removeLast() }
             }
         }
         var bytes = 0
         return hits.filter { hit in
-            guard hit.bytes <= recallMaxBytes-bytes else { return false }
+            guard hit.bytes <= cap-bytes else { return false }
             bytes += hit.bytes; return true
         }.sorted { $0.ordinal < $1.ordinal }
     }
