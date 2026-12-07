@@ -708,30 +708,38 @@ struct GoldgramOUMemory: Codable, Equatable {
 }
 enum GoldgramOUProtocol {
     static let maxContextPairs = 60
-    static let personalOutputLimits = [4096,8192,16384]
+    static let personalOutputLimits = [4096,8192,16384,32768,65536]
+    static let standardPersonalOutputLimit = 16384
+    static let personalExtendedLengths = ["detailed","unbounded"]
+    static let personalLengthChoices = [("short","Коротко"),("medium","Средне"),("long","Развёрнуто"),("detailed","Очень подробно"),("unbounded","Без ограничения длины")]
+    static func personalLengthLabel(_ length: String) -> String { personalLengthChoices.first(where: { $0.0 == length })?.1 ?? "Средне" }
     static func outputLabel(_ value: Int) -> String {
         switch value {
         case 4096: return "Экономный · 4 096 токенов"
         case 8192: return "Сбалансированный · 8 192 токена"
-        case 16384: return "Максимальный · 16 384 токена"
+        case 16384: return "Высокий · 16 384 токена"
+        case 32768: return "Расширенный · 32 768 токенов"
+        case 65536: return "Максимальный · 65 536 токенов"
         default: return String(value)+" токенов"
         }
     }
     static func outputSettingLabel(_ value: Int?,length: String) -> String {
         value.map(outputLabel) ?? ("Авто · "+String(personalOutputBudget(length:length))+" токенов")
     }
-    static let personalAnswerBytes = 128 * 1024
+    static let personalAnswerBytes = 384 * 1024
     // Visible length is independent of the total output/reasoning budget.
     static func personalLengthInstruction(_ length: String) -> String {
         switch length {
         case "short": return "Короткий ответ: ориентир 20–60 слов, 1–3 предложения. Сразу главное, без вступления и повторов."
         case "long": return "Развёрнутый ответ: ориентир 350–700 слов для содержательного вопроса. Раскрой причины, нюансы и примеры; для простого вопроса не добавляй воду."
+        case "detailed": return "Очень подробный ответ: ориентир 1000–3000 слов для сложной задачи. Раскрой шаги, причины, ограничения, примеры и выводы. Не выдумывай факты и не добавляй воду."
+        case "unbounded": return "Ответ без заданного лимита слов: следуй требуемому пользователем объёму, исчерпывающе раскрывай тему и заверши мысль в доступном бюджете генерации. Не удлиняй простой ответ искусственно."
         default: return "Средний ответ: ориентир 100–200 слов, 2–4 коротких абзаца. Основное объяснение и важные детали без длинных отступлений."
         }
     }
     static func personalOutputBudget(length: String, override: Int? = nil) -> Int {
         if let override, personalOutputLimits.contains(override) { return override }
-        return length == "short" ? 4096 : length == "long" ? 16384 : 8192
+        return length == "short" ? 4096 : (length == "long" || personalExtendedLengths.contains(length)) ? standardPersonalOutputLimit : 8192
     }
     static let modelsURL = "https://api.openuncensored.com/v1/models?available=true"
     static let creditsURL = "https://api.openuncensored.com/v1/credits"
@@ -841,8 +849,12 @@ enum GoldgramOUProtocol {
     }
     static func contextPlan(model: Model?, fresh: Bool, requestedBytes: Int, output: Int) -> ContextPlan {
         let window = model?.contextLength
-        let maxOutput = model?.maxOutput ?? output
-        let reserve = max(1,min(output,maxOutput,window.map { max(1,$0/2) } ?? output))
+        let requestedOutput = min(max(1,output),personalOutputLimits.last ?? standardPersonalOutputLimit)
+        // Larger output is opt-in and requires fresh, explicit window AND output metadata.
+        let extendedVerified = fresh && window != nil && model?.maxOutput != nil
+        let allowedOutput = extendedVerified ? requestedOutput : min(requestedOutput,standardPersonalOutputLimit)
+        let maxOutput = model?.maxOutput ?? allowedOutput
+        let reserve = max(1,min(allowedOutput,maxOutput,window.map { max(1,$0/2) } ?? allowedOutput))
         let inputLimit = window.map { max(0,$0-reserve-256) }
         let requested = personalContextBudgets.contains(requestedBytes) ? requestedBytes : 28000
         let allowed = fresh && window != nil ? requested : min(requested,28000)
@@ -914,10 +926,11 @@ enum GoldgramOUProtocol {
         return result.valid ? result : nil
     }
     static func credits(_ data: Data) -> Double? { creditSnapshot(data)?.remaining }
-    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil, customInstruction: String? = nil, adaptive: Bool = false, personalOutputTokens: Int? = nil, personalPlan: ContextPlan? = nil) -> Data? {
+    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil, customInstruction: String? = nil, adaptive: Bool = false, personalOutputTokens: Int? = nil, personalPlan: ContextPlan? = nil, personalLengthOverride: String? = nil) -> Data? {
         // Every nonempty history message consumes at least one byte. Adaptive personal history is bounded by bytes, not a pair setting.
         guard !adaptive || (task == nil && customInstruction == nil), personalPlan == nil || adaptive else { return nil }
-        guard personalOutputTokens.map({ adaptive && personalOutputLimits.contains($0) }) ?? true else { return nil }
+        guard personalOutputTokens.map({ adaptive && personalOutputLimits.contains($0) }) ?? true,
+              personalLengthOverride.map({ adaptive && personalExtendedLengths.contains($0) }) ?? true else { return nil }
         guard validID(model), !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               question.utf8.count <= 8000, history.count <= (adaptive ? 28000 : maxContextPairs * 2), history.count % 2 == 0 else { return nil }
         guard history.enumerated().allSatisfy({ index, row in
@@ -933,7 +946,7 @@ enum GoldgramOUProtocol {
                   customInstruction.utf16.count <= 1200, customInstruction.utf8.count <= 3200 else { return nil }
         }
         let effectiveStyle = adaptive ? (style ?? GoldgramOUResponseStyle()) : style
-        let personalLength: String? = adaptive ? "Приоритет длины видимого ответа: выбранный режим важнее противоречащих указаний профиля и длины предыдущих ответов. Не копируй их объём. Это не лимит скрытых рассуждений. Заверши мысль. " + personalLengthInstruction(effectiveStyle?.length ?? "medium") : nil
+        let personalLength: String? = adaptive ? "Приоритет длины видимого ответа: выбранный режим важнее противоречащих указаний профиля и длины предыдущих ответов. Не копируй их объём. Это не лимит скрытых рассуждений. Заверши мысль. " + personalLengthInstruction(personalLengthOverride ?? effectiveStyle?.length ?? "medium") : nil
         let baseSystem = [task,customInstruction,prompt,effectiveStyle?.instruction,personalLength].compactMap { $0 }.joined(separator:"\n\n")
         guard baseSystem.utf8.count <= (adaptive ? 5200 : (customInstruction != nil ? 8500 : (task == nil ? 4096 : 5200))) else { return nil }
         // Memory is allowed only for a personal request; Telegram passes a task.
@@ -946,8 +959,8 @@ enum GoldgramOUProtocol {
         let system = baseSystem + memorySuffix
         let textCap = personalPlan?.textBytes ?? 28000
         let jsonCap = personalPlan?.jsonBytes ?? 48000
-        let output = personalPlan?.outputTokens ?? (adaptive ? personalOutputBudget(length:style?.length ?? "medium",override:personalOutputTokens) : (style?.maxTokens ?? 2048))
-        guard (0...maxPersonalContextBytes).contains(textCap), (1...1_044_000).contains(jsonCap), output > 0 else { return nil }
+        let output = personalPlan?.outputTokens ?? (adaptive ? min(standardPersonalOutputLimit,personalOutputBudget(length:personalLengthOverride ?? style?.length ?? "medium",override:personalOutputTokens)) : (style?.maxTokens ?? 2048))
+        guard (0...maxPersonalContextBytes).contains(textCap), (1...1_044_000).contains(jsonCap), (1...(personalOutputLimits.last ?? standardPersonalOutputLimit)).contains(output) else { return nil }
         let current = ["role":"user","content":question]
         let systemRows: [[String:String]] = system.isEmpty ? [] : [["role":"system","content":system]]
         let baseEstimate = inputEstimate(systemRows+[current])
@@ -1048,6 +1061,9 @@ struct GoldgramOUCore: Codable, Equatable {
         maySkipConfirmation(document:document) && !manualMemory && (!recalled || (personalContext && allowsPersonalRecallDirect))
     }
     var personalOutputTokens: Int?
+    // Personal-only extension; legacy shared style and native Telegram limits remain unchanged.
+    var personalLengthOverride: String?
+    var effectivePersonalLength: String { personalLengthOverride ?? style.length }
     var personalContextBytes: Int?
     struct ManualModel: Codable, Equatable {
         let model: GoldgramOUProtocol.Model
@@ -1081,7 +1097,7 @@ struct GoldgramOUCore: Codable, Equatable {
         self = next
         return true
     }
-    var effectivePersonalOutput: Int { GoldgramOUProtocol.personalOutputBudget(length:style.length,override:personalOutputTokens) }
+    var effectivePersonalOutput: Int { GoldgramOUProtocol.personalOutputBudget(length:effectivePersonalLength,override:personalOutputTokens) }
     var personalContext: Bool { personalContextEnabled ?? (contextLimit > 0) }
     mutating func setPersonalContext(_ enabled: Bool) { personalContextEnabled = enabled }
     var responseStyle: GoldgramOUResponseStyle?
@@ -1111,6 +1127,7 @@ struct GoldgramOUCore: Codable, Equatable {
         guard version == 1, Self.intervals.contains(interval),
               (0...GoldgramOUProtocol.maxContextPairs).contains(contextLimit), style.valid, telegram.valid,
               personalOutputTokens.map(GoldgramOUProtocol.personalOutputLimits.contains) ?? true,
+              personalLengthOverride.map(GoldgramOUProtocol.personalExtendedLengths.contains) ?? true,
               personalContextBytes.map(GoldgramOUProtocol.personalContextBudgets.contains) ?? true,
               selectedModel.map(GoldgramOUProtocol.validID) ?? true,
               catalogueAttempt.map(Self.stamp) ?? true, balanceAttempt.map(Self.stamp) ?? true else { return false }
@@ -2794,10 +2811,11 @@ struct GoldgramStreamOptions: Codable, Equatable {
 struct GoldgramSSEParser {
     private let webSearch: Bool
     private let largeResponse: Bool
+    private let extendedResponse: Bool
     private var webCitations: [[String:String]] = []
-    init(webSearch: Bool = false, largeResponse: Bool = false) { self.webSearch = webSearch; self.largeResponse = largeResponse }
-    private var frameLimit: Int { webSearch ? 512 * 1024 : (largeResponse ? 256 * 1024 : 64 * 1024) }
-    private var totalLimit: Int { webSearch ? 2 * 1024 * 1024 : (largeResponse ? 8 * 1024 * 1024 : 512 * 1024) }
+    init(webSearch: Bool = false, largeResponse: Bool = false, extendedResponse: Bool = false) { self.webSearch = webSearch; self.largeResponse = largeResponse; self.extendedResponse = largeResponse && !webSearch && extendedResponse }
+    private var frameLimit: Int { webSearch ? 512 * 1024 : (extendedResponse ? 512 * 1024 : (largeResponse ? 256 * 1024 : 64 * 1024)) }
+    private var totalLimit: Int { webSearch ? 2 * 1024 * 1024 : (extendedResponse ? 32 * 1024 * 1024 : (largeResponse ? 8 * 1024 * 1024 : 512 * 1024)) }
     private var buffer = Data()
     private var event: [String] = []
     private var eventBytes = 0
@@ -2864,7 +2882,7 @@ struct GoldgramSSEParser {
                 }
                 if let reasoning = delta["reasoning_content"] as? String, !reasoning.isEmpty { thinking = true }
                 if let content = delta["content"] as? String, !content.isEmpty {
-                    guard text.utf8.count + content.utf8.count <= (largeResponse ? 128 * 1024 : 64 * 1024) else { return false }
+                    guard text.utf8.count + content.utf8.count <= (extendedResponse ? 384 * 1024 : (largeResponse ? 128 * 1024 : 64 * 1024)) else { return false }
                     text += content; thinking = false
                 }
             }
@@ -2897,8 +2915,8 @@ final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked S
     private let keepIncomplete: Bool
     private let update: (GoldgramSSEParser) -> Void
     private let result: (GoldgramSSEParser?, String?) -> Void
-    init(webSearch: Bool = false, providerName: String = "DeepSeek", largeResponse: Bool = false, update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
-        self.providerName = providerName; self.keepIncomplete = largeResponse; self.parser = GoldgramSSEParser(webSearch:webSearch,largeResponse:largeResponse); self.update = update; self.result = result; super.init()
+    init(webSearch: Bool = false, providerName: String = "DeepSeek", largeResponse: Bool = false, extendedResponse: Bool = false, update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
+        self.providerName = providerName; self.keepIncomplete = largeResponse; self.parser = GoldgramSSEParser(webSearch:webSearch,largeResponse:largeResponse,extendedResponse:extendedResponse); self.update = update; self.result = result; super.init()
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {

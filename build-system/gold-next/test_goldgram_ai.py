@@ -214,6 +214,15 @@ var shortNative = GoldgramSSEParser()
 precondition(!shortNative.feed(Data(longFrame.utf8)))
 var hugePersonal = GoldgramSSEParser(largeResponse:true)
 precondition(!hugePersonal.feed(Data(repeating:65,count:8*1024*1024+1)))
+var extendedPersonal = GoldgramSSEParser(largeResponse:true,extendedResponse:true)
+let extendedText = String(repeating:"x",count:384*1024)
+let extendedFrame = "data: "+String(data:try! JSONSerialization.data(withJSONObject:["choices":[["delta":["content":extendedText]]]]),encoding:.utf8)!+"\n\n"
+precondition(extendedPersonal.feed(Data(extendedFrame.utf8)) && extendedPersonal.text == extendedText)
+precondition(!extendedPersonal.feed(Data(longFrame.utf8)) && !extendedPersonal.done && extendedPersonal.text == extendedText)
+var oldPersonal = GoldgramSSEParser(largeResponse:true)
+precondition(!oldPersonal.feed(Data(extendedFrame.utf8)))
+var hugeExtended = GoldgramSSEParser(largeResponse:true,extendedResponse:true)
+precondition(!hugeExtended.feed(Data(repeating:65,count:32*1024*1024+1)))
 print("Goldgram #274 SSE parser and default options fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1300,8 +1309,28 @@ let smallBody = GoldgramOUProtocol.payload(model:"large",history:longHistory,que
 precondition(GoldgramOUProtocol.requestEstimate(smallBody,model:small)!.input <= smallPlan.inputLimit!)
 precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:String(repeating:"я",count:2000),adaptive:true,personalPlan:smallPlan) == nil)
 precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:"Q",personalPlan:largePlan) == nil)
-precondition(GoldgramOUProtocol.outputLabel(4096).contains("4 096") && GoldgramOUProtocol.outputLabel(16384).contains("Максимальный"))
+precondition(GoldgramOUProtocol.outputLabel(4096).contains("4 096") && GoldgramOUProtocol.outputLabel(16384).contains("Высокий") && GoldgramOUProtocol.outputLabel(65536).contains("Максимальный"))
 precondition(GoldgramOUProtocol.outputSettingLabel(nil,length:"long").contains("16384") && GoldgramOUProtocol.outputSettingLabel(8192,length:"short").contains("Сбалансированный"))
+var expandedModel = large; expandedModel.maxOutput = 65536
+let extendedPlan = GoldgramOUProtocol.contextPlan(model:expandedModel,fresh:true,requestedBytes:28000,output:65536)
+precondition(extendedPlan.outputTokens == 65536 && extendedPlan.textBytes == 28000)
+precondition(GoldgramOUProtocol.contextPlan(model:expandedModel,fresh:true,requestedBytes:28000,output:32768).outputTokens == 32768)
+precondition(GoldgramOUProtocol.contextPlan(model:expandedModel,fresh:false,requestedBytes:28000,output:65536).outputTokens == 16384)
+expandedModel.maxOutput = nil
+precondition(GoldgramOUProtocol.contextPlan(model:expandedModel,fresh:true,requestedBytes:28000,output:65536).outputTokens == 16384)
+precondition(GoldgramOUProtocol.contextPlan(model:nil,fresh:true,requestedBytes:28000,output:65536).outputTokens == 16384)
+expandedModel.maxOutput = 65536; expandedModel.contextLength = 32768
+precondition(GoldgramOUProtocol.contextPlan(model:expandedModel,fresh:true,requestedBytes:28000,output:65536).outputTokens == 16384)
+precondition(GoldgramOUProtocol.contextPlan(model:large,fresh:true,requestedBytes:28000,output:65536).outputTokens == 8192)
+let extendedBody = GoldgramOUProtocol.payload(model:"large",history:[],question:"Q",adaptive:true,personalOutputTokens:65536,personalPlan:extendedPlan,personalLengthOverride:"detailed")!
+precondition(GoldgramOUProtocol.requestEstimate(extendedBody,model:large)?.output == 65536)
+precondition(String(data:extendedBody,encoding:.utf8)!.contains("1000–3000"))
+let unboundedBody = GoldgramOUProtocol.payload(model:"large",history:[],question:"Q",adaptive:true,personalOutputTokens:65536,personalLengthOverride:"unbounded")!
+precondition(GoldgramOUProtocol.requestEstimate(unboundedBody,model:large)?.output == 16384)
+precondition(String(data:unboundedBody,encoding:.utf8)!.contains("без заданного лимита слов"))
+precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:"Q",personalLengthOverride:"detailed") == nil)
+precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:"Q",adaptive:true,personalLengthOverride:"bad") == nil)
+precondition(GoldgramOUProtocol.personalOutputBudget(length:"detailed") == 16384 && GoldgramOUProtocol.personalOutputBudget(length:"unbounded") == 16384)
 print("OpenUncensored API fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1393,6 +1422,10 @@ legacyOff.setPersonalContext(true); precondition(legacyOff.personalContext && le
 precondition(legacyOff.effectivePersonalOutput == 8192)
 legacyOff.personalOutputTokens = 16384
 precondition(GoldgramOUCore.decode(legacyOff.encode())?.effectivePersonalOutput == 16384)
+legacyOff.personalOutputTokens = 65536; legacyOff.personalLengthOverride = "detailed"
+precondition(GoldgramOUCore.decode(legacyOff.encode())?.effectivePersonalOutput == 65536)
+precondition(GoldgramOUCore.decode(legacyOff.encode())?.effectivePersonalLength == "detailed")
+legacyOff.personalLengthOverride = nil; legacyOff.personalOutputTokens = 16384
 legacyOff.personalOutputTokens = 99999
 precondition(legacyOff.encode() == nil)
 var styleCore = GoldgramOUCore()
@@ -1553,10 +1586,12 @@ renamed.remove(renamed.current!.id)
 precondition(renamed.current == nil && renamed.dialogs.isEmpty)
 precondition(first.appending(scope:scope,question:"",answer:"A",now:now) == nil)
 // #366 raised the per-answer limit; keep explicit boundary coverage.
-precondition(GoldgramOUProtocol.personalAnswerBytes == 128 * 1024)
+precondition(GoldgramOUProtocol.personalAnswerBytes == 384 * 1024)
 precondition(first.appending(scope:scope,question:"Q",answer:String(repeating:"x",count:65537),now:now) != nil)
 precondition(first.appending(scope:scope,question:"Q",answer:String(repeating:"x",count:131072),now:now) != nil)
-precondition(first.appending(scope:scope,question:"Q",answer:String(repeating:"x",count:131073),now:now) == nil)
+precondition(first.appending(scope:scope,question:"Q",answer:String(repeating:"x",count:131073),now:now) != nil)
+precondition(first.appending(scope:scope,question:"Q",answer:String(repeating:"x",count:393216),now:now) != nil)
+precondition(first.appending(scope:scope,question:"Q",answer:String(repeating:"x",count:393217),now:now) == nil)
 precondition(GoldgramOUDialogs.read(Data(repeating:65,count:GoldgramOUDialogs.maxBytes+1)) == nil)
 var invalid = first; invalid.active = UUID()
 precondition(invalid.encode() == nil)
@@ -1668,7 +1703,7 @@ assert "func setStyle(" in ou_core and "responseStyle == nil" in ou_core
 assert "style:core.responseStyle" in ou_screen and "core.style.partial" in ou_screen
 assert "private final class GoldgramOUPreferencesScreen:" in ou_screen and "GoldgramOUPreferencesScreen(core:initial" in ou_screen
 assert "next.setPersonalContext(enabled)" in ou_screen and "self.credential.read() == expectedKey" in ou_screen
-assert "if onSave(style,enabled,interval,auto,output,recallDirect,contextBytes)" in ou_screen
+assert "if onSave(style,enabled,interval,auto,output,recallDirect,contextBytes,personalLengthOverride)" in ou_screen
 assert "scopeValid:" in ou_screen and "showArchivePages()" in ou_screen
 assert "Шаблон вставлен. Отправьте вручную." in ou_screen and "self.question.text = text" in ou_screen
 assert 'input["responseStyle"]' not in plugins and 'input["ouDialogData"]' not in plugins
@@ -1707,7 +1742,7 @@ assert 'question.text = draft' in ou_fork_ui and 'sendOrStop' not in ou_fork_ui 
 assert 'struct GoldgramOUMemory: Codable, Equatable' in ou
 assert 'guard memory == nil || task == nil' in ou and 'notes.filter(\.included)' in ou
 assert 'var memory: GoldgramOUMemory?' in ou_dialogs and 'func settingMemory(' in ou_dialogs
-assert 'memory:memory,adaptive:true,personalOutputTokens:core.personalOutputTokens,personalPlan:plan)' in ou_screen and 'if core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen
+assert 'memory:memory,adaptive:true,personalOutputTokens:core.personalOutputTokens,personalPlan:plan,personalLengthOverride:core.personalLengthOverride)' in ou_screen and 'if core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen
 assert 'GoldgramPersonalMemoryScreen(memory:editorMemory,ouStyle:true' in ou_screen
 ou_mem_ui = ou_screen.split('    @objc private func openOUMemory()',1)[1].split('    @objc private func openCoreSettings()',1)[0]
 assert 'record.ouDialogData == expected' in ou_mem_ui and 'record.ouProfileData == expectedProfile' in ou_mem_ui
@@ -1864,6 +1899,12 @@ func publish(_ book: GoldgramOULiveBook) -> GoldgramOULiveBook {
     verified.prune()
     return verified
 }
+let hugeAnswer = String(repeating:"я",count:192*1024)
+let longBook = try! GoldgramOULiveBook.read(nil,archive:other)
+let publishedLong = publish(longBook.appending(scope:scope,question:"Long answer",answer:hugeAnswer,now:now,truncated:true)!)
+precondition(publishedLong.tail.last?.answer == hugeAnswer && publishedLong.tail.last?.truncated == true)
+precondition((try! GoldgramOULiveBook.read(publishedLong.encode(),archive:other)).tail.last?.answer == hugeAnswer)
+precondition(publishedLong.appending(scope:scope,question:"Q",answer:hugeAnswer+"x",now:now) == nil)
 var live = publish(prepared)
 let migrationRecord = live.encode()!
 precondition(GoldgramOUDialogs.read(migrationRecord) == nil)
@@ -2194,7 +2235,7 @@ assert 'memory:memory,adaptive:true' in ou_screen
 assert 'GoldgramOUArchiveSearch.adaptiveRecent' not in native_route
 
 # OU 3.0c1: independent large personal output, explicit truncation and local extractive memory.
-assert 'personalOutputLimits = [4096,8192,16384]' in ou
+assert 'personalOutputLimits = [4096,8192,16384,32768,65536]' in ou
 assert 'personalOutputTokens: Int?' in ou_core
 assert 'personalContextBytes: Int?' in ou_core and 'personalManualModels' in ou_core
 assert 'Диагностика каталога' in ou_screen and 'Добавить / проверить ID модели' in ou_screen
@@ -2202,12 +2243,16 @@ assert 'core.isManualPersonal(selected)' in ou_screen and '&& !manual' in ou_scr
 assert 'contextProgress.progress' in ou_screen and 'personalPlan:plan' in ou_screen
 assert 'class PageIndex' in ou_search and 'index.mightMatch(ref,words:words)' in ou_search
 assert 'Memory Center · OU' in ou_screen and 'Перестроить индекс и сводку' in ou_screen
-assert 'outputSettingLabel(output,length:style.length)' in ou_screen and 'outputLabel(value)' in ou_screen
+assert 'outputSettingLabel(output,length:personalLength)' in ou_screen and 'outputLabel(value)' in ou_screen
 assert 'func settingCuration' in ou_live and 'func settingDigest' in ou_live
 assert 'policy.suppresses(turn.question)' in ou_search and 'curation:curation' in ou_screen
 assert 'Memory Center · OU' not in native_route and 'settingCuration' not in native_route
 assert 'personalManualModels' not in native_route and 'personalPlan:' not in native_route
-assert 'largeResponse:true,update:' in ou_screen
+assert 'largeResponse:true,extendedResponse:extended,update:' in ou_screen
+assert 'core.effectivePersonalOutput <= GoldgramOUProtocol.standardPersonalOutputLimit' in ou_screen
+assert 'personalLengthOverride:core.personalLengthOverride' in ou_screen and 'personalLengthOverride:' not in native_route
+assert 'Открыть полный текст' in ou_screen and 'row.text.utf8.prefix(32 * 1024)' in ou_screen
+assert 'selectedModel:selected' in ou_screen
 assert 'truncated:value.reason == "length",preparedDigest:digest' in ou_screen
 assert 'Продолжить незавершённый ответ' in ou_screen
 assert 'question.text = turn.continuationPrompt' in ou_screen
