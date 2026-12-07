@@ -1300,6 +1300,8 @@ let smallBody = GoldgramOUProtocol.payload(model:"large",history:longHistory,que
 precondition(GoldgramOUProtocol.requestEstimate(smallBody,model:small)!.input <= smallPlan.inputLimit!)
 precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:String(repeating:"я",count:2000),adaptive:true,personalPlan:smallPlan) == nil)
 precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:"Q",personalPlan:largePlan) == nil)
+precondition(GoldgramOUProtocol.outputLabel(4096).contains("4 096") && GoldgramOUProtocol.outputLabel(16384).contains("Максимальный"))
+precondition(GoldgramOUProtocol.outputSettingLabel(nil,length:"long").contains("16384") && GoldgramOUProtocol.outputSettingLabel(8192,length:"short").contains("Сбалансированный"))
 print("OpenUncensored API fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1897,6 +1899,39 @@ let pageIndex = GoldgramOUArchiveSearch.PageIndex()
 let indexedFirst = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q42",recent:0,adaptive:true,index:pageIndex)
 let indexedSecond = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q42",recent:0,adaptive:true,index:pageIndex)
 precondition(indexedFirst.map(\.ordinal) == indexedSecond.map(\.ordinal))
+let diskIndex = GoldgramOUArchiveSearch.PageIndex.location(archive:archive,base:base)
+let indexWork = GoldgramOUArchiveSearch.Cancellation()
+let activeID = live.current!.id
+let persistentIndex = GoldgramOUArchiveSearch.PageIndex()
+persistentIndex.load(diskIndex,dialogue:activeID,refs:live.current!.pages)
+try! persistentIndex.rebuild(archive:archive,refs:live.current!.pages,dialogue:activeID,cancellation:indexWork)
+precondition(persistentIndex.coverage(live.current!.pages) == live.current!.pages.count)
+precondition(persistentIndex.save(diskIndex,dialogue:activeID,refs:live.current!.pages,cancellation:indexWork))
+let loadedIndex = GoldgramOUArchiveSearch.PageIndex()
+loadedIndex.load(diskIndex,dialogue:activeID,refs:live.current!.pages)
+precondition(loadedIndex.coverage(live.current!.pages) == live.current!.pages.count)
+let loadedRecall = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q42",recent:0,adaptive:true,index:loadedIndex)
+precondition(loadedRecall.map(\.ordinal) == indexedFirst.map(\.ordinal))
+let otherIndex = GoldgramOUArchiveSearch.PageIndex()
+otherIndex.load(diskIndex,dialogue:UUID(),refs:live.current!.pages)
+precondition(otherIndex.coverage(live.current!.pages) == 0)
+try! Data("broken".utf8).write(to:diskIndex)
+let corruptIndex = GoldgramOUArchiveSearch.PageIndex()
+corruptIndex.load(diskIndex,dialogue:activeID,refs:live.current!.pages)
+precondition(corruptIndex.coverage(live.current!.pages) == 0)
+try! FileManager.default.removeItem(at:diskIndex)
+let sourceFact = GoldgramOUPagedArchive.Digest.Fact(ordinal:43,quote:"Q42")
+precondition((try! GoldgramOUArchiveSearch.source(archive:archive,refs:live.current!.pages,fact:sourceFact)).question == "Q42")
+var policy = GoldgramOUPagedArchive.Curation()
+precondition(policy.pin(sourceFact) && policy.facts(nil) == [sourceFact])
+precondition(policy.exclude(sourceFact) && policy.pinned.isEmpty && policy.suppresses("Q42"))
+let excludedRecall = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q42",recent:0,adaptive:true,curation:policy)
+precondition(!excludedRecall.contains(where:{$0.ordinal == 43}))
+let curated = live.settingCuration(policy,source:activeID)!
+let reopenedCurated = try! GoldgramOULiveBook.read(curated.encode(),archive:archive)
+precondition(reopenedCurated.current?.curation == policy && reopenedCurated.current?.pages == live.current?.pages)
+let rebuiltDigest = try! GoldgramOUArchiveSearch.buildDigest(archive:archive,refs:live.current!.pages,existing:nil)
+precondition(curated.settingDigest(rebuiltDigest,source:activeID)?.current?.curation == policy)
 let indexedMiss = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"unfindableterm",recent:0,adaptive:true,index:pageIndex)
 precondition(indexedMiss.isEmpty)
 let allOld = try! GoldgramOUArchiveSearch.recall(archive:archive,refs:live.current!.pages,question:"Q10",recent:0,adaptive:true)
@@ -2138,7 +2173,7 @@ assert 'request.memoryCount == 0' in plugins
 assert 'replyKind:draftKind,writable:' in native_route
 
 # OU 3.0b2: bounded long-term recall and exact preview; no second paid request.
-assert 'GoldgramOUArchiveSearch.recall(archive:archive,refs:refs,question:text,recent:recent.count/2,cancellation:work,adaptive:true,digest:digest,index:index,byteLimit:plan.expanded ? min(64000,plan.textBytes/4) : 8000)' in ou_screen
+assert 'GoldgramOUArchiveSearch.recall(archive:archive,refs:refs,question:text,recent:recent.count/2,cancellation:work,adaptive:true,digest:digest,index:index,byteLimit:plan.expanded ? min(64000,plan.textBytes/4) : 8000,curation:curation)' in ou_screen
 assert 'self.recallWork === work' in ou_screen and 'self.archiveSearchEpoch == epoch' in ou_screen
 assert 'if core.maySendPersonal(document:document,manualMemory:memoryIncluded,recalled:!included.isEmpty)' in ou_screen
 assert 'Найденные старые пары, которые войдут в этот запрос:' in ou_screen
@@ -2166,6 +2201,11 @@ assert 'Диагностика каталога' in ou_screen and 'Добави�
 assert 'core.isManualPersonal(selected)' in ou_screen and '&& !manual' in ou_screen
 assert 'contextProgress.progress' in ou_screen and 'personalPlan:plan' in ou_screen
 assert 'class PageIndex' in ou_search and 'index.mightMatch(ref,words:words)' in ou_search
+assert 'Memory Center · OU' in ou_screen and 'Перестроить индекс и сводку' in ou_screen
+assert 'outputSettingLabel(output,length:style.length)' in ou_screen and 'outputLabel(value)' in ou_screen
+assert 'func settingCuration' in ou_live and 'func settingDigest' in ou_live
+assert 'policy.suppresses(turn.question)' in ou_search and 'curation:curation' in ou_screen
+assert 'Memory Center · OU' not in native_route and 'settingCuration' not in native_route
 assert 'personalManualModels' not in native_route and 'personalPlan:' not in native_route
 assert 'largeResponse:true,update:' in ou_screen
 assert 'truncated:value.reason == "length",preparedDigest:digest' in ou_screen

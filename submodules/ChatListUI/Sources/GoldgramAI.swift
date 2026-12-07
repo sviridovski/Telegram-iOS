@@ -709,6 +709,17 @@ struct GoldgramOUMemory: Codable, Equatable {
 enum GoldgramOUProtocol {
     static let maxContextPairs = 60
     static let personalOutputLimits = [4096,8192,16384]
+    static func outputLabel(_ value: Int) -> String {
+        switch value {
+        case 4096: return "Экономный · 4 096 токенов"
+        case 8192: return "Сбалансированный · 8 192 токена"
+        case 16384: return "Максимальный · 16 384 токена"
+        default: return String(value)+" токенов"
+        }
+    }
+    static func outputSettingLabel(_ value: Int?,length: String) -> String {
+        value.map(outputLabel) ?? ("Авто · "+String(personalOutputBudget(length:length))+" токенов")
+    }
     static let personalAnswerBytes = 128 * 1024
     // Visible length is independent of the total output/reasoning budget.
     static func personalLengthInstruction(_ length: String) -> String {
@@ -1459,6 +1470,43 @@ struct GoldgramOUPagedArchive {
             }
         }
     }
+    // Curation is derived, dialogue-local metadata. Original turns and digest quotes
+    // are immutable sources. Excluding a quote suppresses old automatic recall, not
+    // recent conversational context or explicit manual notes.
+    struct Curation: Codable, Equatable, Sendable {
+        static let limit = 32
+        var excluded: [String] = []
+        var pinned: [Digest.Fact] = []
+        var valid: Bool {
+            excluded.count <= Self.limit && pinned.count <= Self.limit &&
+            Set(excluded).count == excluded.count &&
+            Set(pinned.map(\.ordinal)).count == pinned.count &&
+            excluded.allSatisfy { !$0.isEmpty && $0.utf8.count <= 480 } &&
+            pinned.allSatisfy { $0.ordinal > 0 && !$0.quote.isEmpty && $0.quote.utf8.count <= 480 && !excluded.contains($0.quote) }
+        }
+        func suppresses(_ question: String) -> Bool {
+            !excluded.isEmpty && excluded.contains { question.contains($0) }
+        }
+        func facts(_ digest: Digest?) -> [Digest.Fact] {
+            var seen = Set<String>()
+            return (pinned + (digest?.facts.reversed().map { $0 } ?? [])).filter {
+                !excluded.contains($0.quote) && seen.insert($0.quote).inserted
+            }
+        }
+        mutating func pin(_ fact: Digest.Fact) -> Bool {
+            var next = self
+            next.excluded.removeAll { $0 == fact.quote }
+            next.pinned.removeAll { $0.ordinal == fact.ordinal || $0.quote == fact.quote }
+            next.pinned.insert(fact,at:0)
+            guard next.valid else { return false }; self = next; return true
+        }
+        mutating func exclude(_ fact: Digest.Fact) -> Bool {
+            var next = self
+            next.pinned.removeAll { $0.quote == fact.quote }
+            if !next.excluded.contains(fact.quote) { next.excluded.append(fact.quote) }
+            guard next.valid else { return false }; self = next; return true
+        }
+    }
     struct Dialogue: Codable, Equatable {
         let id: UUID
         let scope: GoldgramOUDialogs.Scope
@@ -1468,11 +1516,13 @@ struct GoldgramOUPagedArchive {
         var memory: GoldgramOUMemory?
         var pages: [Ref]
         var digest: Digest? = nil
+        var curation: Curation? = nil
         var count: Int { pages.reduce(0) { $0 + $1.count } }
         var valid: Bool {
             scope.valid && !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty &&
             title.utf16.count <= 80 && title.utf8.count <= 320 && updated.timeIntervalSince1970.isFinite &&
-            (memory?.valid ?? true) && (digest.map { $0.valid && $0.through <= count } ?? true) && !pages.isEmpty && pages.count <= GoldgramOUPagedArchive.maxPages && pages.allSatisfy(\.valid)
+            (memory?.valid ?? true) && (digest.map { $0.valid && $0.through <= count } ?? true) &&
+            (curation.map { $0.valid && $0.pinned.allSatisfy { $0.ordinal <= count } } ?? true) && !pages.isEmpty && pages.count <= GoldgramOUPagedArchive.maxPages && pages.allSatisfy(\.valid)
         }
     }
     struct Index: Codable, Equatable {
@@ -1688,7 +1738,7 @@ enum GoldgramOUArchiveSearch {
         func cancel() { lock.lock(); stopped = true; lock.unlock() }
         var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
     }
-    // Bounded per-screen page index: no plaintext copies, no disk schema changes.
+    // Bounded derived page index: no plaintext copies, no archive schema changes.
     // Immutable page refs bind the fingerprint to the checked source page.
     final class PageIndex: @unchecked Sendable {
         private struct Entry {
@@ -1698,7 +1748,91 @@ enum GoldgramOUArchiveSearch {
         private let lock = NSLock()
         private var entries: [UUID:Entry] = [:]
         private static let wordsCount = 256
-        private static let limit = 2048
+        static let limit = 2048
+        static let diskLimit = 9 * 1024 * 1024
+        private struct DiskEntry: Codable {
+            let ref: GoldgramOUPagedArchive.Ref
+            let bits: Data
+        }
+        private struct DiskBody: Codable {
+            let version: Int
+            let dialogue: UUID
+            let entries: [DiskEntry]
+        }
+        private struct Envelope: Codable {
+            let payload: Data
+            let checksum: UInt64
+        }
+        private var loaded: UUID?
+        private var dirty = false
+        // Cache directory is separate from the authoritative 512 MiB archive.
+        // One disposable file per account/plugin, scoped to a single dialogue.
+        static func location(archive: GoldgramOUPagedArchive,base: URL) -> URL {
+            base.appendingPathComponent("GoldgramOURecall",isDirectory:true)
+                .appendingPathComponent(archive.root.deletingLastPathComponent().lastPathComponent,isDirectory:true)
+                .appendingPathComponent(archive.root.lastPathComponent+".json")
+        }
+        func coverage(_ refs: [GoldgramOUPagedArchive.Ref]) -> Int {
+            lock.lock(); defer { lock.unlock() }
+            return refs.reduce(0) { $0 + (entries[$1.id]?.ref == $1 ? 1 : 0) }
+        }
+        func load(_ file: URL,dialogue: UUID,refs: [GoldgramOUPagedArchive.Ref]) {
+            lock.lock(); defer { lock.unlock() }
+            guard Set(refs.map(\.id)).count == refs.count, refs.count <= GoldgramOUPagedArchive.maxPages else { loaded = nil; entries = [:]; dirty = false; return }
+            let allowed = Dictionary(uniqueKeysWithValues:refs.map { ($0.id,$0) })
+            if loaded == dialogue {
+                let previous = entries.count
+                entries = entries.filter { allowed[$0.key] == $0.value.ref }
+                dirty = dirty || previous != entries.count
+                return
+            }
+            loaded = dialogue; entries = [:]; dirty = false
+            guard let values = try? file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true,
+                  let size = values.fileSize, (1...Self.diskLimit).contains(size),
+                  let handle = try? FileHandle(forReadingFrom:file) else { return }
+            defer { try? handle.close() }
+            guard let data = try? handle.read(upToCount:Self.diskLimit+1), data.count == size,
+                  let envelope = try? JSONDecoder().decode(Envelope.self,from:data),
+                  GoldgramOUPagedArchive.checksum(envelope.payload) == envelope.checksum,
+                  let body = try? JSONDecoder().decode(DiskBody.self,from:envelope.payload), body.version == 1,
+                  body.dialogue == dialogue, body.entries.count <= Self.limit,
+                  Set(body.entries.map { $0.ref.id }).count == body.entries.count,
+                  body.entries.allSatisfy({ $0.ref.valid && $0.ref.checksum != nil && $0.bits.count == Self.wordsCount*8 }) else { return }
+            for item in body.entries where allowed[item.ref.id] == item.ref {
+                var bits = [UInt64](repeating:0,count:Self.wordsCount)
+                _ = bits.withUnsafeMutableBytes { item.bits.copyBytes(to:$0) }
+                entries[item.ref.id] = Entry(ref:item.ref,bits:bits.map { UInt64(littleEndian:$0) })
+            }
+            dirty = entries.count != body.entries.count
+        }
+        @discardableResult func save(_ file: URL,dialogue: UUID,refs: [GoldgramOUPagedArchive.Ref],cancellation: Cancellation) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard loaded == dialogue, !cancellation.cancelled, refs.count <= GoldgramOUPagedArchive.maxPages, Set(refs.map(\.id)).count == refs.count else { return false }
+            guard dirty else { return true }
+            let allowed = Dictionary(uniqueKeysWithValues:refs.map { ($0.id,$0) })
+            let rows = entries.values.filter { allowed[$0.ref.id] == $0.ref }.map { entry -> DiskEntry in
+                let little = entry.bits.map { $0.littleEndian }
+                return DiskEntry(ref:entry.ref,bits:little.withUnsafeBytes { Data($0) })
+            }
+            guard let payload = try? JSONEncoder().encode(DiskBody(version:1,dialogue:dialogue,entries:rows)),
+                  let data = try? JSONEncoder().encode(Envelope(payload:payload,checksum:GoldgramOUPagedArchive.checksum(payload))),
+                  data.count <= Self.diskLimit, !cancellation.cancelled else { return false }
+            do {
+                try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:nil)
+                try data.write(to:file,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+                dirty = false; return true
+            } catch { return false }
+        }
+        func rebuild(archive: GoldgramOUPagedArchive,refs: [GoldgramOUPagedArchive.Ref],dialogue: UUID,cancellation: Cancellation) throws {
+            guard refs.count <= GoldgramOUPagedArchive.maxPages, Set(refs.map(\.id)).count == refs.count,
+                  refs.allSatisfy({ $0.valid && $0.checksum != nil }), !cancellation.cancelled else { throw GoldgramOUPagedArchive.Failure.invalid }
+            lock.lock(); loaded = dialogue; entries = [:]; dirty = true; lock.unlock()
+            for ref in refs.suffix(Self.limit) {
+                if cancellation.cancelled { throw GoldgramOUPagedArchive.Failure.conflict }
+                store(ref,turns:try archive.readPage(ref))
+            }
+        }
         private static func hash(_ a: UInt32,_ b: UInt32,_ c: UInt32) -> Int {
             Int(((UInt64(a) &* 73856093) ^ (UInt64(b) &* 19349663) ^ (UInt64(c) &* 83492791)) % UInt64(wordsCount*64))
         }
@@ -1721,7 +1855,7 @@ enum GoldgramOUArchiveSearch {
                 }
             }
             lock.lock(); defer { lock.unlock() }
-            if entries.count < Self.limit || entries[ref.id] != nil { entries[ref.id] = Entry(ref:ref,bits:bits) }
+            if entries.count < Self.limit || entries[ref.id] != nil { entries[ref.id] = Entry(ref:ref,bits:bits); dirty = true }
         }
         // nil = not indexed. False is safe only for simple ASCII/Cyrillic lexical terms.
         func mightMatch(_ ref: GoldgramOUPagedArchive.Ref, words: [String]) -> Bool? {
@@ -1808,14 +1942,17 @@ enum GoldgramOUArchiveSearch {
 
     // Scan immutable, verified pages one at a time; retain a byte-bounded ranked set.
     // The latest context is excluded, even when it shares a page with older turns.
-    static func recall(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], question: String, recent: Int, cancellation: Cancellation = Cancellation(), adaptive: Bool = false, digest: GoldgramOUPagedArchive.Digest? = nil, index: PageIndex? = nil, byteLimit: Int = recallMaxBytes) throws -> [Recall] {
+    static func recall(archive: GoldgramOUPagedArchive, refs: [GoldgramOUPagedArchive.Ref], question: String, recent: Int, cancellation: Cancellation = Cancellation(), adaptive: Bool = false, digest: GoldgramOUPagedArchive.Digest? = nil, index: PageIndex? = nil, byteLimit: Int = recallMaxBytes, curation: GoldgramOUPagedArchive.Curation? = nil) throws -> [Recall] {
         let cap = adaptive ? max(recallMaxBytes,min(64000,byteLimit)) : recallMaxBytes
         let words = recallTerms(question)
         let lower = question.lowercased()
         let generic = adaptive && (["что мы решили","о чём договорились","о чем договорились","what did we agree"].contains(where:{ lower.contains($0) }) ||
             (words.isEmpty && ["помнишь","напомни","remember"].contains(where:{ lower.contains($0) })))
         guard (adaptive ? recent >= 0 : (1...GoldgramOUProtocol.maxContextPairs).contains(recent)), !words.isEmpty || generic else { return [] }
-        let facts = Dictionary(uniqueKeysWithValues:(digest.flatMap { $0.valid ? $0.facts : nil } ?? []).map { ($0.ordinal,$0.quote) })
+        var facts: [Int:String] = [:]
+        let policy = curation.flatMap { $0.valid ? $0 : nil } ?? .init()
+        for fact in policy.facts(digest.flatMap { $0.valid ? $0 : nil }) { facts[fact.ordinal] = fact.quote }
+        let pinned = Set(policy.pinned.map(\.ordinal))
         guard refs.count <= GoldgramOUPagedArchive.maxPages, Set(refs.map(\.id)).count == refs.count,
               refs.allSatisfy({ $0.valid && $0.checksum != nil }),
               refs.reduce(0, { $0 + $1.bytes }) <= GoldgramOUPagedArchive.quotaBytes else { throw GoldgramOUPagedArchive.Failure.invalid }
@@ -1831,12 +1968,13 @@ enum GoldgramOUArchiveSearch {
                 if cancellation.cancelled { throw GoldgramOUPagedArchive.Failure.conflict }
                 seen += 1
                 if seen > older { break }
+                if adaptive && policy.suppresses(turn.question) { continue }
                 let bytes = turn.question.utf8.count + turn.answer.utf8.count
                 guard bytes + (adaptive ? adaptivePairOverhead : 0) <= cap else { continue }
                 let q = folded(turn.question), a = folded(turn.answer)
                 let lexical = words.reduce(0) { $0 + (q.contains($1) ? 3 : 0) + (a.contains($1) ? 1 : 0) }
                 let fact = facts[seen].map { turn.question.contains($0) } ?? false
-                let score = lexical + (fact && (lexical > 0 || generic) ? 2 : 0)
+                let score = lexical + (fact && (lexical > 0 || generic) ? (pinned.contains(seen) ? 5 : 2) : 0)
                 guard score > 0 else { continue }
                 hits.append(Recall(ordinal:seen,score:score,question:turn.question,answer:turn.answer))
                 hits.sort { $0.score == $1.score ? $0.ordinal > $1.ordinal : $0.score > $1.score }
@@ -1853,6 +1991,20 @@ enum GoldgramOUArchiveSearch {
         }.sorted { $0.ordinal < $1.ordinal }
     }
 
+    static func source(archive: GoldgramOUPagedArchive,refs: [GoldgramOUPagedArchive.Ref],fact: GoldgramOUPagedArchive.Digest.Fact) throws -> GoldgramOUPagedArchive.Turn {
+        guard fact.ordinal > 0, !fact.quote.isEmpty else { throw GoldgramOUPagedArchive.Failure.invalid }
+        var offset = 0
+        for ref in refs {
+            if fact.ordinal <= offset+ref.count {
+                let turns = try archive.readPage(ref)
+                let i = fact.ordinal-offset-1
+                guard turns.indices.contains(i), turns[i].question.contains(fact.quote) else { throw GoldgramOUPagedArchive.Failure.invalid }
+                return turns[i]
+            }
+            offset += ref.count
+        }
+        throw GoldgramOUPagedArchive.Failure.missing
+    }
     private static func preview(_ text: String, terms: [String], limit: Int) -> String {
         let start = terms.compactMap { text.range(of:$0,options:[.caseInsensitive,.diacriticInsensitive])?.lowerBound }.min() ?? text.startIndex
         let from = text.index(start,offsetBy:-30,limitedBy:text.startIndex) ?? text.startIndex
@@ -2005,6 +2157,23 @@ struct GoldgramOULiveBook {
         var next = self
         next.index.dialogues[i].memory = memory == GoldgramOUMemory() ? nil : memory
         next.index.dialogues[i].updated = now; next.index.revision = UUID()
+        return next.encode() == nil ? nil : next
+    }
+    func settingCuration(_ value: Archive.Curation,source: UUID) -> Self? {
+        guard staged.isEmpty, value.valid, active == source,
+              let i = index.dialogues.firstIndex(where:{ $0.id == source }),
+              value.pinned.allSatisfy({ $0.ordinal <= index.dialogues[i].count }) else { return nil }
+        var next = self
+        next.index.dialogues[i].curation = value == Archive.Curation() ? nil : value
+        next.index.revision = UUID()
+        return next.encode() == nil ? nil : next
+    }
+    func settingDigest(_ value: Archive.Digest,source: UUID) -> Self? {
+        guard staged.isEmpty, value.valid, active == source,
+              let i = index.dialogues.firstIndex(where:{ $0.id == source }),
+              value.through == index.dialogues[i].count else { return nil }
+        var next = self
+        next.index.dialogues[i].digest = value; next.index.revision = UUID()
         return next.encode() == nil ? nil : next
     }
     // Complete immutable prefix pages are shared; only the partial boundary is copied.
