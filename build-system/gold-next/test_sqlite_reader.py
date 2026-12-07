@@ -257,3 +257,71 @@ stop = bridge.split('func stop()', 1)[1].split('func disable(', 1)[0]
 assert 'runToken &+= 1' in stop and 'timer?.cancel()' in stop and 'session?.invalidateAndCancel()' in stop
 assert 'Cursor' not in stop and 'removeObject' not in stop
 print("Goldgram Archive Reliability: account binding / foreground / existing timer source guards passed")
+
+
+# Bridge Routing 2.0: source guards and real pure Swift policy fixture.
+routes = src.split("enum GoldgramLiveRoutePolicy {", 1)[1].split("final class GoldgramLiveBridge:", 1)[0]
+assert 'static func validated(' in routes
+assert 'Set(enabled).count == enabled.count' in routes
+assert 'index >= 2' in routes
+assert 'String(p) == String(parts[1])' in routes
+assert 'remoteRetryAt[$0]' in routes
+assert 'wifi && now >= localRetryAt' in routes
+assert 'routesV2' in bridge and 'manualRouteV2' in bridge
+assert 'return ["", "", "", ""]' in bridge
+assert 'storeManualHost(routes[0], account: account)' in bridge
+route_save = bridge.split('func saveRoutes(', 1)[1].split('func selectManualRoute(', 1)[0]
+assert 'activeAccountId()?.int64Value == account' in route_save
+assert 'GoldgramLiveRoutePolicy.validated(inputs)' in route_save
+assert 'Cursor' not in route_save and 'storeSecret' not in route_save
+refresh = bridge.split('private func refreshRoute(', 1)[1].split('func saveRoutes(', 1)[0]
+assert 'if !certificateBlocked' in refresh and 'rateLimitedUntil = ' not in refresh
+assert 'stop()' not in refresh
+manual = bridge.split('func selectManualRoute(', 1)[1].split('func setAutomaticRouting(', 1)[0]
+assert 'supportedHost(host, account: account)' in manual
+assert 'defaults.set(false, forKey: key(account, "automaticRoute"))' in manual
+assert 'https://\\(host)/v1/events' in poll
+assert 'supportedHost(host, account: account)' in poll
+assert 'completionHandler(nil)' in bridge
+assert 'rateLimitedUntil, now + 2' in bridge
+assert bridge.index('if pinMismatch {') < bridge.index('remoteRetryAt[attemptedHost] = now + 120')
+screen = Path(__file__).with_name("GoldgramArchiveScreen.swift").read_text()
+assert 'Настроить адреса и порты' in screen and 'Выбрать маршрут вручную' in screen
+assert 'Подтвердить адреса' in screen
+import shutil
+import subprocess
+import tempfile
+swiftc = shutil.which("swiftc")
+if swiftc:
+    fixture = r'''
+import Foundation
+enum GoldgramLiveRoutePolicy {
+''' + routes + r'''
+let p = GoldgramLiveRoutePolicy.self
+let r = p.defaults(lan: "192.168.1.102")
+precondition(p.validated(r) == r)
+precondition(p.endpoint("192.168.1.102:9000", local: true) == "192.168.1.102:9000")
+precondition(p.endpoint("8.8.8.8:8443", local: false) == "8.8.8.8:8443")
+for bad in ["https://8.8.8.8", "8.8.8.8:0", "8.8.8.8:65536", "8.8.8.8/path", "127.0.0.1", "8.8.8.8:abc", "08.8.8.8", "8.8.8.8@x"] {
+    precondition(p.endpoint(bad, local: false) == nil)
+}
+precondition(p.validated([r[0], r[1], "", ""]) != nil)
+precondition(p.validated([r[0], r[1], r[1], ""]) == nil)
+precondition(p.validated([r[1], r[0], "", ""]) == nil)
+precondition(p.selectedHost(wifi: true, routes: r, now: 10, localRetryAt: 0, remoteRetryAt: [:]) == r[0])
+precondition(p.selectedHost(wifi: false, routes: r, now: 10, localRetryAt: 0, remoteRetryAt: [:]) == r[1])
+precondition(p.selectedHost(wifi: true, routes: r, now: 10, localRetryAt: 120, remoteRetryAt: [r[1]: 120]) == r[2])
+precondition(p.selectedHost(wifi: false, routes: r, now: 10, localRetryAt: 0, remoteRetryAt: [r[1]: 120, r[2]: 120]) == r[3])
+let retired = [r[0], r[1], r[2], ""]
+precondition(p.selectedHost(wifi: false, routes: retired, now: 10, localRetryAt: 0, remoteRetryAt: [r[1]: 120]) == r[2])
+print("Goldgram Bridge Routing: pure Swift policy tests passed")
+'''
+    with tempfile.TemporaryDirectory() as td:
+        source = Path(td) / "main.swift"
+        source.write_text(fixture)
+        binary = Path(td) / "route_test"
+        subprocess.run([swiftc, str(source), "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+else:
+    print("Goldgram Bridge Routing: swiftc unavailable; pure Swift test not run")
+print("Goldgram Bridge Routing: source guards passed")

@@ -4480,21 +4480,95 @@ enum GoldgramLiveRetryPolicy {
     }
 }
 
-// #227: pure route selection. Both endpoints are the SAME pinned iPhone 8
-// archive; no independent cursors or speculative parallel import.
+// Bridge Routing 2.0: explicit, account-local endpoint configuration.
 enum GoldgramLiveRoutePolicy {
     static let f3Host = "179.253.88.30"
+    static let newF3Host = "48.102.7.19"
+    static let oldVPSHost = "194.87.235.144"
     static let defaultLANHost = "192.168.1.102"
     static let localRetrySeconds: TimeInterval = 120
     static let localPinRetrySeconds: TimeInterval = 600
+    static let labels = ["LAN", "F3 Cloud (основной)", "F3 Cloud (дополнительный)", "RUVDS (резерв)"]
 
-    static func selectedHost(wifi: Bool, localHost: String,
-                             now: TimeInterval, localRetryAt: TimeInterval) -> String {
-        wifi && now >= localRetryAt ? localHost : f3Host
+    static func ipv4(_ host: String) -> [UInt8]? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        let bytes = parts.compactMap { part -> UInt8? in
+            guard let byte = UInt8(part), String(byte) == String(part) else { return nil }
+            return byte
+        }
+        return bytes.count == 4 ? bytes : nil
+    }
+
+    static func privateIPv4(_ host: String) -> Bool {
+        guard let a = ipv4(host) else { return false }
+        return a[0] == 10 || (a[0] == 172 && (16...31).contains(a[1])) ||
+            (a[0] == 192 && a[1] == 168)
+    }
+
+    // Only numeric IPv4 endpoints, never URLs, DNS, paths or userinfo.
+    static func endpoint(_ input: String, local: Bool) -> String? {
+        let parts = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 1 || parts.count == 2 else { return nil }
+        let host = String(parts[0])
+        guard let a = ipv4(host), privateIPv4(host) == local else { return nil }
+        if !local {
+            guard a[0] > 0, a[0] < 224, a[0] != 127,
+                  !(a[0] == 169 && a[1] == 254),
+                  !(a[0] == 100 && (64...127).contains(a[1])) else { return nil }
+        }
+        let port: Int
+        if parts.count == 2 {
+            guard let p = Int(parts[1]), (1...65535).contains(p),
+                  String(p) == String(parts[1]) else { return nil }
+            port = p
+        } else {
+            port = local ? 8873 : 443
+        }
+        return "\(host):\(port)"
+    }
+
+    static func normalized(_ input: String) -> String? {
+        endpoint(input, local: true) ?? endpoint(input, local: false)
+    }
+
+    static func isLAN(_ endpoint: String) -> Bool {
+        privateIPv4(String(endpoint.split(separator: ":").first ?? ""))
+    }
+
+    static func validated(_ inputs: [String]) -> [String]? {
+        guard inputs.count == 4 else { return nil }
+        var result: [String] = []
+        for (index, input) in inputs.enumerated() {
+            if index >= 2 && input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                result.append("")
+            } else {
+                guard let value = endpoint(input, local: index == 0) else { return nil }
+                result.append(value)
+            }
+        }
+        let enabled = result.filter { !$0.isEmpty }
+        guard Set(enabled).count == enabled.count else { return nil }
+        return result
+    }
+
+    static func defaults(lan: String) -> [String] {
+        [endpoint(lan, local: true) ?? "\(defaultLANHost):8873",
+         "\(newF3Host):443", "\(f3Host):443", "\(oldVPSHost):443"]
+    }
+
+    static func selectedHost(wifi: Bool, routes: [String], now: TimeInterval,
+                             localRetryAt: TimeInterval, remoteRetryAt: [String: TimeInterval]) -> String {
+        if wifi && now >= localRetryAt { return routes[0] }
+        let remotes = routes.dropFirst().filter { !$0.isEmpty }
+        return remotes.first { (remoteRetryAt[$0] ?? 0) <= now }
+            ?? remotes.min { (remoteRetryAt[$0] ?? 0) < (remoteRetryAt[$1] ?? 0) }
+            ?? routes[1]
     }
 }
 
-final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
+final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
     static let shared = GoldgramLiveBridge()
     private let defaults = UserDefaults.standard
     private let tokenService = "com.goldgram.livebridge.iphone8"
@@ -4516,6 +4590,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
     private var sessionHost: String?
     private var wifiAvailable = false
     private var localRetryAt: TimeInterval = 0
+    private var remoteRetryAt: [String: TimeInterval] = [:]
     private var retryNotBefore: TimeInterval = 0
     private var rateLimitedUntil: TimeInterval = 0
     private var consecutiveFailures = 0
@@ -4618,7 +4693,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
     // imported records or event cursors. Old callbacks are rejected by token.
     private func createHTTPSession(host: String) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
-        let local = Self.privateIPv4(host)
+        let local = GoldgramLiveRoutePolicy.isLAN(host)
         configuration.timeoutIntervalForRequest = local ? 10 : 20
         configuration.timeoutIntervalForResource = local ? 15 : 35
         configuration.waitsForConnectivity = !local
@@ -4660,11 +4735,11 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
                 : GoldgramLiveRoutePolicy.localRetrySeconds)
             clearPinRejection()
             retryNotBefore = max(rateLimitedUntil, now + 2)
-            renewSession(host: GoldgramLiveRoutePolicy.f3Host)
+            renewSession(host: selectedHost(account: account))
             let ticket = runToken
             status(pinMismatch
-                ? "Live авто: чужой TLS-сертификат в локальной сети; пробуем F3 с прежним PIN"
-                : "Live авто: локальный iPhone 8 недоступен [\(errorCode)]; подключаем F3")
+                ? "Live авто: чужой TLS-сертификат в локальной сети; пробуем удалённый маршрут с прежним PIN"
+                : "Live авто: локальный iPhone 8 недоступен [\(errorCode)]; переключаем маршрут")
             DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(2)) { [weak self] in
                 guard let self, self.runToken == ticket else { return }
                 self.poll()
@@ -4675,6 +4750,24 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
             certificateBlocked = true
             status("Live TLS: сертификат не совпал с закреплённым SHA-256; автоматические повторы остановлены")
             return
+        }
+        if let account = runningAccount, automaticRoutingEnabled(account: account),
+           !GoldgramLiveRoutePolicy.isLAN(attemptedHost),
+           GoldgramLiveRetryPolicy.isConnectionError(errorCode),
+           !GoldgramLiveRetryPolicy.isTLSError(errorCode) {
+            remoteRetryAt[attemptedHost] = now + 120
+            let next = selectedHost(account: account)
+            if next != attemptedHost && (remoteRetryAt[next] ?? 0) <= now {
+                retryNotBefore = max(rateLimitedUntil, now + 2)
+                renewSession(host: next)
+                status("Live авто: сетевой сбой; переключение на \(routeLabel(account: account, host: next))")
+                let ticket = runToken
+                DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(2)) { [weak self] in
+                    guard let self, self.runToken == ticket else { return }
+                    self.poll()
+                }
+                return
+            }
         }
         consecutiveFailures = min(20, consecutiveFailures + 1)
         let delay = GoldgramLiveRetryPolicy.networkDelay(consecutiveFailures)
@@ -4710,9 +4803,22 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
         defaults.bool(forKey: key(account, "automaticRoute"))
     }
 
+    func routeSettings(account: Int64) -> [String] {
+        if defaults.object(forKey: key(account, "routesV2")) != nil {
+            guard let saved = defaults.stringArray(forKey: key(account, "routesV2")),
+                  let validated = GoldgramLiveRoutePolicy.validated(saved) else {
+                // Invalid saved configuration must not silently revive a retired relay.
+                return ["", "", "", ""]
+            }
+            return validated
+        }
+        let legacy = defaults.string(forKey: key(account, "lastLANHost"))
+            ?? defaults.string(forKey: key(account, "host")) ?? ""
+        return GoldgramLiveRoutePolicy.defaults(lan: legacy)
+    }
+
     private func automaticLANHost(account: Int64) -> String {
-        let stored = defaults.string(forKey: key(account, "lastLANHost")) ?? ""
-        return Self.privateIPv4(stored) ? stored : GoldgramLiveRoutePolicy.defaultLANHost
+        routeSettings(account: account)[0]
     }
 
     private func selectedHost(account: Int64) -> String {
@@ -4720,67 +4826,94 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
             return configuredHost(account: account)
         }
         return GoldgramLiveRoutePolicy.selectedHost(
-            wifi: wifiAvailable, localHost: automaticLANHost(account: account),
-            now: ProcessInfo.processInfo.systemUptime, localRetryAt: localRetryAt)
+            wifi: wifiAvailable, routes: routeSettings(account: account),
+            now: ProcessInfo.processInfo.systemUptime, localRetryAt: localRetryAt,
+            remoteRetryAt: remoteRetryAt)
+    }
+
+    func routeLabel(account: Int64, host: String) -> String {
+        let index = routeSettings(account: account).firstIndex(of: host)
+        return index.map { GoldgramLiveRoutePolicy.labels[$0] } ?? "Ручной"
     }
 
     func currentRouteDescription(account: Int64) -> String {
-        guard automaticRoutingEnabled(account: account) else {
-            return "Ручной: \(configuredHost(account: account))"
-        }
         let host = runningAccount == account ? (sessionHost ?? selectedHost(account: account)) :
             selectedHost(account: account)
-        return host == GoldgramLiveRoutePolicy.f3Host ?
-            "Авто: F3 Cloud (HTTPS/443)" : "Авто: локальный Wi-Fi (\(host):8873)"
+        let mode = automaticRoutingEnabled(account: account) ? "Авто" : "Ручной"
+        return "\(mode): \(routeLabel(account: account, host: host)) (\(host))"
+    }
+
+    private func refreshRoute(account: Int64) {
+        guard isEnabled(account: account) else { return }
+        // Keep server backoff and certificate blocks on explicit route edits.
+        if runningAccount == account {
+            localRetryAt = 0
+            remoteRetryAt.removeAll()
+            if !certificateBlocked { renewSession(); poll() }
+        } else {
+            start(account: account)
+        }
+    }
+
+    @discardableResult
+    func saveRoutes(account: Int64, inputs: [String]) -> Bool {
+        guard account > 0, GoldgramArchiveReader.activeAccountId()?.int64Value == account,
+              let routes = GoldgramLiveRoutePolicy.validated(inputs) else { return false }
+        let old = configuredHost(account: account)
+        defaults.set(routes, forKey: key(account, "routesV2"))
+        // If a selected endpoint was removed, explicitly revert manual choice to LAN.
+        if !routes.contains(old) {
+            storeManualHost(routes[0], account: account)
+        }
+        refreshRoute(account: account)
+        return true
+    }
+
+    @discardableResult
+    func selectManualRoute(account: Int64, host: String) -> Bool {
+        guard account > 0, GoldgramArchiveReader.activeAccountId()?.int64Value == account,
+              isEnabled(account: account), readSecret(account: account) != nil,
+              supportedHost(host, account: account) else { return false }
+        storeManualHost(host, account: account)
+        defaults.set(false, forKey: key(account, "automaticRoute"))
+        refreshRoute(account: account)
+        return true
     }
 
     @discardableResult
     func setAutomaticRouting(account: Int64, enabled: Bool) -> Bool {
-        guard account > 0, isEnabled(account: account),
-              readSecret(account: account) != nil else { return false }
+        guard account > 0, GoldgramArchiveReader.activeAccountId()?.int64Value == account,
+              isEnabled(account: account), readSecret(account: account) != nil else { return false }
         defaults.set(enabled, forKey: key(account, "automaticRoute"))
-        stop()
-        start(account: account)
-        poll()
+        refreshRoute(account: account)
         return true
     }
 
-    static func privateIPv4(_ value: String) -> Bool {
-        let segments = value.split(separator: ".", omittingEmptySubsequences: false)
-        guard segments.count == 4 else { return false }
-        let octets = segments.compactMap { UInt8($0) }
-        guard octets.count == 4 else { return false }
-        return octets[0] == 10 ||
-            (octets[0] == 172 && (16...31).contains(octets[1])) ||
-            (octets[0] == 192 && octets[1] == 168)
+    private func catchupDelayMs(account: Int64, host: String) -> Int {
+        let index = routeSettings(account: account).firstIndex(of: host)
+        return index == 0 ? 40 : (index == 3 ? 600 : 150)
     }
 
-    // #226: two explicitly approved public TCP relays for the same pinned
-    // iPhone 8 source. Each relay only forwards TLS; neither is trusted to
-    // change the certificate, token, account or committed SQLite cursors.
-    private static let publicRelays: Set<String> = [
-        "194.87.235.144", // RUVDS — preserved fallback
-        "179.253.88.30"   // F3 Cloud
-    ]
-
-    // #224: fast LAN catch-up only. Keep the gentler backoff for the VPS.
-    // Both paths retain the single in-flight gate and cursor-after-COMMIT.
-    static func catchupDelayMs(host: String) -> Int {
-        // #235: same single in-flight gate and HTTP Retry-After policy.
-        // Reserve RUVDS remains conservative; F3 and LAN catch up faster.
-        privateIPv4(host) ? 40 : (host == GoldgramLiveRoutePolicy.f3Host ? 150 : 600)
+    private func supportedHost(_ value: String, account: Int64) -> Bool {
+        !value.isEmpty && routeSettings(account: account).contains(value)
     }
 
-    static func supportedHost(_ value: String) -> Bool {
-        privateIPv4(value) || publicRelays.contains(value)
-    }
-
-    static func port(for host: String) -> Int {
-        publicRelays.contains(host) ? 443 : 8873
+    // The old host key is retained for a rollback to #376. New ports/relays
+    // are stored separately and never written in the incompatible old format.
+    private func storeManualHost(_ endpoint: String, account: Int64) {
+        defaults.set(endpoint, forKey: key(account, "manualRouteV2"))
+        let host = String(endpoint.split(separator: ":").first ?? "")
+        let legacyLocal = GoldgramLiveRoutePolicy.privateIPv4(host) && endpoint == "\(host):8873"
+        let legacyRemote = (host == GoldgramLiveRoutePolicy.f3Host ||
+                            host == GoldgramLiveRoutePolicy.oldVPSHost) && endpoint == "\(host):443"
+        if legacyLocal || legacyRemote { defaults.set(host, forKey: key(account, "host")) }
+        if legacyLocal { defaults.set(host, forKey: key(account, "lastLANHost")) }
     }
 
     func configuredHost(account: Int64) -> String {
-        defaults.string(forKey: key(account, "host")) ?? ""
+        let stored = defaults.string(forKey: key(account, "manualRouteV2"))
+            ?? defaults.string(forKey: key(account, "host")) ?? ""
+        return GoldgramLiveRoutePolicy.normalized(stored) ?? ""
     }
 
     func configuredPin(account: Int64) -> String {
@@ -4825,10 +4958,11 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
     }
 
     func configure(account: Int64, host: String, pin: String, token: String) -> Bool {
-        let normalizedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedHost = GoldgramLiveRoutePolicy.normalized(host) ?? ""
         let normalizedPin = pin.lowercased().filter { !$0.isWhitespace && $0 != ":" }
         let normalizedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard account > 0, Self.supportedHost(normalizedHost),
+        guard account > 0, GoldgramArchiveReader.activeAccountId()?.int64Value == account,
+              supportedHost(normalizedHost, account: account),
               normalizedPin.count == 64,
               normalizedPin.allSatisfy({ $0.isHexDigit }) else {
             lastStatus = "Неверный IP или отпечаток сертификата"
@@ -4856,10 +4990,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
             defaults.removeObject(forKey: key(account, "editsCursor"))
             defaults.removeObject(forKey: key(account, "deletionsCursor"))
         }
-        defaults.set(normalizedHost, forKey: key(account, "host"))
-        if Self.privateIPv4(normalizedHost) {
-            defaults.set(normalizedHost, forKey: key(account, "lastLANHost"))
-        }
+        storeManualHost(normalizedHost, account: account)
         defaults.set(normalizedPin, forKey: key(account, "pin"))
         defaults.set(true, forKey: key(account, "enabled"))
         stop()
@@ -4883,6 +5014,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
         proofCapable = false
         lastInlineSweep = 0
         localRetryAt = 0
+        remoteRetryAt.removeAll()
         retryNotBefore = 0
         rateLimitedUntil = 0
         consecutiveFailures = 0
@@ -4901,7 +5033,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
 
     func start(account: Int64) {
         guard account > 0, isEnabled(account: account),
-              Self.supportedHost(configuredHost(account: account)),
+              supportedHost(configuredHost(account: account), account: account),
               configuredPin(account: account).count == 64,
               readSecret(account: account) != nil else {
             return
@@ -4990,8 +5122,9 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
         let proofSuffix = proofCapable ? "&proofs_after=\(proofs)" : ""
         let host = selectedHost(account: account)
         if sessionHost != host { renewSession(host: host) }
-        guard let session, let url = URL(string:
-            "https://\(host):\(Self.port(for: host))/v1/events?edits_after=\(edits)&deletions_after=\(deletions)\(proofSuffix)") else {
+        guard supportedHost(host, account: account),
+              let session, let url = URL(string:
+            "https://\(host)/v1/events?edits_after=\(edits)&deletions_after=\(deletions)\(proofSuffix)") else {
             return
         }
         inFlight = true
@@ -5093,14 +5226,14 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
                     let networkMs = max(0, Int((responseReceivedAt - requestStartedAt) * 1000))
                     let importMs = max(0, Int((now - responseReceivedAt) * 1000))
                     let routeLabel = self.automaticRoutingEnabled(account: account) ?
-                        (host == GoldgramLiveRoutePolicy.f3Host ? "F3 Cloud" : "Wi-Fi") : "ручной \(host)"
+                        self.routeLabel(account: account, host: host) : "ручной \(self.routeLabel(account: account, host: host))"
                     self.status("Live [\(routeLabel)]: +\(changes) событий, +\(imported) оригиналов, отложено каналов \(deferred), спорных \(pending) (хронология: \(chronologyPending)), курсоры \(nextEdits)/\(nextDeletes); сеть \(networkMs) мс, импорт \(importMs) мс")
                     // Catch up the old archive quickly without waiting one
                     // 12-second interval per historical batch. Limited by
                     // the importer transaction and its single in-flight gate.
                     if advanced {
                         DispatchQueue.main.asyncAfter(
-                            deadline: .now() + .milliseconds(Self.catchupDelayMs(host: host))) { [weak self] in
+                            deadline: .now() + .milliseconds(self.catchupDelayMs(account: account, host: host))) { [weak self] in
                             guard let self, self.runToken == ticket else { return }
                             self.poll()
                         }
@@ -5116,6 +5249,14 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
             }
         }
         task.resume()
+    }
+
+    // Do not follow redirects to a different endpoint with the paired token.
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,

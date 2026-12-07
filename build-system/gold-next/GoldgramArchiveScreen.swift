@@ -1017,14 +1017,20 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         alert.addAction(UIAlertAction(title: "Подключить iPhone 8", style: .default) { [weak self] _ in
             self?.showLivePairing(account: account)
         })
+        alert.addAction(UIAlertAction(title: "Настроить адреса и порты", style: .default) { [weak self] _ in
+            self?.showLiveRoutes(account: account)
+        })
         if enabled {
+            alert.addAction(UIAlertAction(title: "Выбрать маршрут вручную", style: .default) { [weak self] _ in
+                self?.showLiveManualRoute(account: account)
+            })
             alert.addAction(UIAlertAction(
-                title: automatic ? "Отключить авто-маршрут" : "Авто: Wi-Fi → F3 Cloud",
+                title: automatic ? "Отключить авто-маршрут" : "Включить авто-маршрут",
                 style: .default) { [weak self] _ in
                 let ok = bridge.setAutomaticRouting(account: account, enabled: !automatic)
                 self?.showPhone8ImportResult(ok
                     ? (!automatic
-                        ? "Автомаршрут включён: сначала домашний Wi-Fi, при недоступности — F3 Cloud. TLS PIN, токен и курсоры общие."
+                        ? "Автомаршрут включён: LAN → основной → дополнительный → резервный сервер. TLS PIN, токен и курсоры общие."
                         : "Автомаршрут выключен; используется адрес, сохранённый вручную.")
                     : "Не удалось изменить маршрут; проверь настройки Live.")
             })
@@ -1043,18 +1049,56 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         present(alert, animated: true)
     }
 
+    private func showLiveRoutes(account: Int64) {
+        let bridge = GoldgramLiveBridge.shared
+        let routes = bridge.routeSettings(account: account)
+        let alert = UIAlertController(title: "Goldgram · адреса маршрутов",
+            message: "Поля сверху вниз:\n1. LAN\n2. Основной F3 Cloud\n3. Дополнительный F3 Cloud\n4. Резервный RUVDS\n\nФормат IP:порт. Поля 1–2 обязательны; 3–4 можно очистить для отключения. Только свои доверенные ретрансляторы. Если выбранный вручную адрес удалён или изменён, выбирается LAN. PIN и секрет не меняются.",
+            preferredStyle: .alert)
+        for index in 0..<4 {
+            alert.addTextField { field in
+                field.placeholder = GoldgramLiveRoutePolicy.labels[index]
+                field.accessibilityLabel = GoldgramLiveRoutePolicy.labels[index]
+                field.clearButtonMode = .whileEditing
+                field.text = routes[index]
+                field.keyboardType = .numbersAndPunctuation
+                field.autocorrectionType = .no
+            }
+        }
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Подтвердить адреса", style: .default) { [weak self, weak alert] _ in
+            let inputs = alert?.textFields?.map { $0.text ?? "" } ?? []
+            let ok = bridge.saveRoutes(account: account, inputs: inputs)
+            self?.showPhone8ImportResult(ok
+                ? "Маршруты сохранены. Для проверки выберите нужный маршрут вручную; секрет, PIN и архив не изменены."
+                : "Проверь IPv4, порты 1–65535, обязательные поля и отсутствие дубликатов.")
+        })
+        present(alert, animated: true)
+    }
+
+    private func showLiveManualRoute(account: Int64) {
+        let bridge = GoldgramLiveBridge.shared
+        let alert = UIAlertController(title: "Ручной маршрут",
+            message: "Автомаршрут будет выключен. Другие серверы не используются при сбое.",
+            preferredStyle: .alert)
+        for (index, host) in bridge.routeSettings(account: account).enumerated() where !host.isEmpty {
+            alert.addAction(UIAlertAction(title: "\(GoldgramLiveRoutePolicy.labels[index]) · \(host)", style: .default) { [weak self] _ in
+                let ok = bridge.selectManualRoute(account: account, host: host)
+                self?.showPhone8ImportResult(ok ? "Ручной маршрут: \(host). Проверь статус Live и тестовую доставку." : "Не удалось выбрать маршрут.")
+            })
+        }
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        present(alert, animated: true)
+    }
+
     private func showLivePairing(account: Int64) {
         let bridge = GoldgramLiveBridge.shared
         let alert = UIAlertController(
             title: "iPhone 8 · защищённое подключение",
-            message: "Введи IP iPhone 8, F3 Cloud 179.253.88.30 или " +
-                "резервный RUVDS 194.87.235.144, SHA-256 сертификата и " +
-                "секрет подключения. Порты: локально 8873, VPS 443. " +
-                "При смене адреса существующий секрет можно не вводить. " +
-                "После подключения можно включить автоматический маршрут в меню Live.",
+            message: "Введи один из подтверждённых адресов в формате IP:порт, SHA-256 сертификата и секрет. Адреса редактируются отдельно в меню Live. При смене адреса существующий секрет можно не вводить.",
             preferredStyle: .alert)
         alert.addTextField { field in
-            field.placeholder = "192.168.1.102 или 179.253.88.30"
+            field.placeholder = "IP:порт"
             field.text = bridge.configuredHost(account: account)
             field.keyboardType = .numbersAndPunctuation
             field.autocorrectionType = .no
