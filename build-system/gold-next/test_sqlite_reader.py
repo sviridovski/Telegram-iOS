@@ -233,3 +233,27 @@ for fast in (False, True):
     assert ids(search(a, sort_mode=2, fast=fast)) == [(0,10,7),(2,20,7),(3,20,7)]
     assert ids(search(a, sort_mode=1, fast=fast)) == [(2,20,7),(0,10,7),(3,20,7)]
 print("Goldgram #259 date range and ordered archive pages OK")
+
+# Archive Reliability 2.0: foreground lifecycle wiring, not a new polling loop.
+binding = src.split('public func goldgramBindActiveAccountV1(', 1)[1].split('// Goldgram #75', 1)[0]
+assert binding.index('GoldgramArchiveReader.updateSelectedAccount(id)') < binding.index('GoldgramLiveBridge.shared.selectedAccountDidBind(id)')
+bridge = src.split('final class GoldgramLiveBridge:', 1)[1]
+selected = bridge.split('func selectedAccountDidBind(', 1)[1].split('@objc private func activated()', 1)[0]
+assert 'guard account == max(0, id)' in selected
+assert 'running != account || !isEnabled(account: running)' in selected
+assert selected.index('stop()') < selected.index('guard account > 0, isEnabled(account: account)')
+assert selected.index('UIApplication.shared.applicationState == .active') < selected.index('start(account: account)')
+assert 'guard runningAccount != account || timer == nil else { return }' in selected
+assert 'poll()' not in selected and 'renewSession' not in selected
+activation = bridge.split('@objc private func activated()', 1)[1].split('func pollNow()', 1)[0]
+assert 'selectedAccountDidBind(GoldgramArchiveReader.activeAccountId()?.int64Value ?? 0)' in activation
+assert 'poll()' in activation
+assert bridge.count('repeating: .seconds(12)') == 1
+poll = bridge.split('private func poll()', 1)[1].split('func urlSession(', 1)[0]
+assert 'isEnabled(account: account)' in poll
+assert poll.index('self.isEnabled(account: account)') < poll.index('GoldgramHistoryStore.importPhone8Bundle')
+assert 'self.runToken == ticket' in poll
+stop = bridge.split('func stop()', 1)[1].split('func disable(', 1)[0]
+assert 'runToken &+= 1' in stop and 'timer?.cancel()' in stop and 'session?.invalidateAndCancel()' in stop
+assert 'Cursor' not in stop and 'removeObject' not in stop
+print("Goldgram Archive Reliability: account binding / foreground / existing timer source guards passed")

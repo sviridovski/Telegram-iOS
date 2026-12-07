@@ -2789,6 +2789,10 @@ public func goldgramBindActiveAccountV1(_ id: Int64) {
     GoldgramSQLiteLease.bindApplicationOnMain()
     #endif
     GoldgramArchiveReader.updateSelectedAccount(id)
+    #if os(iOS)
+    // The authenticated account publication is independent of archive UI.
+    GoldgramLiveBridge.shared.selectedAccountDidBind(id)
+    #endif
 }
 
 
@@ -4924,10 +4928,24 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
         start(account: account)
     }
 
-    @objc private func activated() {
-        guard let account = GoldgramArchiveReader.activeAccountId()?.int64Value,
-              account > 0 else { return }
+    // Called by authenticated account publication on main, not by a view.
+    // Repeated bindings keep the same session, backoff and existing 12s clock.
+    func selectedAccountDidBind(_ id: Int64) {
+        let account = GoldgramArchiveReader.activeAccountId()?.int64Value ?? 0
+        guard account == max(0, id) else { return }
+        if let running = runningAccount, running != account || !isEnabled(account: running) {
+            stop()
+        }
+        guard account > 0, isEnabled(account: account) else { return }
+        #if os(iOS)
+        guard UIApplication.shared.applicationState == .active else { return }
+        #endif
+        guard runningAccount != account || timer == nil else { return }
         start(account: account)
+    }
+
+    @objc private func activated() {
+        selectedAccountDidBind(GoldgramArchiveReader.activeAccountId()?.int64Value ?? 0)
         poll()
     }
 
@@ -4960,6 +4978,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
               ProcessInfo.processInfo.systemUptime >= retryNotBefore,
               !inFlight, let account = runningAccount,
               GoldgramArchiveReader.activeAccountId()?.int64Value == account,
+              isEnabled(account: account),
               defaults.bool(forKey: "GoldgramSQLiteCaptureEnabled"),
               let token = readSecret(account: account) else { return }
         #if os(iOS)
@@ -4991,6 +5010,12 @@ final class GoldgramLiveBridge: NSObject, URLSessionDelegate {
             DispatchQueue.main.async {
                 guard let self else { return }
                 guard self.runningAccount == account, self.runToken == ticket else { return }
+                guard GoldgramArchiveReader.activeAccountId()?.int64Value == account,
+                      self.isEnabled(account: account),
+                      self.defaults.bool(forKey: "GoldgramSQLiteCaptureEnabled") else {
+                    self.inFlight = false
+                    return
+                }
                 if let error {
                     let nsError = error as NSError
                     self.failTransport(
