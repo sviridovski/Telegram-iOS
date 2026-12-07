@@ -1355,6 +1355,7 @@ assert ou_cleanup_task == "GoldgramPluginRun.releaseUpdateLease(lease)"
 assert 'self.' not in ou_deinit_code
 
 # OU 2.0 core: exercise the exact Codable state and refresh policy.
+ou_finance = s.split("// BEGIN GOLDGRAM_OU_FINANCE_V1\n",1)[1].split("// END GOLDGRAM_OU_FINANCE_V1",1)[0]
 ou_core = s.split("// BEGIN GOLDGRAM_OU_CORE_V2\n",1)[1].split("// END GOLDGRAM_OU_CORE_V2",1)[0]
 ou_profiles_for_core = s.split("// BEGIN GOLDGRAM_OU_PROFILES_V1\n",1)[1].split("// END GOLDGRAM_OU_PROFILES_V1",1)[0]
 ou_core_fixture = r'''
@@ -1482,11 +1483,18 @@ precondition(GoldgramOUCore.decode(manualCore.encode())?.personalContextBytes ==
 precondition(!manualCore.saveManualModel(.init(id:"../bad",input:nil,output:nil),checked:nil))
 manualCore.resetCredentialScope()
 precondition(manualCore.personalModels.isEmpty && manualCore.personalContextBytes == nil)
+var financeCore = GoldgramOUCore()
+financeCore.financeEpoch = UUID(); financeCore.financeBudget = .init(daily:0.1,monthly:1,lowBalance:0.2)
+precondition(GoldgramOUCore.decode(financeCore.encode())?.financeBudget == financeCore.financeBudget)
+financeCore.financeBudget = .init(daily:0,monthly:nil,lowBalance:nil)
+precondition(financeCore.encode() == nil)
+financeCore.resetCredentialScope()
+precondition(financeCore.financeBudget == nil && financeCore.financeEpoch == nil)
 print("OpenUncensored core v2 functional fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp)/"main.swift"
-    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_core+ou_profiles_for_core+ou_core_fixture)
+    path.write_text("import Foundation\nimport CoreFoundation\n"+ou+ou_finance+ou_core+ou_profiles_for_core+ou_core_fixture)
     subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-core-test")],check=True,timeout=90)
     subprocess.run([str(path.parent/"ou-core-test")],check=True,timeout=30)
 
@@ -2266,8 +2274,7 @@ assert 'turns[fact.ordinal-offset-1].question.contains(fact.quote)' in ou_screen
 assert 'finish(keepIncomplete ? parser : nil, "Поток прерван до завершения.")' in s
 assert 'let received = value?.text ?? self.partial' in ou_screen
 
-# OU financial center: bounded and credential-epoch scoped local personal request ledger.
-ou_finance = s.split("// BEGIN GOLDGRAM_OU_FINANCE_V1\n",1)[1].split("// END GOLDGRAM_OU_FINANCE_V1",1)[0]
+# OU financial center: bounded and credential-epoch scoped local request ledger.
 ou_finance_fixture = r'''
 var ledger = GoldgramOUFinanceLedger(epoch:UUID())
 let epoch = ledger.epoch, now = Date(timeIntervalSince1970:1_800_000_000), op = UUID(), stopped = UUID(), pending = UUID(), profile = UUID()
@@ -2294,10 +2301,26 @@ precondition(bounded.entries.count == 1024 && bounded.dropped == 1 && bounded.en
 var worst = GoldgramOUFinanceLedger(epoch:UUID())
 for _ in 0..<GoldgramOUFinanceLedger.maxRecords {
     let id = UUID()
-    precondition(worst.begin(id:id,now:now,model:String(repeating:"/",count:160),profile:UUID()))
+    precondition(worst.begin(id:id,now:now,model:String(repeating:"/",count:160),profile:UUID(),source:.telegram))
     precondition(worst.finish(id:id,outcome:.completed,usage:["prompt_tokens":100_000_000,"completion_tokens":100_000_000,"total_tokens":100_000_000,"reasoning_tokens":100_000_000],estimateUSD:200_000_000_000_000))
 }
 precondition(worst.encode() != nil && GoldgramOUFinanceLedger.decode(worst.encode(),epoch:worst.epoch) == worst)
+let tg = UUID()
+precondition(ledger.begin(id:tg,now:now,model:"model-a",profile:nil,source:.telegram))
+precondition(ledger.entries.first?.effectiveSource == .personal && ledger.entries.last?.effectiveSource == .telegram)
+precondition(GoldgramOUFinanceLedger.decode(ledger.encode(),epoch:epoch)?.entries.last?.effectiveSource == .telegram)
+let budget = GoldgramOUFinanceLedger.Budget.parse("0,10","1.00","0.20")!
+precondition(budget.valid && budget.daily == 0.1 && budget.monthly == 1 && budget.lowBalance == 0.2)
+precondition(GoldgramOUFinanceLedger.Budget.parse("","","")?.empty == true)
+for bad in ["-1","nan","inf","0","1000001","1e4","1.1234567"] { precondition(GoldgramOUFinanceLedger.Budget.parse(bad,"","") == nil) }
+precondition(budget.warnings(ledger:ledger,projected:0,balance:nil,now:now).count == 2)
+precondition(budget.warnings(ledger:ledger,projected:1,balance:0.1,now:now).count == 4)
+precondition(GoldgramOUFinanceLedger.Budget(daily:1,monthly:nil,lowBalance:nil).warnings(ledger:ledger,projected:0,balance:nil,now:now).isEmpty)
+precondition(!budget.warnings(ledger:nil,projected:nil,balance:nil,now:now).isEmpty)
+let oldJSON = "{\"version\":1,\"epoch\":\"\(epoch.uuidString)\",\"entries\":[{\"id\":\"\(op.uuidString)\",\"timestamp\":1800000000,\"model\":\"model-a\",\"outcome\":\"started\"}],\"dropped\":0}"
+precondition(GoldgramOUFinanceLedger.decode(Data(oldJSON.utf8),epoch:epoch)?.entries.first?.effectiveSource == .personal)
+let bData = try! JSONEncoder().encode(budget)
+precondition(try! JSONDecoder().decode(GoldgramOUFinanceLedger.Budget.self,from:bData) == budget)
 print("OU finance ledger fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -2312,3 +2335,6 @@ assert 'finishOUFinance(op,outcome:' in ou_screen
 assert 'gold.ai.usage' in ou_screen
 assert 'GoldgramOUFinanceScreen' in ou_screen and 'GoldgramOUFinanceScreen' not in native_route
 assert 'beginOUFinance' not in native_route and 'writeFinance' not in native_route
+assert 'beginTelegramFinance' in native_route and 'finishTelegramFinance' in native_route
+assert 'financeAllowed = expiry == nil' in native_route
+assert '&& financeNotice.isEmpty' in ou_screen

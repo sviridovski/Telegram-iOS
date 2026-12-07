@@ -1026,6 +1026,35 @@ enum GoldgramOUProtocol {
 // BEGIN GOLDGRAM_OU_FINANCE_V1
 struct GoldgramOUFinanceLedger: Codable, Equatable {
     enum Outcome: String, Codable { case started, completed, truncated, incomplete, stopped }
+    enum Source: String, Codable { case personal, telegram }
+    struct Budget: Codable, Equatable {
+        var daily: Double?
+        var monthly: Double?
+        var lowBalance: Double?
+        var valid: Bool { [daily,monthly,lowBalance].allSatisfy { $0.map { $0.isFinite && $0 >= 0.000001 && $0 <= 1_000_000 } ?? true } }
+        var empty: Bool { daily == nil && monthly == nil && lowBalance == nil }
+        static func parse(_ daily: String,_ monthly: String,_ lowBalance: String) -> Self? {
+            let fields = [daily,monthly,lowBalance].map { $0.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".") }
+            guard fields.allSatisfy({ $0.isEmpty || ($0.utf8.count <= 20 && $0.range(of:#"^[0-9]+(\.[0-9]{1,6})?$"#,options:.regularExpression) != nil && Double($0) != nil) }) else { return nil }
+            let value = Self(daily:Double(fields[0]),monthly:Double(fields[1]),lowBalance:Double(fields[2]))
+            return value.valid ? value : nil
+        }
+        func warnings(ledger: GoldgramOUFinanceLedger?,projected: Double?,balance: Double?,now: Date = Date(),calendar: Calendar = .current) -> [String] {
+            var notes: [String] = []
+            for (period,limit) in [(Period.today,daily),(.month,monthly)] {
+                guard let limit else { continue }
+                guard let ledger else { notes.append("Бюджет: журнал недоступен, расход неизвестен."); continue }
+                let totals = GoldgramOUFinanceLedger.totals(ledger.selected(period,now:now,calendar:calendar))
+                let next = projected.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 0
+                if totals.estimateUSD + next >= limit {
+                    notes.append(period.title+": оценка с резервом достигает бюджета $"+String(format:"%.6f",limit)+".")
+                }
+            }
+            if let limit = lowBalance, let balance, balance.isFinite, balance <= limit { notes.append("Последний баланс API ниже или равен $"+String(format:"%.6f",limit)+"; данные могут устареть.") }
+            if !notes.isEmpty { notes.append("Это предупреждение, не точное списание и не блокировка. Неполные, удалённые и внешние расходы могут не учитываться.") }
+            return notes
+        }
+    }
     enum Period: Int, CaseIterable {
         case today, week, month, all
         var title: String {
@@ -1047,6 +1076,8 @@ struct GoldgramOUFinanceLedger: Codable, Equatable {
         let timestamp: Double
         let model: String
         let profile: UUID?
+        var source: Source? = nil
+        var effectiveSource: Source { source ?? .personal }
         var outcome: Outcome = .started
         var prompt: Int?
         var completion: Int?
@@ -1099,8 +1130,8 @@ struct GoldgramOUFinanceLedger: Codable, Equatable {
         guard valid, let data = try? encoder.encode(self), data.count <= Self.maxBytes else { return nil }
         return data
     }
-    mutating func begin(id: UUID, now: Date, model: String, profile: UUID?) -> Bool {
-        let entry = Entry(id:id,timestamp:now.timeIntervalSince1970,model:model,profile:profile)
+    mutating func begin(id: UUID, now: Date, model: String, profile: UUID?, source: Source = .personal) -> Bool {
+        let entry = Entry(id:id,timestamp:now.timeIntervalSince1970,model:model,profile:profile,source:source == .personal ? nil : source)
         guard entry.valid, !entries.contains(where: { $0.id == id }) else { return false }
         if entries.count == Self.maxRecords { entries.removeFirst(); if dropped < Int.max { dropped += 1 } }
         entries.append(entry); return true
@@ -1165,6 +1196,7 @@ struct GoldgramOUCore: Codable, Equatable {
     var personalOutputTokens: Int?
     // Rotated on credential invalidation; no key or key fingerprint in the usage ledger.
     var financeEpoch: UUID?
+    var financeBudget: GoldgramOUFinanceLedger.Budget?
     // Personal-only extension; legacy shared style and native Telegram limits remain unchanged.
     var personalLengthOverride: String?
     var effectivePersonalLength: String { personalLengthOverride ?? style.length }
@@ -1232,6 +1264,7 @@ struct GoldgramOUCore: Codable, Equatable {
               (0...GoldgramOUProtocol.maxContextPairs).contains(contextLimit), style.valid, telegram.valid,
               personalOutputTokens.map(GoldgramOUProtocol.personalOutputLimits.contains) ?? true,
               personalLengthOverride.map(GoldgramOUProtocol.personalExtendedLengths.contains) ?? true,
+              financeBudget.map(\.valid) ?? true,
               personalContextBytes.map(GoldgramOUProtocol.personalContextBudgets.contains) ?? true,
               selectedModel.map(GoldgramOUProtocol.validID) ?? true,
               catalogueAttempt.map(Self.stamp) ?? true, balanceAttempt.map(Self.stamp) ?? true else { return false }
@@ -1299,7 +1332,7 @@ struct GoldgramOUCore: Codable, Equatable {
     mutating func resetCredentialScope() {
         // Preserve the model preference, never reuse the previous key's balance or consent.
         catalogue = nil; balance = nil; catalogueAttempt = nil; balanceAttempt = nil
-        balanceDirty = false; directSend = false; profileApprovals = nil; personalRecallDirect = nil; personalContextBytes = nil; personalManualModels = nil; financeEpoch = nil; telegramOptions?.approval = nil
+        balanceDirty = false; directSend = false; profileApprovals = nil; personalRecallDirect = nil; personalContextBytes = nil; personalManualModels = nil; financeEpoch = nil; financeBudget = nil; telegramOptions?.approval = nil
         telegramOptions?.clearReplyApprovals()
     }
     func maySkipConfirmation(document: Bool) -> Bool { directSend && !document }
@@ -2395,6 +2428,29 @@ struct GoldgramOUCoreStore {
         return UserDefaults.standard.data(forKey:financeKey) == data
     }
     func clearFinance() { UserDefaults.standard.removeObject(forKey:financeKey) }
+    func financeWarnings(projected: Double?,canUsage: Bool,canBalance: Bool) -> [String] {
+        let state = read()
+        guard var budget = state.financeBudget else { return [] }
+        if !canUsage { budget.daily = nil; budget.monthly = nil }
+        if !canBalance { budget.lowBalance = nil }
+        let ledger: GoldgramOUFinanceLedger?
+        if canUsage {
+            if let epoch = state.financeEpoch { ledger = financeLedger(epoch:epoch) }
+            else { ledger = GoldgramOUFinanceLedger(epoch:UUID()) }
+        } else { ledger = nil }
+        return budget.warnings(ledger:ledger,projected:projected,balance:canBalance ? state.balance?.usd : nil)
+    }
+    // Called only by native authorized manual actions while their existing lease is held.
+    func beginTelegramFinance(id: UUID, model: String, profile: UUID?) -> UUID? {
+        var state = read()
+        if state.financeEpoch == nil { state.financeEpoch = UUID(); guard write(state) else { return nil } }
+        guard let epoch = state.financeEpoch, var ledger = financeLedger(epoch:epoch), ledger.begin(id:id,now:Date(),model:model,profile:profile,source:.telegram), writeFinance(ledger) else { return nil }
+        return epoch
+    }
+    func finishTelegramFinance(id: UUID,epoch: UUID,outcome: GoldgramOUFinanceLedger.Outcome,usage: [String:Int],estimate: Double?) {
+        guard var ledger = financeLedger(epoch:epoch), ledger.finish(id:id,outcome:outcome,usage:usage,estimateUSD:estimate) else { return }
+        _ = writeFinance(ledger)
+    }
     func read() -> GoldgramOUCore {
         var value = GoldgramOUCore.decode(UserDefaults.standard.data(forKey:key)) ?? GoldgramOUCore()
         // Read-only migration; the next normal settings/metadata save persists it.
@@ -3067,8 +3123,8 @@ final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked S
 final class GoldgramOUJSONTransport: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private var data = Data()
     private var finished = false
-    private let result: (String?, Bool, String?) -> Void
-    init(result: @escaping (String?, Bool, String?) -> Void) { self.result = result; super.init() }
+    private let result: (String?, Bool, String?, [String:Int]) -> Void
+    init(result: @escaping (String?, Bool, String?, [String:Int]) -> Void) { self.result = result; super.init() }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType?.lowercased() == "application/json" else {
@@ -3084,11 +3140,12 @@ final class GoldgramOUJSONTransport: NSObject, URLSessionDataDelegate, @unchecke
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard !finished else { return }
         guard error == nil, let response = GoldgramOUProtocol.completion(data) else { finish(nil,false,"OU: ответ не завершён или неверный JSON."); return }
-        finish(response.text,response.truncated,nil)
+        let root = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any]
+        finish(response.text,response.truncated,nil,usage:GoldgramAIUsagePolicy.tokens(root?["usage"]))
     }
-    private func finish(_ text: String?, _ truncated: Bool, _ error: String?) {
+    private func finish(_ text: String?, _ truncated: Bool, _ error: String?, usage: [String:Int] = [:]) {
         guard !finished else { return }; finished = true; data.removeAll()
-        DispatchQueue.main.async { [result] in result(text,truncated,error) }
+        DispatchQueue.main.async { [result] in result(text,truncated,error,usage) }
     }
 }
 
