@@ -1773,7 +1773,7 @@ assert 'ouStyle: Bool = false' in document_screen and 'OpenUncensored и обс�
 assert 'struct CreditSnapshot: Equatable' in ou and 'pending_usage_usd' in ou and 'balance_usd' in ou
 assert 'balance.snapshot.valid' in ou_core and 'var pendingUSD: Double?' in ou_core
 assert 'self.core.acceptBalance(snapshot' in ou_screen and 'balanceDetails(allowed:' in ou_screen
-assert 'no-cache, no-store, max-age=0' in ou_screen and 'String(http.statusCode)' in ou_screen
+assert 'no-cache, no-store, max-age=0' in ou_screen and 'GoldgramOUTransportFailure.http(http.statusCode)' in ou_screen
 assert 'if metadataBusy { release() }\n        requestBalance()' in ou_screen
 assert 'deadline:.now()+35' in ou_screen and 'self.balanceRefreshEpoch == epoch' in ou_screen
 assert 'self.refreshAfterPayment(key:key)' in ou_screen and 'self.coreStore.read().autoBalance' in ou_screen
@@ -2338,3 +2338,30 @@ assert 'beginOUFinance' not in native_route and 'writeFinance' not in native_rou
 assert 'beginTelegramFinance' in native_route and 'finishTelegramFinance' in native_route
 assert 'financeAllowed = expiry == nil' in native_route
 assert '&& financeNotice.isEmpty' in ou_screen
+
+# OU stability: bounded local error diagnostics; no provider response text or credentials in failures.
+ou_failure = "enum GoldgramOUTransportFailure {" + s.split("enum GoldgramOUTransportFailure {",1)[1].split("// Bounded non-streaming response transport",1)[0].strip()
+ou_failure_fixture = r'''
+for (code,part) in [(0,"нет HTTP"),(200,"формат"),(302,"отклонено"),(401,"API-ключ"),(402,"баланс"),(403,"запрещён"),(408,"ожидания"),(429,"лимит"),(500,"сервера"),(504,"ожидания"),(418,"418")] {
+    precondition(GoldgramOUTransportFailure.http(code).contains(part))
+}
+for (code,part) in [(NSURLErrorCancelled,"отменён"),(NSURLErrorTimedOut,"ожидания"),(NSURLErrorNotConnectedToInternet,"интернету"),(NSURLErrorNetworkConnectionLost,"прервано"),(NSURLErrorCannotFindHost,"недоступен"),(NSURLErrorSecureConnectionFailed,"защищённого"),(-9999,"-9999")] {
+    let error = NSError(domain:NSURLErrorDomain,code:code,userInfo:[NSLocalizedDescriptionKey:"secret https://example.invalid"])
+    let message = GoldgramOUTransportFailure.network(error)
+    precondition(message.contains(part) && !message.contains("secret"))
+}
+precondition(GoldgramOUTransportFailure.network(nil).contains("не завершён"))
+precondition(GoldgramOUTransportFailure.network(NSError(domain:"private",code:401)).contains("транспорта"))
+precondition(GoldgramOUTransportFailure.paid("Ошибка").contains("списание неизвестно"))
+print("OU stability failure fixtures passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\n"+ou_failure+"\n"+ou_failure_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-failure-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"ou-failure-test")],check=True)
+assert 'else if providerName == "OpenUncensored" { finish(keepIncomplete ? parser : nil, GoldgramOUTransportFailure.paid' in s
+assert 'guard completion != nil, session == nil else { return }' in plugins
+assert 'guard valid(), completion != nil, self.session === session else' in plugins
+assert 'let record = currentRecord(), record.ouProfileData == expectedProfileData, record.ouDialogData == expectedDialogData else' in ou_screen
+assert 'done(nil,GoldgramOUTransportFailure.http(http.statusCode))' in ou_screen

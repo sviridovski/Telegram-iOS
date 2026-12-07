@@ -4412,8 +4412,9 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         guard token != nil else { return }
         if metadataBusy { release(); render(); return }
         if let op = token { finishOUFinance(op,outcome:.stopped,usage:[:],estimate:nil) }
-        if !pendingQuestion.isEmpty { question.text = pendingQuestion; core.balanceDirty = true; saveCore() }
-        partial = ""; pendingQuestion = ""; release(); reportText = "Остановлено. Частичный ответ не добавлен."; render()
+        let wasPaid = !pendingQuestion.isEmpty
+        if wasPaid { question.text = pendingQuestion; core.balanceDirty = true; saveCore() }
+        partial = ""; pendingQuestion = ""; release(); reportText = wasPaid ? GoldgramOUTransportFailure.paid("Остановлено. Частичный ответ не добавлен.") : "Остановлено. Частичный ответ не добавлен."; render()
     }
     @objc private func switchProvider() {
         if metadataBusy { release() }
@@ -5020,9 +5021,9 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                 let allowed = self.valid() && self.credential.read() == currentKey
                 self.release()
                 guard allowed else { self.reportText = "Запрос отменён"; self.render(); return }
-                if let error { done(nil,"Ошибка сети (код "+String((error as NSError).code)+")."); return }
-                guard let http = response as? HTTPURLResponse else { done(nil,"Нет HTTP-ответа."); return }
-                guard http.statusCode == 200 else { done(nil,"HTTP "+String(http.statusCode)+"."); return }
+                if let error { done(nil,GoldgramOUTransportFailure.network(error)); return }
+                guard let http = response as? HTTPURLResponse else { done(nil,GoldgramOUTransportFailure.http(0)); return }
+                guard http.statusCode == 200 else { done(nil,GoldgramOUTransportFailure.http(http.statusCode)); return }
                 guard let data, !data.isEmpty, data.count <= (key == nil ? 2*1024*1024 : 64*1024) else { done(nil,"Пустой или слишком большой ответ."); return }
                 done(data,nil)
             }
@@ -5716,7 +5717,8 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         let task = session.dataTask(with:request)
         beginOUFinance(op,model:model.id,profile:scope.profile)
         render()
-        guard token == op, valid(), credential.read() == key, self.scope == scope, profileData == expectedProfileData, dialogData == expectedDialogData else {
+        guard token == op, valid(), credential.read() == key, self.scope == scope, profileData == expectedProfileData, dialogData == expectedDialogData,
+              let record = currentRecord(), record.ouProfileData == expectedProfileData, record.ouDialogData == expectedDialogData else {
             task.cancel(); if token == op { cancel() }; return
         }
         task.resume()
@@ -7910,7 +7912,9 @@ private final class GoldgramOUTelegramRun: NSObject {
         alert = prompt; presenter.present(prompt,animated:true)
     }
     private func launch(key: String,body: Data,streaming: Bool,preview: Bool,markBalanceDirty: ()->Bool) {
-        guard completion != nil, session == nil, valid(), let presenter, presenter.viewIfLoaded?.window != nil,
+        // A duplicate delayed confirmation must not cancel an already running paid request.
+        guard completion != nil, session == nil else { return }
+        guard valid(), let presenter, presenter.viewIfLoaded?.window != nil,
               presenter.presentedViewController == nil, let url = URL(string:GoldgramOUProtocol.completionURL), markBalanceDirty() else {
             finish(nil,"OU: настройки или чат изменились; запрос не отправлен."); return
         }
@@ -7947,7 +7951,9 @@ private final class GoldgramOUTelegramRun: NSObject {
         let session = URLSession(configuration:config,delegate:transport,delegateQueue:nil); self.session = session
         let task = session.dataTask(with:request)
         guard valid(), completion != nil else { task.cancel(); finish(nil,"OU: запрос не отправлен."); return }
-        financeStarted = true; financeBegin?(); task.resume()
+        financeStarted = true; financeBegin?()
+        guard valid(), completion != nil, self.session === session else { task.cancel(); finish(nil,"OU: запрос не отправлен."); return }
+        task.resume()
     }
     private func recordFinance(_ outcome: GoldgramOUFinanceLedger.Outcome,usage: [String:Int] = [:]) {
         guard financeStarted else { return }; financeStarted = false
@@ -7963,7 +7969,10 @@ private final class GoldgramOUTelegramRun: NSObject {
         if let replyKind { output["ouReplyKind"] = replyKind.rawValue }
         finish(output,nil)
     }
-    func cancel() { recordFinance(.stopped); finish(nil,"Запрос OU остановлен. Ответ не вставлен.") }
+    func cancel() {
+        let message = financeStarted ? GoldgramOUTransportFailure.paid("Запрос OU остановлен. Ответ не вставлен.") : "Запрос OU остановлен. Ответ не вставлен."
+        recordFinance(.stopped); finish(nil,message)
+    }
     private func finish(_ output: [String:Any]?,_ error: String?) {
         guard let callback = completion else { return }
         recordFinance(.incomplete); financeBegin = nil; financeFinish = nil

@@ -3093,14 +3093,14 @@ final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked S
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType?.lowercased() == "text/event-stream" else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            finish(nil, providerName + " SSE HTTP " + String(status) + " / invalid content type")
+            finish(nil, providerName == "OpenUncensored" ? GoldgramOUTransportFailure.paid(GoldgramOUTransportFailure.http(status)) : providerName + " SSE HTTP " + String(status) + " / invalid content type")
             completionHandler(.cancel); return
         }
         completionHandler(.allow)
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard !finished else { return }
-        guard parser.feed(data) else { finish(keepIncomplete ? parser : nil, "Некорректный или слишком большой поток SSE."); dataTask.cancel(); return }
+        guard parser.feed(data) else { finish(keepIncomplete ? parser : nil, providerName == "OpenUncensored" ? GoldgramOUTransportFailure.paid("Некорректный или слишком большой поток SSE.") : "Некорректный или слишком большой поток SSE."); dataTask.cancel(); return }
         if parser.done { finish(parser, nil); return }
         if Date().timeIntervalSince(lastUpdate) >= 0.15 {
             lastUpdate = Date()
@@ -3111,11 +3111,46 @@ final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked S
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard !finished else { return }
         if parser.done { finish(parser, nil) }
+        else if providerName == "OpenUncensored" { finish(keepIncomplete ? parser : nil, GoldgramOUTransportFailure.paid(GoldgramOUTransportFailure.network(error))) }
         else { finish(keepIncomplete ? parser : nil, "Поток прерван до завершения.") }
     }
     private func finish(_ value: GoldgramSSEParser?, _ error: String?) {
         guard !finished else { return }; finished = true
         DispatchQueue.main.async { [result] in result(value, error) }
+    }
+}
+
+enum GoldgramOUTransportFailure {
+    static func http(_ status: Int) -> String {
+        switch status {
+        case 0: return "OU: нет HTTP-ответа."
+        case 200: return "OU: неожиданный формат HTTP 200."
+        case 300...399: return "OU: перенаправление HTTP \(status) отклонено."
+        case 401: return "OU: HTTP 401 — проверьте API-ключ."
+        case 402: return "OU: HTTP 402 — проверьте доступный баланс и оплату."
+        case 403: return "OU: HTTP 403 — доступ запрещён."
+        case 408, 504: return "OU: HTTP \(status) — истекло время ожидания ответа."
+        case 429: return "OU: HTTP 429 — лимит запросов; повторите позже вручную."
+        case 500...599: return "OU: HTTP \(status) — ошибка сервера."
+        default: return "OU: HTTP \(status)."
+        }
+    }
+    static func network(_ error: Error?) -> String {
+        guard let error else { return "OU: ответ не завершён." }
+        let value = error as NSError
+        guard value.domain == NSURLErrorDomain else { return "OU: ошибка транспорта." }
+        switch value.code {
+        case NSURLErrorCancelled: return "OU: запрос отменён."
+        case NSURLErrorTimedOut: return "OU: истекло время ожидания ответа."
+        case NSURLErrorNotConnectedToInternet: return "OU: нет подключения к интернету."
+        case NSURLErrorNetworkConnectionLost: return "OU: соединение прервано."
+        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed, NSURLErrorCannotConnectToHost: return "OU: сервер недоступен."
+        case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid: return "OU: ошибка защищённого соединения."
+        default: return "OU: ошибка сети (код \(value.code))."
+        }
+    }
+    static func paid(_ message: String) -> String {
+        message + " Автоповтора нет. Возможное списание неизвестно; перед повтором проверьте баланс."
     }
 }
 
@@ -3128,18 +3163,19 @@ final class GoldgramOUJSONTransport: NSObject, URLSessionDataDelegate, @unchecke
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType?.lowercased() == "application/json" else {
-            finish(nil,false,"OpenUncensored HTTP "+String((response as? HTTPURLResponse)?.statusCode ?? 0)+" / invalid content type"); completionHandler(.cancel); return
+            finish(nil,false,GoldgramOUTransportFailure.paid(GoldgramOUTransportFailure.http((response as? HTTPURLResponse)?.statusCode ?? 0))); completionHandler(.cancel); return
         }
         completionHandler(.allow)
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
         guard !finished else { return }
-        guard chunk.count <= 512 * 1024 - data.count else { finish(nil,false,"Ответ OU слишком большой."); dataTask.cancel(); return }
+        guard chunk.count <= 512 * 1024 - data.count else { finish(nil,false,GoldgramOUTransportFailure.paid("Ответ OU слишком большой.")); dataTask.cancel(); return }
         data.append(chunk)
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard !finished else { return }
-        guard error == nil, let response = GoldgramOUProtocol.completion(data) else { finish(nil,false,"OU: ответ не завершён или неверный JSON."); return }
+        if let error { finish(nil,false,GoldgramOUTransportFailure.paid(GoldgramOUTransportFailure.network(error))); return }
+        guard let response = GoldgramOUProtocol.completion(data) else { finish(nil,false,GoldgramOUTransportFailure.paid("OU: ответ не завершён или неверный JSON.")); return }
         let root = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any]
         finish(response.text,response.truncated,nil,usage:GoldgramAIUsagePolicy.tokens(root?["usage"]))
     }
