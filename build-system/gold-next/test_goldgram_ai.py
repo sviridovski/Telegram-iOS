@@ -1773,7 +1773,7 @@ assert 'ouStyle: Bool = false' in document_screen and 'OpenUncensored и обс�
 assert 'struct CreditSnapshot: Equatable' in ou and 'pending_usage_usd' in ou and 'balance_usd' in ou
 assert 'balance.snapshot.valid' in ou_core and 'var pendingUSD: Double?' in ou_core
 assert 'self.core.acceptBalance(snapshot' in ou_screen and 'balanceDetails(allowed:' in ou_screen
-assert 'no-cache, no-store, max-age=0' in ou_screen and 'GoldgramOUTransportFailure.http(http.statusCode)' in ou_screen
+assert 'no-cache, no-store, max-age=0' in ou_screen and 'GoldgramOUMetadataTransport(authenticated:key != nil)' in ou_screen
 assert 'if metadataBusy { release() }\n        requestBalance()' in ou_screen
 assert 'deadline:.now()+35' in ou_screen and 'self.balanceRefreshEpoch == epoch' in ou_screen
 assert 'self.refreshAfterPayment(key:key)' in ou_screen and 'self.coreStore.read().autoBalance' in ou_screen
@@ -2364,4 +2364,37 @@ assert 'else if providerName == "OpenUncensored" { finish(keepIncomplete ? parse
 assert 'guard completion != nil, session == nil else { return }' in plugins
 assert 'guard valid(), completion != nil, self.session === session else' in plugins
 assert 'let record = currentRecord(), record.ouProfileData == expectedProfileData, record.ouDialogData == expectedDialogData else' in ou_screen
-assert 'done(nil,GoldgramOUTransportFailure.http(http.statusCode))' in ou_screen
+assert 'GoldgramOUMetadataTransport(authenticated:key != nil)' in ou_screen
+
+# OU metadata bounds are enforced before storing chunks, not after dataTask completion.
+ou_metadata_buffer = "struct GoldgramOUMetadataBuffer {" + s.split("struct GoldgramOUMetadataBuffer {",1)[1].split("// Bounded OU GET reception",1)[0].strip()
+ou_metadata_transport = s.split("// Bounded OU GET reception",1)[1].split("// Local nonmodal progress",1)[0]
+ou_metadata_fixture = r'''
+for limit in [GoldgramOUMetadataBuffer.catalogueLimit, GoldgramOUMetadataBuffer.balanceLimit] {
+    var buffer = GoldgramOUMetadataBuffer(limit:limit)
+    precondition(buffer.accepts(length:-1))
+    precondition(buffer.accepts(length:Int64(limit)))
+    precondition(!buffer.accepts(length:Int64(limit)+1))
+    precondition(buffer.take() == nil)
+    precondition(buffer.append(Data(repeating:1,count:limit-1)))
+    precondition(buffer.append(Data([2])))
+    precondition(!buffer.append(Data([3])))
+    precondition(buffer.data.count == limit)
+    precondition(buffer.take()?.last == 2)
+    precondition(buffer.data.isEmpty)
+    precondition(!buffer.append(Data(repeating:4,count:limit+1)))
+    precondition(buffer.take() == nil)
+}
+print("OU metadata buffer fixtures passed")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\n"+ou_metadata_buffer+"\n"+ou_metadata_fixture)
+    subprocess.run(["swiftc","-swift-version","6",str(path),"-o",str(path.parent/"ou-metadata-test")],check=True,timeout=90)
+    subprocess.run([str(path.parent/"ou-metadata-test")],check=True)
+assert 'guard buffer.accepts(length:response.expectedContentLength)' in ou_metadata_transport
+assert 'guard buffer.append(chunk)' in ou_metadata_transport
+assert 'completionHandler(nil)' in ou_metadata_transport
+assert 'guard !finished else { return }; finished = true' in ou_metadata_transport
+assert 'key == nil || key == currentKey else' in ou_screen
+assert 'let task = session.dataTask(with:request)' in ou_screen

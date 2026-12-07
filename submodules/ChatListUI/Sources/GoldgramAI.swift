@@ -3185,6 +3185,62 @@ final class GoldgramOUJSONTransport: NSObject, URLSessionDataDelegate, @unchecke
     }
 }
 
+struct GoldgramOUMetadataBuffer {
+    static let catalogueLimit = 2 * 1024 * 1024
+    static let balanceLimit = 64 * 1024
+    let limit: Int
+    private(set) var data = Data()
+    func accepts(length: Int64) -> Bool { length < 0 || length <= Int64(limit) }
+    mutating func append(_ chunk: Data) -> Bool {
+        guard chunk.count <= limit - data.count else { return false }
+        data.append(chunk); return true
+    }
+    mutating func take() -> Data? {
+        let value = data
+        data = Data()
+        return value.isEmpty ? nil : value
+    }
+}
+
+// Bounded OU GET reception; the delegate queue owns all mutable state.
+final class GoldgramOUMetadataTransport: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private var buffer: GoldgramOUMetadataBuffer
+    private var finished = false
+    private let result: (Data?, String?) -> Void
+    init(authenticated: Bool, result: @escaping (Data?, String?) -> Void) {
+        buffer = GoldgramOUMetadataBuffer(limit:authenticated ? GoldgramOUMetadataBuffer.balanceLimit : GoldgramOUMetadataBuffer.catalogueLimit)
+        self.result = result; super.init()
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        finish(GoldgramOUTransportFailure.http(response.statusCode)); completionHandler(nil)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard !finished else { completionHandler(.cancel); return }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            finish(GoldgramOUTransportFailure.http((response as? HTTPURLResponse)?.statusCode ?? 0)); completionHandler(.cancel); return
+        }
+        guard buffer.accepts(length:response.expectedContentLength) else {
+            finish("Ответ OU слишком большой."); completionHandler(.cancel); return
+        }
+        completionHandler(.allow)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+        guard !finished else { return }
+        guard buffer.append(chunk) else { finish("Ответ OU слишком большой."); dataTask.cancel(); return }
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard !finished else { return }
+        finish(error.map { GoldgramOUTransportFailure.network($0) })
+    }
+    private func finish(_ error: String?) {
+        guard !finished else { return }; finished = true
+        let received = buffer.take()
+        let data = error == nil ? received : nil
+        let message = error ?? (data == nil ? "Пустой ответ OU." : nil)
+        DispatchQueue.main.async { [result] in result(data,message) }
+    }
+}
+
 // Local nonmodal progress; does not write drafts or send Telegram events.
 final class GoldgramStreamPanel: UIView {
     static let marker = 804274

@@ -5013,21 +5013,23 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         if let key { request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization") }
         let currentKey = credential.read()
         metadataBusy = true
-        let session = URLSession(configuration:config(),delegate:GoldgramAINoRedirect(),delegateQueue:nil); self.session = session
+        let transport = GoldgramOUMetadataTransport(authenticated:key != nil) { [weak self] data,error in
+            guard let self, self.token == op else { return }
+            let allowed = self.valid() && self.credential.read() == currentKey
+            self.release()
+            guard allowed else { self.reportText = "Запрос отменён"; self.render(); return }
+            done(data,error)
+        }
+        let session = URLSession(configuration:config(),delegate:transport,delegateQueue:nil); self.session = session
+        let task = session.dataTask(with:request)
         render()
-        session.dataTask(with:request) { [weak self] data,response,error in
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.token == op else { return }
-                let allowed = self.valid() && self.credential.read() == currentKey
-                self.release()
-                guard allowed else { self.reportText = "Запрос отменён"; self.render(); return }
-                if let error { done(nil,GoldgramOUTransportFailure.network(error)); return }
-                guard let http = response as? HTTPURLResponse else { done(nil,GoldgramOUTransportFailure.http(0)); return }
-                guard http.statusCode == 200 else { done(nil,GoldgramOUTransportFailure.http(http.statusCode)); return }
-                guard let data, !data.isEmpty, data.count <= (key == nil ? 2*1024*1024 : 64*1024) else { done(nil,"Пустой или слишком большой ответ."); return }
-                done(data,nil)
-            }
-        }.resume()
+        guard token == op, valid(), credential.read() == currentKey, self.session === session,
+              key == nil || key == currentKey else {
+            task.cancel()
+            if token == op { release(); reportText = "Запрос отменён"; render() }
+            return
+        }
+        task.resume()
     }
     private func saveCore() {
         if !coreStore.write(core) { reportText = "Не удалось сохранить настройки OU" }
