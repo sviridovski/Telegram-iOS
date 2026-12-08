@@ -325,3 +325,82 @@ print("Goldgram Bridge Routing: pure Swift policy tests passed")
 else:
     print("Goldgram Bridge Routing: swiftc unavailable; pure Swift test not run")
 print("Goldgram Bridge Routing: source guards passed")
+
+
+# Archive Reliability 2.0b: local content-free diagnostics, no transport changes.
+health = src.split("// BEGIN GOLDGRAM_LIVE_HEALTH_V1\n", 1)[1].split("// END GOLDGRAM_LIVE_HEALTH_V1", 1)[0]
+assert 'private var health = GoldgramLiveHealth()' in bridge
+assert 'health = GoldgramLiveHealth()' in stop
+assert 'health.begin(routeSlot: routeSettings(account: account).firstIndex(of: host))' in poll
+assert poll.index('self.runToken == ticket') < poll.index('self.health.receivedValidPayload()')
+assert poll.index('self.health.receivedValidPayload()') < poll.index('func commitCursor')
+assert poll.index('self.health.finish(.rejected') < poll.index('self.defaults.set(nextEdits')
+assert poll.index('self.defaults.set(nextProofs') < poll.index('self.health.finish(.accepted')
+assert 'invalidPayload: true' in poll
+assert 'if inFlight { health.finish(.interrupted' in bridge
+assert 'self.health.finish(.interrupted' in poll
+status_fn = bridge.split('private func status(_ new: String)', 1)[1].split('func statusForAccount(', 1)[0]
+assert status_fn.index('lastStatus = new') < status_fn.index('DispatchQueue.main.async')
+assert 'self.runToken == ticket, self.runningAccount == account' in status_fn
+health_report = bridge.split('func healthReport(account: Int64)', 1)[1].split('private func poll()', 1)[0]
+assert 'activeAccountId()?.int64Value == account' in health_report
+assert 'runningAccount == account' in health_report
+assert 'poll()' not in health_report and 'dataTask' not in health_report and 'readSecret' not in health_report
+assert 'statusForAccount(account)' in screen
+assert 'Диагностика Live' in screen and 'bridge.healthReport(account: account)' in screen
+assert 'bridge.lastStatus' not in screen
+if swiftc:
+    fixture = "import Foundation\n" + health + r'''
+let h0 = GoldgramLiveHealth()
+var h = h0
+precondition(h.attempts == 0 && h.phase == .idle && h.lastAcceptedAt == nil)
+precondition(h.report(now: 0).contains("ещё не подтверждён"))
+h.finish(.accepted, now: 1)
+precondition(h.accepted == 0 && h.phase == .idle)
+h.begin(routeSlot: 0)
+h.begin(routeSlot: 3)
+precondition(h.attempts == 1 && h.routeSlot == 0 && h.phase == .network)
+h.finish(.accepted, now: 2)
+precondition(h.accepted == 0 && h.phase == .network)
+h.receivedValidPayload()
+h.receivedValidPayload()
+precondition(h.validated == 1 && h.phase == .importing)
+h.finish(.accepted, now: 10)
+h.finish(.accepted, now: 11)
+precondition(h.accepted == 1 && h.lastAcceptedAt == 10 && h.phase == .accepted)
+precondition(h.report(now: 13).contains("3 с назад"))
+h.begin(routeSlot: 1)
+h.receivedValidPayload()
+h.finish(.rejected, now: 20)
+precondition(h.rejected == 1 && h.lastAcceptedAt == 10 && h.phase == .rejected)
+h.begin(routeSlot: 2)
+h.finish(.httpFailure, now: 21)
+precondition(h.httpFailures == 1 && h.routeSlot == 2)
+h.begin(routeSlot: 3)
+h.finish(.transportFailure, now: 22)
+precondition(h.transportFailures == 1 && h.routeSlot == 3)
+h.begin(routeSlot: 9)
+h.finish(.invalidPayload, now: 23)
+precondition(h.invalidPayloads == 1 && h.routeSlot == nil)
+h.begin(routeSlot: nil)
+h.finish(.interrupted, now: 24)
+precondition(h.interrupted == 1)
+h.begin(routeSlot: 1)
+h.receivedValidPayload()
+h.finish(.interrupted, now: 25)
+precondition(h.interrupted == 2 && h.validated == 3 && h.attempts == 7)
+h.finish(.accepted, now: 26)
+precondition(h.accepted == 1 && h.lastAcceptedAt == 10)
+h = GoldgramLiveHealth()
+precondition(h.phase == .idle && h.attempts == 0 && h.lastAcceptedAt == nil && h.routeSlot == nil)
+print("Goldgram Live health: state transitions passed")
+'''
+    with tempfile.TemporaryDirectory() as td:
+        source = Path(td) / "main.swift"
+        source.write_text(fixture)
+        binary = Path(td) / "live_health_test"
+        subprocess.run([swiftc, str(source), "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+else:
+    print("Goldgram Live health: swiftc unavailable; pure Swift test not run")
+print("Goldgram Archive Reliability 2.0b: local health source guards passed")

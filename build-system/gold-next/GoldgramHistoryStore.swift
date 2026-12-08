@@ -4481,6 +4481,83 @@ enum GoldgramLiveRetryPolicy {
 }
 
 // Bridge Routing 2.0: explicit, account-local endpoint configuration.
+// BEGIN GOLDGRAM_LIVE_HEALTH_V1
+// Content-free, in-memory observation of the existing transport. Never drives it.
+struct GoldgramLiveHealth {
+    enum Phase: String {
+        case idle = "Ожидание первой проверки"
+        case network = "Ожидание HTTPS"
+        case importing = "Проверка и обработка SQLite"
+        case accepted = "Пакет принят"
+        case rejected = "Пакет отклонён обработчиком"
+        case invalidPayload = "Неверный формат ответа"
+        case httpFailure = "Ошибка HTTP"
+        case transportFailure = "Ошибка транспорта / TLS"
+        case interrupted = "Проверка прервана"
+    }
+    private(set) var phase: Phase = .idle
+    private(set) var attempts = 0
+    private(set) var validated = 0
+    private(set) var accepted = 0
+    private(set) var rejected = 0
+    private(set) var invalidPayloads = 0
+    private(set) var httpFailures = 0
+    private(set) var transportFailures = 0
+    private(set) var interrupted = 0
+    private(set) var routeSlot: Int?
+    private(set) var lastAcceptedAt: TimeInterval?
+
+    mutating func begin(routeSlot: Int?) {
+        guard phase != .network, phase != .importing else { return }
+        self.routeSlot = routeSlot.flatMap { (0..<4).contains($0) ? $0 : nil }
+        attempts += 1
+        phase = .network
+    }
+
+    mutating func receivedValidPayload() {
+        guard phase == .network else { return }
+        validated += 1
+        phase = .importing
+    }
+
+    mutating func finish(_ outcome: Phase, now: TimeInterval) {
+        switch (phase, outcome) {
+        case (.importing, .accepted):
+            accepted += 1
+            lastAcceptedAt = now
+        case (.importing, .rejected):
+            rejected += 1
+        case (.network, .invalidPayload):
+            invalidPayloads += 1
+        case (.network, .httpFailure):
+            httpFailures += 1
+        case (.network, .transportFailure):
+            transportFailures += 1
+        case (.network, .interrupted), (.importing, .interrupted):
+            interrupted += 1
+        default:
+            return
+        }
+        phase = outcome
+    }
+
+    func report(now: TimeInterval) -> String {
+        let age = lastAcceptedAt.map {
+            "\(Int(max(0, min(31_536_000, now - $0)))) с назад"
+        } ?? "ещё не подтверждён"
+        let route = routeSlot.map { String($0 + 1) } ?? "—"
+        return "Этап: \(phase.rawValue)\nПоследний маршрут: \(route) из 4\n" +
+            "Последняя принятая проверка: \(age)\n" +
+            "Запросов: \(attempts) · ответов нужного формата: \(validated)\n" +
+            "Принято: \(accepted) · отклонено обработчиком: \(rejected)\n" +
+            "Формат: \(invalidPayloads) · HTTP: \(httpFailures) · транспорт/TLS: \(transportFailures)\n" +
+            "Прервано: \(interrupted)\n\n" +
+            "Счётчики относятся к текущему сеансу Live, включая пустые проверки. " +
+            "Они не содержат сообщения, идентификаторы, адреса или секреты и не доказывают полноту архива."
+    }
+}
+// END GOLDGRAM_LIVE_HEALTH_V1
+
 enum GoldgramLiveRoutePolicy {
     static let f3Host = "179.253.88.30"
     static let newF3Host = "48.102.7.19"
@@ -4586,6 +4663,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
     private var session: URLSession?
     private var runningAccount: Int64?
     private var inFlight = false
+    private var health = GoldgramLiveHealth()
     // Enabled only after a successful feature advertisement from V216.
     // This keeps V215 and the same account/pin working unchanged.
     private var proofCapable = false
@@ -4724,12 +4802,14 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
         let old = session
         session = createHTTPSession(host: host)
         sessionHost = host
+        if inFlight { health.finish(.interrupted, now: ProcessInfo.processInfo.systemUptime) }
         inFlight = false
         old?.invalidateAndCancel()
     }
 
     private func failTransport(_ reason: String, errorCode: Int,
                                shouldRenew: Bool, attemptedHost: String) {
+        health.finish(.transportFailure, now: ProcessInfo.processInfo.systemUptime)
         inFlight = false
         let pinMismatch = didRejectCertificate()
         let now = ProcessInfo.processInfo.systemUptime
@@ -4787,7 +4867,9 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
         status("Live \(category): \(reason) [\(errorCode)]; повтор через \(Int(delay)) с")
     }
 
-    private func failHTTP(_ code: Int, retryAfter: String?) {
+    private func failHTTP(_ code: Int, retryAfter: String?, invalidPayload: Bool = false) {
+        health.finish(invalidPayload ? .invalidPayload : .httpFailure,
+                      now: ProcessInfo.processInfo.systemUptime)
         inFlight = false
         consecutiveFailures = min(20, consecutiveFailures + 1)
         let delay = GoldgramLiveRetryPolicy.httpDelay(
@@ -5020,6 +5102,8 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
         pinLock.unlock()
         runningAccount = nil
         inFlight = false
+        health = GoldgramLiveHealth()
+        lastStatus = "Live не запущен"
         proofCapable = false
         lastInlineSweep = 0
         localRetryAt = 0
@@ -5106,12 +5190,52 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
         poll()
     }
 
+    // All callers already run on main. Publish the status before the next
+    // account/route transition; reject a deferred notification from an old run.
     private func status(_ new: String) {
+        lastStatus = new
+        let ticket = runToken
+        let account = runningAccount
         DispatchQueue.main.async { [weak self] in
-            self?.lastStatus = new
+            guard let self, self.runToken == ticket, self.runningAccount == account else { return }
             NotificationCenter.default.post(
                 name: Notification.Name("GoldgramLiveBridgeChanged"), object: nil)
         }
+    }
+
+    func statusForAccount(_ account: Int64) -> String {
+        guard GoldgramArchiveReader.activeAccountId()?.int64Value == account else {
+            return "Аккаунт изменён"
+        }
+        guard isEnabled(account: account) else { return "Live отключён" }
+        guard runningAccount == account else { return "Live ещё не запущен; проверьте настройки" }
+        return lastStatus
+    }
+
+    // Local snapshot only: no polling, additional requests, SQLite reads or logging.
+    func healthReport(account: Int64) -> String {
+        guard GoldgramArchiveReader.activeAccountId()?.int64Value == account else {
+            return "Аккаунт изменён — откройте меню заново."
+        }
+        guard isEnabled(account: account) else { return "Live отключён." }
+        guard runningAccount == account else {
+            return "Live настроен, но сеанс не запущен. Проверьте подключение и активность приложения."
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let remaining = Int(ceil(max(0, retryNotBefore - now)))
+        let gate: String
+        if !defaults.bool(forKey: "GoldgramSQLiteCaptureEnabled") {
+            gate = "SQLite выключен"
+        } else if certificateBlocked {
+            gate = "TLS заблокирован; проверьте сертификат"
+        } else if remaining > 0 {
+            gate = "Повтор не ранее чем через \(remaining) с"
+        } else if inFlight {
+            gate = "Проверка выполняется"
+        } else {
+            gate = "Ожидание плановой проверки"
+        }
+        return gate + "\n\n" + health.report(now: now)
     }
 
     private func poll() {
@@ -5137,6 +5261,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
             return
         }
         inFlight = true
+        health.begin(routeSlot: routeSettings(account: account).firstIndex(of: host))
         let ticket = runToken
         var request = URLRequest(url: url)
         request.setValue(token, forHTTPHeaderField: "X-Goldgram-Token")
@@ -5155,6 +5280,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
                 guard GoldgramArchiveReader.activeAccountId()?.int64Value == account,
                       self.isEnabled(account: account),
                       self.defaults.bool(forKey: "GoldgramSQLiteCaptureEnabled") else {
+                    self.health.finish(.interrupted, now: ProcessInfo.processInfo.systemUptime)
                     self.inFlight = false
                     return
                 }
@@ -5186,9 +5312,10 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
                       let nextDeletes = payload["next_delete_cursor"] as? Int,
                       (payload["next_proof_cursor"] as? Int ?? proofs) >= proofs,
                       nextEdits >= edits, nextDeletes >= deletions else {
-                    self.failHTTP(422, retryAfter: nil)
+                    self.failHTTP(422, retryAfter: nil, invalidPayload: true)
                     return
                 }
+                self.health.receivedValidPayload()
                 func commitCursor(_ result: [String: Int]) {
                     guard self.runningAccount == account, self.runToken == ticket else { return }
                     self.inFlight = false
@@ -5200,6 +5327,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
                         let accountMismatch = result["wrongAccount", default: 0]
                         let disabled = result["disabled", default: 0]
                         let databaseError = result["error", default: 0]
+                        self.health.finish(.rejected, now: ProcessInfo.processInfo.systemUptime)
                         self.status("Live: не принят пакет (формат: \(invalid), каналы: \(unknown), аккаунт: \(accountMismatch), SQLite выключен: \(disabled), ошибка БД: \(databaseError)); курсор не сдвинут")
                         return
                     }
@@ -5212,6 +5340,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
                     let nextProofs = payload["next_proof_cursor"] as? Int ?? proofs
                     self.defaults.set(nextProofs, forKey: self.key(account, "proofCursor"))
                     self.proofCapable = (payload["proof_protocol"] as? Int == 1)
+                    self.health.finish(.accepted, now: ProcessInfo.processInfo.systemUptime)
                     GoldgramArchiveReader.runJournalAutoclearIfDue(
                         forAccount: NSNumber(value: account))
                     // #235: new data still reconciles from its own COMMIT.

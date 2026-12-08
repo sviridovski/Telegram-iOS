@@ -1008,7 +1008,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         let automatic = bridge.automaticRoutingEnabled(account: account)
         let report = "Состояние: \(enabled ? "включено" : "выключено")\n" +
             "Маршрут: \(bridge.currentRouteDescription(account: account))\n" +
-            "\(bridge.lastStatus)\n\n" +
+            "\(bridge.statusForAccount(account))\n\n" +
             "Live работает по HTTPS через локальную сеть или личный VPS. " +
             "Пока Swiftgram активен, проверки выполняются примерно раз в 12 секунд. " +
             "При приостановке iOS события накапливаются на iPhone 8."
@@ -1033,6 +1033,9 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
                         ? "Автомаршрут включён: LAN → основной → дополнительный → резервный сервер. TLS PIN, токен и курсоры общие."
                         : "Автомаршрут выключен; используется адрес, сохранённый вручную.")
                     : "Не удалось изменить маршрут; проверь настройки Live.")
+            })
+            alert.addAction(UIAlertAction(title: "Диагностика Live", style: .default) { [weak self] _ in
+                self?.showPhone8ImportResult(bridge.healthReport(account: account))
             })
             alert.addAction(UIAlertAction(title: "Синхронизировать сейчас", style: .default) { _ in
                 bridge.pollNow()
