@@ -1545,6 +1545,16 @@ precondition(GoldgramOUProfiles.parseTransfer(String(repeating:"x",count:Goldgra
 precondition(transferBook.importing([.init(title:"",prompt:"bad")]) == nil)
 precondition(transferBook.importing(Array(repeating:items[0],count:64)) == nil)
 precondition(GoldgramOUProfiles.read(imported.encode()) == imported)
+var savedProfiles = imported
+savedProfiles.active = imported.entries.last!.id
+let savedRevision = transferBook.current!.approvalRevision
+precondition(savedProfiles.matchesDialogue(profile:original.id,revision:savedRevision))
+precondition(!savedProfiles.matchesDialogue(profile:original.id,revision:original.approvalRevision))
+precondition(savedProfiles.matchesDialogue(profile:nil,revision:nil))
+precondition(!savedProfiles.matchesDialogue(profile:nil,revision:savedRevision))
+precondition(!savedProfiles.matchesDialogue(profile:original.id,revision:nil))
+precondition(savedProfiles.remove(original.id))
+precondition(!savedProfiles.matchesDialogue(profile:original.id,revision:savedRevision))
 print("OU profiles functional fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -1925,6 +1935,43 @@ precondition(!FileManager.default.fileExists(atPath:archive.root.appendingPathCo
 precondition((try! GoldgramOULiveBook.read(migrationRecord,archive:archive)).current?.count == 80)
 precondition((try! live.current!.pages.flatMap { try archive.readPage($0) }) == legacy.current!.turns)
 precondition(live.offset == 20 && live.context(limit:12).count == 24 && live.context(limit:0).isEmpty)
+// Dialogue Engine 2.0: rebind without changing immutable pages/owner or memory.
+let originalDialogue = live.current!
+let newScope = GoldgramOUDialogs.Scope(model:"model-b",profile:UUID(),revision:UUID())
+precondition(live.rebinding(source:UUID(),to:newScope) == nil)
+precondition(live.rebinding(source:originalDialogue.id,to:.init(model:"",profile:nil,revision:nil)) == nil)
+let rebound = live.rebinding(source:originalDialogue.id,to:newScope)!
+precondition(rebound.current?.scope == scope && rebound.current?.effectiveScope == newScope)
+precondition(rebound.current?.id == originalDialogue.id && rebound.current?.pages == originalDialogue.pages && rebound.current?.memory == originalDialogue.memory)
+precondition(rebound.current?.title == originalDialogue.title && rebound.current?.digest == originalDialogue.digest && rebound.current?.curation == originalDialogue.curation && rebound.tail == live.tail)
+precondition(rebound.staged.isEmpty && live.current?.effectiveScope == scope)
+let reboundData = rebound.encode()!
+precondition((try! JSONDecoder().decode(GoldgramOULiveBook.Record.self,from:reboundData)).format == 3)
+precondition((try! JSONDecoder().decode(GoldgramOULiveBook.Record.self,from:migrationRecord)).format == 2)
+let reopenedRebound = try! GoldgramOULiveBook.read(reboundData,archive:archive)
+precondition(reopenedRebound.current?.effectiveScope == newScope && reopenedRebound.tail == live.tail)
+precondition(reopenedRebound.appending(scope:scope,question:"wrong",answer:"wrong",now:now) == nil)
+let candidateRebound = reopenedRebound.appending(scope:newScope,question:"new context",answer:"OK",now:now)!
+precondition(candidateRebound.current?.count == 81 && candidateRebound.current?.scope == scope)
+try! candidateRebound.writeStaged()
+let readAfterReboundAppend = try! GoldgramOULiveBook.read(candidateRebound.encode(),archive:archive)
+precondition(readAfterReboundAppend.current?.effectiveScope == newScope && readAfterReboundAppend.tail.last?.question == "new context")
+precondition((try! GoldgramOULiveBook.read(migrationRecord,archive:archive)).tail.last?.question == "Q79")
+precondition(live.prune())
+let reboundFork = reopenedRebound.fork(source:originalDialogue.id,keeping:64,now:now)!
+precondition(reboundFork.index.valid && reboundFork.current?.scope == scope && reboundFork.current?.effectiveScope == newScope)
+precondition(reboundFork.current?.pages.first == originalDialogue.pages.first)
+var renamed = reopenedRebound
+renamed.dialogs[0].title = "Renamed dialogue"
+let reopenedRenamed = try! GoldgramOULiveBook.read(renamed.encode(),archive:archive)
+precondition(reopenedRenamed.current?.title == "Renamed dialogue" && reopenedRenamed.current?.pages == originalDialogue.pages && reopenedRenamed.current?.effectiveScope == newScope)
+precondition(reopenedRenamed.current?.memory == originalDialogue.memory && reopenedRenamed.tail == live.tail)
+let returnedScope = reopenedRebound.rebinding(source:originalDialogue.id,to:scope)!
+precondition(returnedScope.current?.continuationScope == scope && returnedScope.current?.effectiveScope == scope)
+precondition((try! JSONDecoder().decode(GoldgramOULiveBook.Record.self,from:returnedScope.encode()!)).format == 3)
+let wrongFormat = try! JSONEncoder().encode(GoldgramOULiveBook.Record(format:2,index:rebound.index))
+do { _ = try GoldgramOULiveBook.read(wrongFormat,archive:archive); preconditionFailure("v2 override accepted") } catch { }
+
 for i in 80..<160 { live = publish(live.appending(scope:scope,question:"Q"+String(i),answer:"A"+String(i),now:now)!) }
 precondition(live.current?.count == 160 && live.tail.count == 60 && live.offset == 100)
 let adaptiveRows = try! GoldgramOUArchiveSearch.adaptiveRecent(archive:archive,refs:live.current!.pages,budget:28000)
@@ -2398,3 +2445,20 @@ assert 'completionHandler(nil)' in ou_metadata_transport
 assert 'guard !finished else { return }; finished = true' in ou_metadata_transport
 assert 'key == nil || key == currentKey else' in ou_screen
 assert 'let task = session.dataTask(with:request)' in ou_screen
+
+# OU Dialogue Engine 2.0: per-dialog selection stays separate from Telegram defaults.
+assert 'var effectiveScope: GoldgramOUDialogs.Scope { continuationScope ?? scope }' in ou_archive
+assert 'owners[ref.id] != dialog.scope' in ou_archive
+assert 'next.index.dialogues[i].effectiveScope == scope' in ou_live
+assert 'next.index.dialogues[i].continuationScope = value' in ou_live
+assert 'continuationScope:original.continuationScope' in ou_live
+assert 'dialogBook?.current?.effectiveScope ?? defaultScope' in ou_screen
+assert 'self.localSnapshot(expected)' in ou_screen and 'book.rebinding(source:dialog.id,to:value)' in ou_screen
+assert 'prompt:personalProfile?.prompt' in ou_screen
+assert '&& !requiresDialogueConfirmation && !manual' in ou_screen
+assert 'profileName:defaultProfileName,menuRows:' in ou_screen
+assert 'dialogTitleButton.addTarget(self,action:#selector(renameCurrentDialogue)' in ou_screen
+assert 'self.editDialog(dialog.id,expected:expected) { $0.title = name }' in ou_screen
+
+assert 'profileBook.matchesDialogue(profile:value.profile,revision:value.revision)' in ou_screen
+assert 'navigationItem.titleView = dialogTitleButton' in ou_screen

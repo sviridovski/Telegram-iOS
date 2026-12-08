@@ -1361,6 +1361,13 @@ struct GoldgramOUProfiles: Codable, Equatable {
     var active: UUID?
     var entries: [Entry] = []
     var current: Entry? { entries.first { $0.id == active } }
+    // A saved dialogue may use a non-active profile; a changed/deleted revision
+    // must not silently substitute a different system prompt.
+    func matchesDialogue(profile: UUID?,revision: UUID?) -> Bool {
+        guard let profile else { return revision == nil }
+        guard let revision else { return false }
+        return entries.contains(where:{ $0.id == profile && $0.approvalRevision == revision })
+    }
     var sorted: [Entry] { entries.sorted { lhs,rhs in
         if lhs.favorite != rhs.favorite { return lhs.favorite }
         return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
@@ -1671,9 +1678,13 @@ struct GoldgramOUPagedArchive {
         var pages: [Ref]
         var digest: Digest? = nil
         var curation: Curation? = nil
+        // Original scope remains the immutable shared-page ownership boundary.
+        // Personal continuation is an explicit, independently persisted selection.
+        var continuationScope: GoldgramOUDialogs.Scope? = nil
+        var effectiveScope: GoldgramOUDialogs.Scope { continuationScope ?? scope }
         var count: Int { pages.reduce(0) { $0 + $1.count } }
         var valid: Bool {
-            scope.valid && !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty &&
+            scope.valid && (continuationScope?.valid ?? true) && !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty &&
             title.utf16.count <= 80 && title.utf8.count <= 320 && updated.timeIntervalSince1970.isFinite &&
             (memory?.valid ?? true) && (digest.map { $0.valid && $0.through <= count } ?? true) &&
             (curation.map { $0.valid && $0.pinned.allSatisfy { $0.ordinal <= count } } ?? true) && !pages.isEmpty && pages.count <= GoldgramOUPagedArchive.maxPages && pages.allSatisfy(\.valid)
@@ -2253,13 +2264,15 @@ struct GoldgramOULiveBook {
     static func read(_ data: Data?, archive: Archive) throws -> Self {
         guard let data else { return Self(archive:archive,index:.init()) }
         guard data.count <= Archive.indexBytes, let record = try? JSONDecoder().decode(Record.self,from:data),
-              record.format == 2, record.index.valid, record.index.references.allSatisfy({ $0.checksum != nil }) else { throw Archive.Failure.invalid }
+              (record.format == 2 || record.format == 3), record.index.valid,
+              (record.format == 3) == record.index.dialogues.contains(where:{ $0.continuationScope != nil }),
+              record.index.references.allSatisfy({ $0.checksum != nil }) else { throw Archive.Failure.invalid }
         let tail = try record.index.current.map { try archive.recent($0,limit:visiblePairs) } ?? []
         return Self(archive:archive,index:record.index,tail:tail)
     }
     func encode() -> Data? {
         guard index.valid, index.references.allSatisfy({ $0.checksum != nil }),
-              let data = try? JSONEncoder().encode(Record(format:2,index:index)), data.count <= Archive.indexBytes else { return nil }
+              let data = try? JSONEncoder().encode(Record(format:index.dialogues.contains(where:{ $0.continuationScope != nil }) ? 3 : 2,index:index)), data.count <= Archive.indexBytes else { return nil }
         return data
     }
     static func migrate(_ legacy: GoldgramOUDialogs,archive: Archive) throws -> Self {
@@ -2281,7 +2294,7 @@ struct GoldgramOULiveBook {
         do {
             if let active {
                 guard let i = next.index.dialogues.firstIndex(where:{ $0.id == active }),
-                      next.index.dialogues[i].scope == scope, let last = next.index.dialogues[i].pages.last else { return nil }
+                      next.index.dialogues[i].effectiveScope == scope, let last = next.index.dialogues[i].pages.last else { return nil }
                 let old = try archive.readPage(last)
                 let page: Archive.Staged
                 if old.count < Archive.pageTurns, let replacement = try? archive.stage(old+[turn]) {
@@ -2304,6 +2317,17 @@ struct GoldgramOULiveBook {
             next.tail = Array((tail+[turn]).suffix(Self.visiblePairs)); next.index.revision = UUID()
             return next.encode() == nil ? nil : next
         } catch { return nil }
+    }
+    // Caller must confirm a change and verify current profile/model availability.
+    // Keep the original ownership scope, page references, title, memory and digest.
+    func rebinding(source: UUID,to value: GoldgramOUDialogs.Scope) -> Self? {
+        guard staged.isEmpty, value.valid, active == source,
+              let i = index.dialogues.firstIndex(where:{ $0.id == source }) else { return nil }
+        if index.dialogues[i].effectiveScope == value { return self }
+        var next = self
+        next.index.dialogues[i].continuationScope = value
+        next.index.revision = UUID()
+        return next.encode() == nil ? nil : next
     }
     func settingMemory(_ memory: GoldgramOUMemory,source: UUID,now: Date) -> Self? {
         guard staged.isEmpty, memory.valid, active == source, now.timeIntervalSince1970.isFinite,
@@ -2348,7 +2372,7 @@ struct GoldgramOULiveBook {
             guard remaining == 0 else { return nil }
             var title = "Ветка · " + original.title
             while title.utf16.count > 80 || title.utf8.count > 320 { title.removeLast() }
-            let branch = Dialogue(id:UUID(),scope:original.scope,title:title,pinned:false,updated:now,memory:nil,pages:refs)
+            let branch = Dialogue(id:UUID(),scope:original.scope,title:title,pinned:false,updated:now,memory:nil,pages:refs,continuationScope:original.continuationScope)
             next.index.dialogues.append(branch); next.index.active = branch.id; next.index.revision = UUID(); next.tail = []
             return next.encode() == nil ? nil : next
         } catch { return nil }
