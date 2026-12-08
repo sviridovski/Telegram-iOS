@@ -4558,6 +4558,16 @@ enum GoldgramLiveRoutePolicy {
          "\(newF3Host):443", "\(f3Host):443", "\(oldVPSHost):443"]
     }
 
+    // Pure policy shared by transport and native fixture; no hard-coded allowlist.
+    static func supportedHost(_ endpoint: String, routes: [String]) -> Bool {
+        !endpoint.isEmpty && routes.contains(endpoint)
+    }
+
+    static func catchupDelayMs(host: String, routes: [String]) -> Int {
+        let index = routes.firstIndex(of: host)
+        return index == 0 ? 40 : (index == 3 ? 600 : 150)
+    }
+
     static func selectedHost(wifi: Bool, routes: [String], now: TimeInterval,
                              localRetryAt: TimeInterval, remoteRetryAt: [String: TimeInterval]) -> String {
         if wifi && now >= localRetryAt { return routes[0] }
@@ -4890,12 +4900,11 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
     }
 
     private func catchupDelayMs(account: Int64, host: String) -> Int {
-        let index = routeSettings(account: account).firstIndex(of: host)
-        return index == 0 ? 40 : (index == 3 ? 600 : 150)
+        GoldgramLiveRoutePolicy.catchupDelayMs(host: host, routes: routeSettings(account: account))
     }
 
     private func supportedHost(_ value: String, account: Int64) -> Bool {
-        !value.isEmpty && routeSettings(account: account).contains(value)
+        GoldgramLiveRoutePolicy.supportedHost(value, routes: routeSettings(account: account))
     }
 
     // The old host key is retained for a rollback to #376. New ports/relays

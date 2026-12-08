@@ -54,32 +54,46 @@ struct NativeCaptureFixture {
         let goodFence = GoldgramSQLiteFence()
         goodFence.complete { 1 }
         precondition(goodFence.wait(until:.now() + .seconds(1)) == 1)
-        // #227: deterministic route choice, shared cursor, one poll at a time.
-        precondition(GoldgramLiveRoutePolicy.selectedHost(
-            wifi: true, localHost: "192.168.1.102", now: 1_000, localRetryAt: 0)
-            == "192.168.1.102")
-        precondition(GoldgramLiveRoutePolicy.selectedHost(
-            wifi: false, localHost: "192.168.1.102", now: 1_000, localRetryAt: 0)
-            == "179.253.88.30")
-        precondition(GoldgramLiveRoutePolicy.selectedHost(
-            wifi: true, localHost: "192.168.1.102", now: 1_000, localRetryAt: 1_120)
-            == "179.253.88.30")
-        precondition(GoldgramLiveRoutePolicy.selectedHost(
-            wifi: true, localHost: "192.168.1.102", now: 1_120, localRetryAt: 1_120)
-            == "192.168.1.102")
-        precondition(GoldgramLiveRoutePolicy.localRetrySeconds == 120)
-        precondition(GoldgramLiveRoutePolicy.localPinRetrySeconds == 600)
-        // #226: the F3 migration keeps the old public relay as fallback;
-        // only the explicitly approved public IPs use TLS passthrough 443.
-        precondition(GoldgramLiveBridge.supportedHost("192.168.1.102"))
-        precondition(GoldgramLiveBridge.supportedHost("194.87.235.144"))
-        precondition(GoldgramLiveBridge.supportedHost("179.253.88.30"))
-        precondition(!GoldgramLiveBridge.supportedHost("179.253.88.31"))
-        precondition(!GoldgramLiveBridge.supportedHost("8.8.8.8"))
-        precondition(GoldgramLiveBridge.port(for: "192.168.1.102") == 8873)
-        precondition(GoldgramLiveBridge.port(for: "194.87.235.144") == 443)
-        precondition(GoldgramLiveBridge.port(for: "179.253.88.30") == 443)
-        precondition(GoldgramLiveBridge.catchupDelayMs(host: "179.253.88.30") == 150)
+        // Bridge Routing 2.0: exercise the exact production policy and
+        // explicitly approved per-account endpoints, including custom ports.
+        let routePolicy = GoldgramLiveRoutePolicy.self
+        let liveRoutes = routePolicy.defaults(lan: "192.168.1.102")
+        precondition(routePolicy.validated(liveRoutes) == liveRoutes)
+        precondition(routePolicy.selectedHost(
+            wifi: true, routes: liveRoutes, now: 1_000, localRetryAt: 0, remoteRetryAt: [:]) == liveRoutes[0])
+        precondition(routePolicy.selectedHost(
+            wifi: false, routes: liveRoutes, now: 1_000, localRetryAt: 0, remoteRetryAt: [:]) == liveRoutes[1])
+        precondition(routePolicy.selectedHost(
+            wifi: true, routes: liveRoutes, now: 1_000, localRetryAt: 1_120, remoteRetryAt: [:]) == liveRoutes[1])
+        precondition(routePolicy.selectedHost(
+            wifi: true, routes: liveRoutes, now: 1_120, localRetryAt: 1_120, remoteRetryAt: [:]) == liveRoutes[0])
+        precondition(routePolicy.selectedHost(
+            wifi: false, routes: liveRoutes, now: 1_000, localRetryAt: 0,
+            remoteRetryAt: [liveRoutes[1]: 1_120]) == liveRoutes[2])
+        precondition(routePolicy.selectedHost(
+            wifi: false, routes: liveRoutes, now: 1_000, localRetryAt: 0,
+            remoteRetryAt: [liveRoutes[1]: 1_120, liveRoutes[2]: 1_120]) == liveRoutes[3])
+        precondition(routePolicy.localRetrySeconds == 120)
+        precondition(routePolicy.localPinRetrySeconds == 600)
+        precondition(liveRoutes == ["192.168.1.102:8873", "48.102.7.19:443", "179.253.88.30:443", "194.87.235.144:443"])
+        for endpoint in liveRoutes {
+            precondition(routePolicy.supportedHost(endpoint, routes: liveRoutes))
+        }
+        precondition(!routePolicy.supportedHost("179.253.88.31:443", routes: liveRoutes))
+        precondition(!routePolicy.supportedHost("8.8.8.8:443", routes: liveRoutes))
+        precondition(!routePolicy.supportedHost("179.253.88.30:8443", routes: liveRoutes))
+        precondition(routePolicy.normalized("192.168.1.102") == liveRoutes[0])
+        precondition(routePolicy.normalized("194.87.235.144") == liveRoutes[3])
+        precondition(routePolicy.normalized("179.253.88.30") == liveRoutes[2])
+        let customRoutes = routePolicy.validated(["10.8.0.1:9000", "8.8.8.8:8443", liveRoutes[2], ""])!
+        precondition(routePolicy.supportedHost("8.8.8.8:8443", routes: customRoutes))
+        precondition(!routePolicy.supportedHost("8.8.8.8:443", routes: customRoutes))
+        precondition(!routePolicy.supportedHost(liveRoutes[3], routes: customRoutes))
+        precondition(!routePolicy.supportedHost("", routes: customRoutes))
+        precondition(routePolicy.selectedHost(
+            wifi: false, routes: customRoutes, now: 1_000, localRetryAt: 0,
+            remoteRetryAt: [customRoutes[1]: 1_120]) == customRoutes[2])
+        precondition(routePolicy.catchupDelayMs(host: liveRoutes[2], routes: liveRoutes) == 150)
         // #225: HTTP limits must be respected across route/TLS retries.
         precondition(GoldgramLiveRetryPolicy.httpDelay(
             429, retryAfter: "120", failures: 1) == 120)
@@ -99,9 +113,11 @@ struct NativeCaptureFixture {
         precondition(GoldgramLiveRetryPolicy.isConnectionError(-1005))
         precondition(!GoldgramLiveRetryPolicy.isConnectionError(-1202))
         // #224: LAN catch-up is fast; the public relay retains backoff.
-        precondition(GoldgramLiveBridge.catchupDelayMs(host: "192.168.1.102") == 40)
-        precondition(GoldgramLiveBridge.catchupDelayMs(host: "10.8.0.1") == 40)
-        precondition(GoldgramLiveBridge.catchupDelayMs(host: "194.87.235.144") == 600)
+        precondition(routePolicy.catchupDelayMs(host: liveRoutes[0], routes: liveRoutes) == 40)
+        precondition(routePolicy.catchupDelayMs(host: customRoutes[0], routes: customRoutes) == 40)
+        precondition(routePolicy.catchupDelayMs(host: liveRoutes[3], routes: liveRoutes) == 600)
+        precondition(routePolicy.catchupDelayMs(host: liveRoutes[1], routes: liveRoutes) == 150)
+        precondition(routePolicy.catchupDelayMs(host: customRoutes[1], routes: customRoutes) == 150)
         let account = Int64.random(in: 7_000_000_000_000 ... 8_000_000_000_000)
         let url = try GoldgramHistoryStore.createOrOpen(accountId: account)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
