@@ -2,7 +2,7 @@
 
 **Current P0 — SQLite Stability Fix 1.0 remains open (01.12.2026).** #321 green and generally accepted; parallel approved development while P0 monitored per user. See [START_HERE](./START_HERE.md).
 
-**User-directed priority 08.12.2026 (latest):** #379 CI SUCCESS and generally accepted on iPhone. Resume existing Bridge Routing 2.0 acceptance gates (delivery/failover/persistence/permanent startup/24h soak), then Archive Reliability 2.0. Other AI stages remain paused pending decision. SQLite P0 absolute. No server retirement before evidence.
+**User-directed priority 08.12.2026 (latest):** user approves Archive Reliability 2.0 while accounting for the new GoldVPN route/UI; #380 2.0b local diagnostics candidate in_progress on accepted #379. Verify CI/device and diagnostics, then evidence-driven permitted synthetic tests of existing sync/import/UI freshness; route delivery/failover/persistence/permanent startup/24h soak gates remain open before server retirement. No capture expansion, SQLite P0 absolute. Other AI stages paused.
 
 **Earlier user-directed priority 08.12.2026:** #376 green, #377 separate Bridge Routing 2.0 candidate; verify new route, persistent startup and >=24h soak before retirement of RUVDS. Then resume Archive Reliability 2.0; P0 absolute. No unrelated features in #377. See START_HERE.md.
 
