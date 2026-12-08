@@ -2,7 +2,9 @@
 
 **Current P0 — SQLite Stability Fix 1.0 remains open (01.12.2026).** #321 green and generally accepted; parallel approved development while P0 monitored per user. See [START_HERE](./START_HERE.md).
 
-**User-directed priority 08.12.2026:** #376 green, #377 separate Bridge Routing 2.0 candidate; verify new route, persistent startup and >=24h soak before retirement of RUVDS. Then resume Archive Reliability 2.0; P0 absolute. No unrelated features in #377. See START_HERE.md.
+**User-directed priority 08.12.2026 (latest):** #378 CI SUCCESS; user authorizes separate #379 OU Dialogue Engine 2.0 on top, CI queued. Verify OU resume/switch/rename and regressions, then continue open route delivery/persistent startup/24h soak and Archive Reliability 2.0. SQLite P0 absolute. No server retirement before evidence.
+
+**Earlier user-directed priority 08.12.2026:** #376 green, #377 separate Bridge Routing 2.0 candidate; verify new route, persistent startup and >=24h soak before retirement of RUVDS. Then resume Archive Reliability 2.0; P0 absolute. No unrelated features in #377. See START_HERE.md.
 
 **Latest 02.12.2026:** #329 green; 4.5 generally accepted, installed build unverified. Voice 4.6 skipped explicitly. #330 Personal AI 5.0 unified center published, CI queued. AI Intelligence after 5.0 acceptance and next approval. P0 absolute priority.
 
