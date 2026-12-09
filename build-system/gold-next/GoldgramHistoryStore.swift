@@ -4558,6 +4558,20 @@ struct GoldgramLiveHealth {
 }
 // END GOLDGRAM_LIVE_HEALTH_V1
 
+// BEGIN GOLDGRAM_LIVE_RESUME_POLICY_V1
+// A foreground recovery may retire only a pending HTTPS request, never SQLite work.
+enum GoldgramLiveResumePolicy {
+    static func shouldRenew(backgroundSeconds: TimeInterval, inFlight: Bool,
+                            awaitingHTTPS: Bool, certificateBlocked: Bool,
+                            backoffRemaining: TimeInterval) -> Bool {
+        // Existing maximum resource timeout is 35 seconds. Allow a margin.
+        backgroundSeconds.isFinite && backgroundSeconds >= 45 &&
+            inFlight && awaitingHTTPS && !certificateBlocked &&
+            backoffRemaining.isFinite && backoffRemaining <= 0
+    }
+}
+// END GOLDGRAM_LIVE_RESUME_POLICY_V1
+
 enum GoldgramLiveRoutePolicy {
     static let f3Host = "179.253.88.30"
     static let newF3Host = "48.102.7.19"
@@ -4664,6 +4678,8 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
     private var runningAccount: Int64?
     private var inFlight = false
     private var health = GoldgramLiveHealth()
+    private var backgroundedAt: Date?
+    private var foregroundRecoveries = 0
     // Enabled only after a successful feature advertisement from V216.
     // This keeps V215 and the same account/pin working unchanged.
     private var proofCapable = false
@@ -4697,6 +4713,9 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
         NotificationCenter.default.addObserver(self,
             selector: #selector(activated),
             name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self,
+            selector: #selector(enteredBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil)
         #endif
         #if canImport(Network) && os(iOS)
         // VPN/Wi-Fi/LTE route changes may not throw a URLSession error until
@@ -5103,6 +5122,8 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
         runningAccount = nil
         inFlight = false
         health = GoldgramLiveHealth()
+        backgroundedAt = nil
+        foregroundRecoveries = 0
         lastStatus = "Live не запущен"
         proofCapable = false
         lastInlineSweep = 0
@@ -5153,6 +5174,39 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
         start(account: account)
     }
 
+    @objc private func enteredBackground() {
+        // Record only the lifecycle transition; do not start background work.
+        if runningAccount != nil && backgroundedAt == nil { backgroundedAt = Date() }
+    }
+
+    // Atomically retire the old TLS delegate identity only if no pin rejection
+    // has been recorded. A late challenge for that identity must fail closed.
+    private func retirePinnedSessionForForegroundRecovery() -> Bool {
+        pinLock.lock()
+        defer { pinLock.unlock() }
+        guard !pinRejected else { return false }
+        activePinnedSession = nil
+        return true
+    }
+
+    private func recoverStaleForegroundRequest(backgroundSeconds: TimeInterval) {
+        guard let account = runningAccount,
+              GoldgramArchiveReader.activeAccountId()?.int64Value == account,
+              isEnabled(account: account),
+              defaults.bool(forKey: "GoldgramSQLiteCaptureEnabled"),
+              GoldgramLiveResumePolicy.shouldRenew(
+                backgroundSeconds: backgroundSeconds, inFlight: inFlight,
+                awaitingHTTPS: health.phase == .network,
+                certificateBlocked: certificateBlocked,
+                backoffRemaining: max(retryNotBefore, rateLimitedUntil) - ProcessInfo.processInfo.systemUptime),
+              retirePinnedSessionForForegroundRecovery() else { return }
+        // Existing renewal invalidates the old callback ticket. We have not
+        // admitted an importer for this request, and keep all committed cursors.
+        renewSession()
+        foregroundRecoveries += 1
+        status("Live: восстановлено HTTPS после возвращения в приложение")
+    }
+
     // Called by authenticated account publication on main, not by a view.
     // Repeated bindings keep the same session, backoff and existing 12s clock.
     func selectedAccountDidBind(_ id: Int64) {
@@ -5171,6 +5225,11 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
 
     @objc private func activated() {
         selectedAccountDidBind(GoldgramArchiveReader.activeAccountId()?.int64Value ?? 0)
+        let previousBackground = backgroundedAt
+        backgroundedAt = nil
+        if let previousBackground {
+            recoverStaleForegroundRequest(backgroundSeconds: Date().timeIntervalSince(previousBackground))
+        }
         poll()
     }
 
@@ -5235,7 +5294,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
         } else {
             gate = "Ожидание плановой проверки"
         }
-        return gate + "\n\n" + health.report(now: now)
+        return gate + "\nВосстановлений HTTPS после фона: \(foregroundRecoveries)\n\n" + health.report(now: now)
     }
 
     private func poll() {

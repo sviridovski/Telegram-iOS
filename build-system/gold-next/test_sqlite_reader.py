@@ -404,3 +404,54 @@ print("Goldgram Live health: state transitions passed")
 else:
     print("Goldgram Live health: swiftc unavailable; pure Swift test not run")
 print("Goldgram Archive Reliability 2.0b: local health source guards passed")
+
+
+# Archive Reliability 2.0c: recover only stale HTTPS on actual foreground return.
+resume_policy = src.split("// BEGIN GOLDGRAM_LIVE_RESUME_POLICY_V1\n", 1)[1].split("// END GOLDGRAM_LIVE_RESUME_POLICY_V1", 1)[0]
+background_fn = bridge.split('@objc private func enteredBackground()', 1)[1].split('private func retirePinnedSessionForForegroundRecovery()', 1)[0]
+resume_fn = bridge.split('private func recoverStaleForegroundRequest(', 1)[1].split('// Called by authenticated account publication', 1)[0]
+retire_fn = bridge.split('private func retirePinnedSessionForForegroundRecovery()', 1)[1].split('private func recoverStaleForegroundRequest(', 1)[0]
+assert 'UIApplication.didEnterBackgroundNotification' in bridge
+assert 'backgroundedAt = Date()' in background_fn and 'poll()' not in background_fn and 'renewSession()' not in background_fn
+assert 'backgroundedAt = nil' in stop and 'foregroundRecoveries = 0' in stop
+assert 'health.phase == .network' in resume_fn
+assert 'max(retryNotBefore, rateLimitedUntil)' in resume_fn
+assert 'certificateBlocked: certificateBlocked' in resume_fn
+assert 'activeAccountId()?.int64Value == account' in resume_fn
+assert 'isEnabled(account: account)' in resume_fn and 'GoldgramSQLiteCaptureEnabled' in resume_fn
+assert retire_fn.index('pinLock.lock()') < retire_fn.index('guard !pinRejected') < retire_fn.index('activePinnedSession = nil')
+assert resume_fn.index('retirePinnedSessionForForegroundRecovery()') < resume_fn.index('renewSession()')
+assert 'defaults.set(' not in resume_fn and 'stop()' not in resume_fn and 'poll()' not in resume_fn
+assert activation.index('selectedAccountDidBind(') < activation.index('recoverStaleForegroundRequest(') < activation.index('poll()')
+assert 'backgroundedAt = nil' in activation
+assert 'Восстановлений HTTPS после фона:' in health_report
+assert bridge.count('repeating: .seconds(12)') == 1
+if swiftc:
+    fixture = "import Foundation\n" + resume_policy + r'''
+let p = GoldgramLiveResumePolicy.self
+func renew(_ elapsed: TimeInterval = 45, _ busy: Bool = true, _ network: Bool = true, _ blocked: Bool = false, _ backoff: TimeInterval = 0) -> Bool {
+    p.shouldRenew(backgroundSeconds: elapsed, inFlight: busy, awaitingHTTPS: network, certificateBlocked: blocked, backoffRemaining: backoff)
+}
+precondition(renew())
+precondition(renew(1800))
+precondition(renew(14400))
+precondition(!renew(44.99))
+precondition(!renew(-1))
+precondition(!renew(.nan))
+precondition(!renew(.infinity))
+precondition(!renew(1800, false))
+precondition(!renew(1800, true, false))
+precondition(!renew(1800, true, true, true))
+precondition(!renew(1800, true, true, false, 1))
+precondition(renew(1800, true, true, false, -1))
+precondition(!renew(1800, true, true, false, .nan))
+precondition(!renew(1800, true, true, false, .infinity))
+print("Goldgram Live foreground recovery: 14 checks passed")
+'''
+    with tempfile.TemporaryDirectory() as td:
+        source = Path(td) / "main.swift"
+        source.write_text(fixture)
+        binary = Path(td) / "live_resume_test"
+        subprocess.run([swiftc, str(source), "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+print("Goldgram Archive Reliability 2.0c: foreground recovery source guards passed")
