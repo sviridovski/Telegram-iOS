@@ -1,6 +1,8 @@
 # CURRENT_STATUS — verified checkpoint
 
-> **Latest 2026-12-09 (MSK): #381 CI SUCCESS/general device acceptance; #382 Archive Reliability 2.0c in_progress. SQLite P0 absolute, migration deferred.**
+> **Latest 2026-12-09 (MSK): #382 CI SUCCESS/general device acceptance; SQLite Stability next; P0 absolute, migration deferred.**
+
+09.12.2026 — #382 Archive Reliability 2.0c CI completed SUCCESS at exact unchanged code HEAD d2e58fcd38c16e878578220ba54fe7490dcf1725, run 48221540232; nonexpired IPA 16247850390 and dSYMs 16247582277 verified. User: «проверил 382, двигаемся дальше» (general device acceptance only). No separate report of prolonged idle/cold launch, local/remote timing, visible UI refresh, or 24h/5–7 day stability; these gates stay open. No confirmed residual UI defect requiring speculative 2.0d. Continue approved SQLite Stability work, P0 absolute, with narrowly scoped generic transaction/lifecycle correctness; no expansion of collection, access, retention, or background behavior. Migration and AI paused.
 
 09.12.2026 — user explicitly requires automatic, immediate-on-open availability of already lawfully retained edits/deletions without opening archive. Acceptance: cold launch and foreground resume after 30–60 min and longer idle; existing committed local SQLite data available immediately (no network wait); initiate eligible sync on account readiness/activation, respecting TLS, retry/rate limits and existing permissions; refresh visible own authorized synthetic test chat after accepted import without reopening it or manual sync. Measure initial render, poll start, commit and UI refresh separately; network/OS/collector availability bounds remote catch-up, no guaranteed zero network latency. No new capture/access, no new DB, no read receipts, no extra background execution. #382 is narrow stale-HTTPS recovery candidate, not full acceptance; CI/device pending. Only evidence-driven follow-up if remaining gap; SQLite P0 absolute.
 
