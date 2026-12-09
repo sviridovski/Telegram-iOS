@@ -465,12 +465,50 @@ precondition(GoldgramIntelligenceRules.channelRejection(broadcast:true,member:tr
 precondition(GoldgramIntelligenceRules.channelRejection(broadcast:false,member:true,protected:false) != nil)
 precondition(GoldgramIntelligenceRules.channelRejection(broadcast:false,member:false,protected:true) != nil)
 precondition(GoldgramIntelligenceRules.channelRejection(broadcast:true,member:false,protected:true) != nil)
+
+private let planned = GoldgramIntelligenceRules.batchRanges(Array(repeating:a,count:20),task:0,question:"")!
+precondition(planned == [0..<6,6..<12,12..<18,18..<20])
+precondition(planned.flatMap { Array($0) } == Array(0..<20))
+precondition(GoldgramIntelligenceRules.batchRanges([],task:0,question:"") == nil)
+precondition(GoldgramIntelligenceRules.batchRanges(Array(repeating:a,count:21),task:0,question:"") == nil)
+precondition(GoldgramIntelligenceRules.batchRanges([a],task:5,question:" ") == nil)
+precondition(GoldgramIntelligenceRules.batchRanges([.init(date:"x",text:String(repeating:"я",count:1201))],task:0,question:"") == nil)
+private let escaped = GoldgramIntelligenceRules.Source(date:"x",text:String(repeating:"\\u{0001}",count:2400))
+private let dense = GoldgramIntelligenceRules.batchRanges(Array(repeating:escaped,count:4),task:0,question:"")!
+precondition(dense == [0..<1,1..<2,2..<3,3..<4])
+precondition(GoldgramIntelligenceRules.batchRanges(Array(repeating:escaped,count:9),task:0,question:"") == nil)
+private let mapped = GoldgramIntelligenceRules.batchFindings(envelope(#"{"findings":[{"text":"claim","refs":[1,2]}]}"#),range:6..<8)!
+precondition(mapped.first?.refs == [7,8])
+precondition(GoldgramIntelligenceRules.batchFindings(envelope(#"{"findings":[{"text":"x","refs":[3]}]}"#),range:6..<8) == nil)
+precondition(GoldgramIntelligenceRules.batchFindings(envelope(#"{"findings":[{"text":"x","refs":[1]}]}"#),range:19..<21) == nil)
+precondition(GoldgramIntelligenceRules.batchSummaryPayload(mapped,sourceCount:20,task:0,question:"") != nil)
+precondition(GoldgramIntelligenceRules.batchSummaryPayload(mapped,sourceCount:6,task:0,question:"") == nil)
+precondition(GoldgramIntelligenceRules.batchSummaryPayload([],sourceCount:20,task:0,question:"") == nil)
+precondition(GoldgramIntelligenceRules.batchSummaryFindings(envelope(#"{"findings":[{"text":"summary","refs":[7,8]}]}"#),intermediate:mapped,sourceCount:20)?.first?.refs == [7,8])
+precondition(GoldgramIntelligenceRules.batchSummaryFindings(envelope(#"{"findings":[{"text":"invented","refs":[1]}]}"#),intermediate:mapped,sourceCount:20) == nil)
+print("AI Intelligence 5.0: 16 bounded batch / reference checks passed")
 print("AI Intelligence: extended source bounds and group payload checks passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp)/"main.swift"
     path.write_text("import Foundation\nimport CoreFoundation\n"+intelligence+fixture)
     subprocess.run(["swift",str(path)],check=True,timeout=90)
+
+# Intelligence 5.0: same selected entries, consent broker and cancellation.
+batch_screen = search.split("private final class GoldgramIntelligenceScreen:",1)[1].split("// BEGIN GOLDGRAM_DEEP_SEARCH_V1",1)[0]
+assert "GoldgramIntelligenceRules.batchRanges(entries.map { $0.source }" in batch_screen
+assert "comparisonChannels.isEmpty,!batchRanges.isEmpty" in batch_screen
+assert "self.entries == snapshot && self.batchIndex == index" in batch_screen
+assert "self.broker === network" in batch_screen
+assert "self.findings.append(contentsOf:mapped); self.batchIndex += 1" in batch_screen
+assert "GoldgramIntelligenceRules.batchSummaryPayload(intermediate" in batch_screen
+assert "GoldgramIntelligenceRules.batchSummaryFindings(body,intermediate:intermediate" in batch_screen
+assert "watch.set(nil); stop(); entries = []; resetBatch()" in batch_screen
+assert "self.stop(); self.resetBatch()" in batch_screen
+assert "batchAttempts < GoldgramIntelligenceRules.batchMaxAttempts" in batch_screen
+assert "Следующий пакет запускается вручную" in batch_screen
+print("AI Intelligence 5.0: 11 integration source guards passed")
+
 assert "case .broadcast = channel.info" in search
 assert "raw.minAutoremoveOrClearTimeout != nil || raw.autoremoveAttribute != nil" in search
 assert "$0.type == .Spoiler" in search
