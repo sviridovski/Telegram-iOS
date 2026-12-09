@@ -2,7 +2,7 @@
 
 **Current P0 — SQLite Stability Fix 1.0 remains open (01.12.2026).** #321 green and generally accepted; parallel approved development while P0 monitored per user. See [START_HERE](./START_HERE.md).
 
-**User-approved priority 09.12.2026 (latest):** Migration 13.5 deferred. Archive Reliability (idle/resume and UI freshness) then SQLite Stability; critical SQLite P0 absolute. #381 optional reminder snooze candidate in_progress; verify CI/device first. AI stages paused; remaining route acceptance gates open. Proposed 2.0c/d and SQLite 2.0 milestones not implemented.
+**User-approved priority 09.12.2026 (latest):** Migration 13.5 deferred. Archive Reliability (idle/resume and UI freshness) then SQLite Stability; critical SQLite P0 absolute. #381 CI SUCCESS/general device acceptance. #382 Archive Reliability 2.0c stale-HTTPS foreground recovery candidate in_progress; verify CI/device then own authorized idle/resume test. 2.0d UI freshness evidence-driven, SQLite Stability next, AI stages paused; remaining route acceptance gates open.
 
 **Earlier compatibility checkpoint 09.12.2026:** Telegram 13.5 update warning reported; user confirms Skip works and Goldgram runs normally. Compatibility audit proposed next; implementation pending approval. Audit real upstream migration in isolation before any update; retain #380 and existing data/identity; no deadline confirmed and no code changes authorized. SQLite P0 absolute; idle/resume test still open.
 
