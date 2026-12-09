@@ -48,6 +48,24 @@ struct NativeCaptureFixture {
             return true
         } == true)
         precondition(GoldgramSQLiteLease.current == nil)
+        // P0 read result validity: real lease lifecycle, no user data.
+        precondition(GoldgramSQLiteLease.performRead { _ -> Int? in 42 } == 42)
+        precondition(GoldgramSQLiteLease.performRead { _ -> Int? in nil } == nil)
+        precondition(GoldgramSQLiteLease.perform { lease -> Bool in
+            var cleaned = false
+            let result = GoldgramSQLiteLease.performRead { inner -> Int? in
+                precondition(inner === lease)
+                defer { cleaned = true; inner.expire() }
+                return 42
+            }
+            precondition(cleaned && result == nil)
+            var invoked = false
+            precondition(GoldgramSQLiteLease.performRead { _ -> Int? in invoked = true; return 42 } == nil)
+            precondition(!invoked)
+            return true
+        } == true)
+        precondition(GoldgramSQLiteLease.current == nil)
+        print("Goldgram SQLite: cancelled read results rejected after cleanup")
         let timeoutFence = GoldgramSQLiteFence()
         precondition(timeoutFence.wait(until:.now()) == 0)
         timeoutFence.complete { fatalError("late fence must not acknowledge or clear error") }

@@ -191,6 +191,18 @@ final class GoldgramSQLiteLease: @unchecked Sendable {
         }
         return body(lease)
     }
+    // A read result is provisional until the read scope (including cleanup)
+    // has returned. An expired scope must not publish a successful snapshot.
+    // Keep writer/commit acknowledgement semantics on perform unchanged.
+    static func performRead<T>(_ body:(GoldgramSQLiteLease)->T?) -> T? {
+        perform { lease -> T? in
+            guard !lease.cancelled else { return nil }
+            let result = body(lease)
+            guard !lease.cancelled else { return nil }
+            return result
+        } ?? nil
+    }
+
     func attach(_ db:OpaquePointer) {
         lock.lock()
         handles.insert(db)
@@ -333,7 +345,7 @@ enum GoldgramHistoryStore {
         #if os(iOS)
         guard !Thread.isMainThread else { return nil }
         #endif
-        return GoldgramSQLiteLease.perform { lease -> T? in
+        return GoldgramSQLiteLease.performRead { lease -> T? in
             guard archiveReadIsOpen,!lease.cancelled else { return nil }
             let path = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
                 .appendingPathComponent("Goldgram/Accounts/\(accountId)",isDirectory:true)
@@ -355,7 +367,7 @@ enum GoldgramHistoryStore {
             }
             guard !lease.cancelled else { return nil }
             return body(db)
-        } ?? nil
+        }
     }
 
     fileprivate static func captureFenceResult() -> Int32 {
