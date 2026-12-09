@@ -8,6 +8,47 @@ import AccountContext
 import ItemListUI
 import PresentationDataUtils
 
+// BEGIN GOLDGRAM_OPTIONAL_UPDATE_REMINDER_V1
+private enum GoldgramOptionalUpdateReminder {
+    static let duration: TimeInterval = 7 * 24 * 60 * 60
+
+    static func shouldPresent(blocking: Bool, version: String, installed: String,
+                              now: TimeInterval, saved: [String: Any]?) -> Bool {
+        guard !blocking else { return true }
+        guard !installed.isEmpty, !version.isEmpty, now.isFinite,
+              let saved,
+              saved["version"] as? String == version,
+              saved["installed"] as? String == installed,
+              let dismissedAt = saved["dismissedAt"] as? Double,
+              dismissedAt.isFinite, dismissedAt > 0, now >= dismissedAt else { return true }
+        return now - dismissedAt >= duration
+    }
+}
+// END GOLDGRAM_OPTIONAL_UPDATE_REMINDER_V1
+
+// Only a user-dismissed, nonblocking recommendation is deferred locally.
+// The server's update information, version and mandatory gate are unchanged.
+private let goldgramUpdateReminderKey = "GoldgramOptionalUpdateReminderV1"
+
+public func goldgramShouldPresentAppUpdate(_ info: AppUpdateInfo) -> Bool {
+    GoldgramOptionalUpdateReminder.shouldPresent(
+        blocking: info.blocking, version: info.version,
+        installed: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+        now: Date().timeIntervalSince1970,
+        saved: UserDefaults.standard.dictionary(forKey: goldgramUpdateReminderKey))
+}
+
+private func goldgramRememberSkippedUpdate(_ info: AppUpdateInfo) {
+    guard !info.blocking, !info.version.isEmpty,
+          let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+          !installed.isEmpty else { return }
+    UserDefaults.standard.set([
+        "version": info.version,
+        "installed": installed,
+        "dismissedAt": Date().timeIntervalSince1970
+    ], forKey: goldgramUpdateReminderKey)
+}
+
 private final class UpdateInfoControllerArguments {
     let openAppStorePage: () -> Void
     let linkAction: (TextLinkItemActionType, TextLinkItem) -> Void
@@ -132,6 +173,7 @@ public func updateInfoController(context: AccountContext, appUpdateInfo: AppUpda
         }
         
         let leftNavigationButton = appUpdateInfo.blocking ? nil : ItemListNavigationButton(content: .text(presentationData.strings.Update_Skip), style: .regular, enabled: true, action: {
+            goldgramRememberSkippedUpdate(appUpdateInfo)
             dismissImpl?()
         })
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.Update_Title), leftNavigationButton: leftNavigationButton, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))

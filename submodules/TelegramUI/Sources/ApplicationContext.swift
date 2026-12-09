@@ -601,7 +601,7 @@ final class AuthorizedApplicationContext {
             }
             
             strongSelf.currentAppUpdateInfo = appUpdateInfo
-            if let appUpdateInfo = appUpdateInfo {
+            if let appUpdateInfo = appUpdateInfo, goldgramShouldPresentAppUpdate(appUpdateInfo) {
                 let controller = updateInfoController(context: strongSelf.context, appUpdateInfo: appUpdateInfo)
                 strongSelf.mainWindow.present(controller, on: .update)
             }

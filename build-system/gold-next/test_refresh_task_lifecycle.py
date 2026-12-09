@@ -177,3 +177,43 @@ else:
         harness = Path(directory) / "RefreshLifecycle.swift"
         harness.write_text(fixtures.replace("/* ACTUAL_COMPLETION */", completion))
         subprocess.run([swift, "-swift-version", "5", str(harness)], check=True, timeout=60)
+
+
+# App foreground startup UI: optional reminders only, mandatory update unchanged.
+update_ui = (root / "submodules/TelegramUpdateUI/Sources/UpdateInfoController.swift").read_text()
+app_context = (root / "submodules/TelegramUI/Sources/ApplicationContext.swift").read_text()
+update_core = (root / "submodules/TelegramCore/Sources/State/AppUpdate.swift").read_text()
+update_policy = update_ui.split("// BEGIN GOLDGRAM_OPTIONAL_UPDATE_REMINDER_V1\n", 1)[1].split("// END GOLDGRAM_OPTIONAL_UPDATE_REMINDER_V1", 1)[0]
+assert 'guard !blocking else { return true }' in update_policy
+assert 'guard !info.blocking, !info.version.isEmpty' in update_ui
+assert 'appUpdateInfo.blocking ? nil : ItemListNavigationButton' in update_ui
+assert 'goldgramRememberSkippedUpdate(appUpdateInfo)' in update_ui
+assert 'if let appUpdateInfo = appUpdateInfo, goldgramShouldPresentAppUpdate(appUpdateInfo)' in app_context
+assert 'self.blocking = (flags & (1 << 0)) != 0' in update_core
+assert 'Api.functions.help.getAppUpdate(source: "")' in update_core
+if swift is not None:
+    with tempfile.TemporaryDirectory() as directory:
+        harness = Path(directory) / "OptionalUpdateReminder.swift"
+        harness.write_text("import Foundation\n" + update_policy.replace("private enum GoldgramOptionalUpdateReminder", "enum GoldgramOptionalUpdateReminder", 1) + r'''
+let now: TimeInterval = 1_800_000_000
+let saved: [String: Any] = ["version": "13.5", "installed": "13.2", "dismissedAt": now]
+func show(_ blocking: Bool = false, _ version: String = "13.5", _ installed: String = "13.2", _ time: TimeInterval = now, _ record: [String: Any]? = saved) -> Bool {
+    GoldgramOptionalUpdateReminder.shouldPresent(blocking: blocking, version: version, installed: installed, now: time, saved: record)
+}
+precondition(show(false, "13.5", "13.2", now, nil))
+precondition(!show())
+precondition(!show(false, "13.5", "13.2", now + 604799))
+precondition(show(false, "13.5", "13.2", now + 604800))
+precondition(show(true))
+precondition(show(true, "13.5", "13.2", now + 1))
+precondition(show(false, "13.6"))
+precondition(show(false, "13.5", "13.3"))
+precondition(show(false, "13.5", "13.2", now - 1))
+precondition(show(false, "13.5", "13.2", now, ["version": "13.5"]))
+precondition(show(false, "13.5", "13.2", now, ["version": "13.5", "installed": "13.2", "dismissedAt": Double.nan]))
+precondition(show(false, "13.5", ""))
+precondition(show(false, "", "13.2"))
+precondition(show(false, "13.5", "13.2", Double.infinity))
+print("Goldgram optional update reminder: 14 checks passed")
+''')
+        subprocess.run([swift, "-swift-version", "5", str(harness)], check=True, timeout=60)
