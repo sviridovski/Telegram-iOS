@@ -163,10 +163,14 @@ jobs:
       - name: Resolve parent cache key
         id: bazel_parent
         shell: bash
-        run: echo "sha=$(git rev-parse HEAD^)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          echo "sha=$(git rev-parse HEAD^)" >> "$GITHUB_OUTPUT"
+          echo "grandparent=$(git rev-parse HEAD^^)" >> "$GITHUB_OUTPUT"
 
       - name: Restore bounded Bazel disk cache
         id: bazel_restore
+        continue-on-error: true
         uses: actions/cache/restore@v4
         with:
           path: /private/var/tmp/goldgram-bazel-action-cache
@@ -174,6 +178,65 @@ jobs:
           restore-keys: |
             gold-next-bazel-xcode27-${{ hashFiles('versions.json', '.bazelrc', 'MODULE.bazel.lock') }}-${{ steps.bazel_parent.outputs.sha }}
             gold-next-bazel-xcode27-${{ hashFiles('versions.json', '.bazelrc', 'MODULE.bazel.lock') }}-
+
+      # A reported key is not enough: the restore action only publishes the
+      # matched-key output after a successful download/extraction. A timeout
+      # must not silently send the normal warm build into a full cold build.
+      - name: Prepare bounded Bazel cache retry
+        if: steps.bazel_restore.outputs.cache-matched-key == ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "::warning::Bazel cache not restored; retrying once."
+          # Dedicated CI cache only; never remove source, signing or user data.
+          rm -rf /private/var/tmp/goldgram-bazel-action-cache
+          sleep 5
+
+      - name: Retry bounded Bazel disk cache
+        id: bazel_retry
+        if: steps.bazel_restore.outputs.cache-matched-key == ''
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: /private/var/tmp/goldgram-bazel-action-cache
+          key: gold-next-bazel-xcode27-${{ hashFiles('versions.json', '.bazelrc', 'MODULE.bazel.lock') }}-${{ github.sha }}
+          restore-keys: |
+            gold-next-bazel-xcode27-${{ hashFiles('versions.json', '.bazelrc', 'MODULE.bazel.lock') }}-${{ steps.bazel_parent.outputs.sha }}
+            gold-next-bazel-xcode27-${{ hashFiles('versions.json', '.bazelrc', 'MODULE.bazel.lock') }}-
+
+      - name: Prepare previous Bazel cache fallback
+        if: steps.bazel_restore.outputs.cache-matched-key == '' && steps.bazel_retry.outputs.cache-matched-key == ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "::warning::Bazel retry unsuccessful; trying exact grandparent key."
+          rm -rf /private/var/tmp/goldgram-bazel-action-cache
+
+      - name: Restore previous compatible Bazel cache
+        id: bazel_fallback
+        if: steps.bazel_restore.outputs.cache-matched-key == '' && steps.bazel_retry.outputs.cache-matched-key == ''
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: /private/var/tmp/goldgram-bazel-action-cache
+          key: gold-next-bazel-xcode27-${{ hashFiles('versions.json', '.bazelrc', 'MODULE.bazel.lock') }}-${{ steps.bazel_parent.outputs.grandparent }}
+
+      - name: Report confirmed Bazel restore outcome
+        id: bazel_result
+        shell: bash
+        env:
+          FIRST_KEY: ${{ steps.bazel_restore.outputs.cache-matched-key }}
+          RETRY_KEY: ${{ steps.bazel_retry.outputs.cache-matched-key }}
+          FALLBACK_KEY: ${{ steps.bazel_fallback.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          restored="${FIRST_KEY:-${RETRY_KEY:-${FALLBACK_KEY:-}}}"
+          if [[ -z "$restored" ]]; then
+            echo "::warning::Bazel restore attempts exhausted; full verified cold build required."
+            rm -rf /private/var/tmp/goldgram-bazel-action-cache
+          fi
+          echo "key=$restored" >> "$GITHUB_OUTPUT"
+          echo "Bazel confirmed restore: ${restored:-none}"
 
       - name: Build clean Swiftgram
         shell: bash
@@ -299,7 +362,7 @@ jobs:
             cat "$RUNNER_TEMP/goldgram-cache-size.err" >&2 || true
           fi
           {
-            echo "Bazel cache restored: ${{ steps.bazel_restore.outputs.cache-matched-key }}"
+            echo "Bazel cache restored: ${{ steps.bazel_result.outputs.key }}"
             echo "Bazel cache before/after idle GC (KiB): $initial / $size"
             echo "Bazel cache save eligible: $save"
             grep -E 'INFO: (Elapsed time:|[0-9]+ processes:)' "$RUNNER_TEMP/goldgram-bazel.log" || true
@@ -307,7 +370,7 @@ jobs:
 
       - name: Save bounded Bazel disk cache
         continue-on-error: true
-        if: steps.bazel_size.outputs.save == 'true' && steps.bazel_restore.outputs.cache-hit != 'true'
+        if: steps.bazel_size.outputs.save == 'true' && steps.bazel_restore.outputs.cache-hit != 'true' && steps.bazel_retry.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /private/var/tmp/goldgram-bazel-action-cache
