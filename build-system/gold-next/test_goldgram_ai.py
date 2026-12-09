@@ -473,7 +473,7 @@ precondition(GoldgramIntelligenceRules.batchRanges([],task:0,question:"") == nil
 precondition(GoldgramIntelligenceRules.batchRanges(Array(repeating:a,count:21),task:0,question:"") == nil)
 precondition(GoldgramIntelligenceRules.batchRanges([a],task:5,question:" ") == nil)
 precondition(GoldgramIntelligenceRules.batchRanges([.init(date:"x",text:String(repeating:"я",count:1201))],task:0,question:"") == nil)
-private let escaped = GoldgramIntelligenceRules.Source(date:"x",text:String(repeating:"\\u{0001}",count:2400))
+private let escaped = GoldgramIntelligenceRules.Source(date:"x",text:String(repeating:"\u{0001}",count:2400))
 private let dense = GoldgramIntelligenceRules.batchRanges(Array(repeating:escaped,count:4),task:0,question:"")!
 precondition(dense == [0..<1,1..<2,2..<3,3..<4])
 precondition(GoldgramIntelligenceRules.batchRanges(Array(repeating:escaped,count:9),task:0,question:"") == nil)
