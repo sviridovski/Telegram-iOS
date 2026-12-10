@@ -6,6 +6,7 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 src = (root / "submodules/TelegramUI/Sources/SharedWakeupManager.swift").read_text()
 window = src[src.index("    private final class BackgroundWindow"):src.index("    private var enableBackgroundTasks")]
+deadline = src[src.index("    private func clearBackgroundTimeExtensionDeadline()"):src.index("    func allowBackgroundTimeExtension(timeout:")]
 methods = src[src.index("    private func startWindow("):]
 source = """
 import Foundation
@@ -57,6 +58,8 @@ final class Manager {
     var silenceAudioRenderer: Int?, keepIdleDisposable: Disposable?
     func acquireIdleExtension() -> Disposable? { nil }
     var allowBackgroundTimeExtensionDeadline: Double?
+    var allowBackgroundTimeExtensionDeadlineTimer: SwiftSignalKit.Timer?
+    var backgroundTimeExtensionDeadlineGeneration: UInt64 = 0
     var currentExternalCompletion: (() -> Void, SwiftSignalKit.Timer)?
     var currentExternalCompletionValidationTimer: SwiftSignalKit.Timer?
     private var currentTask: BackgroundWindow?, explicitWindow: BackgroundWindow?
@@ -69,7 +72,7 @@ final class Manager {
     func startExplicit() { explicitWindow = startWindow("explicit-extension", timeout: 20); checkTasks() }
     func finishExplicit() { explicitWindow!.timer!.fire() }
     func finishWake() { currentTask!.timer!.fire() }
-""" + window + methods + """
+""" + window + deadline + methods + """
 func pump() { RunLoop.current.run(until: Date().addingTimeInterval(0.03)) }
 func drainArchive() { let fs = archiveFences; archiveFences.removeAll(); fs.forEach { $0() }; pump() }
 let manager = Manager(), a = Account(), b = Account()
@@ -83,6 +86,7 @@ precondition(manager.expirations.count == 2)
 manager.finishExplicit()
 precondition(manager.ended == [1] && a.postbox.allowed)
 manager.finishWake()
+precondition(manager.allowBackgroundTimeExtensionDeadline == nil && manager.backgroundTimeExtensionDeadlineGeneration == 1)
 precondition(!a.postbox.allowed && !b.postbox.allowed)
 a.postbox.drain(); pump()
 precondition(manager.ended == [1] && archiveFences.isEmpty)
@@ -91,7 +95,7 @@ precondition(!archiveOpen && manager.ended == [1])
 drainArchive()
 precondition(manager.ended == [1,2])
 manager.expirations[1]()
-precondition(manager.ended == [1,2])
+precondition(manager.ended == [1,2] && manager.backgroundTimeExtensionDeadlineGeneration == 1)
 manager.goldgramRefreshLeaseToken = "system-refresh"; manager.checkTasks()
 precondition(archiveOpen && a.postbox.allowed)
 manager.startExplicit()
@@ -109,3 +113,4 @@ with tempfile.TemporaryDirectory() as temporary:
     binary = Path(temporary) / "window-test"
     subprocess.run(["swiftc", main, "-o", binary], check=True)
     subprocess.run([binary], check=True)
+print("Goldgram window drain: production deadline helper, stale expiry and original fence checks passed")
