@@ -338,6 +338,19 @@ enum GoldgramHistoryStore {
     private static var generation: UInt64 = 0
     private static var admitted = true
     private static var readAdmitted = true
+    // Direct committed reads run on their caller's thread, not archiveReadQueue.
+    // Enter while holding the same admission lock that closes new readers.
+    private static let directReadDrain = DispatchGroup()
+    private static func beginDirectRead() -> Bool {
+        admissionLock.lock(); defer { admissionLock.unlock() }
+        guard admitted && readAdmitted else { return false }
+        directReadDrain.enter()
+        return true
+    }
+    fileprivate static func afterDirectReads(_ done: @escaping () -> Void) {
+        // Never block the main thread, the writer or an expiration callback.
+        directReadDrain.notify(queue: .global(qos: .userInitiated), execute: done)
+    }
     // Only the serial storage queue owns the pending work. Ordinary work is
     // an ordering barrier; explicitly eligible operations may share a commit.
     private struct GroupedWork {
@@ -389,11 +402,15 @@ enum GoldgramHistoryStore {
 
     // Read only committed WAL snapshots. Never wait on the serial writer
     // while Postbox owns its own transaction. Failure is UNKNOWN.
-    fileprivate static func committedRead<T>(accountId:Int64,_ body:(OpaquePointer)->T) -> T? {
-        guard accountId > 0,archiveReadIsOpen else { return nil }
+    static func committedRead<T>(accountId:Int64,_ body:(OpaquePointer)->T) -> T? {
+        guard accountId > 0 else { return nil }
         #if os(iOS)
         guard !Thread.isMainThread else { return nil }
         #endif
+        guard beginDirectRead() else { return nil }
+        // The ticket spans the whole lease, including owner-thread rollback,
+        // detach, close and endBackgroundTask, not just the SQL callback.
+        defer { directReadDrain.leave() }
         return GoldgramSQLiteLease.perform { lease -> T? in
             guard archiveReadIsOpen,!lease.cancelled else { return nil }
             let path = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
@@ -3250,7 +3267,9 @@ public func goldgramArchiveAdmissionV1(_ open: Int32) {
 public func goldgramArchiveBarrierV1(_ context: UnsafeMutableRawPointer,
                                      _ done: @escaping @convention(c) (UnsafeMutableRawPointer) -> Void) {
     GoldgramHistoryStore.storageQueue.async {
-        GoldgramArchiveReader.afterReads { done(context) }
+        GoldgramArchiveReader.afterReads {
+            GoldgramHistoryStore.afterDirectReads { done(context) }
+        }
     }
 }
 

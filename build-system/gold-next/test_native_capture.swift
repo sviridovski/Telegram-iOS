@@ -330,6 +330,61 @@ struct NativeCaptureFixture {
         precondition(row("SELECT COUNT(*) FROM events WHERE message_id BETWEEN 1901 AND 1904 AND event_kind=1") == ["4"])
         precondition(row("SELECT COUNT(*) FROM messages WHERE message_id BETWEEN 1901 AND 1904 AND original_observed=0") == ["4"])
         print("Goldgram transaction group: admission/FIFO fixture passed")
+        // Lifecycle 2.0a: direct committed SQLite readers are not on the
+        // archive reader queue. Exercise the real read method and C barrier.
+        // Keep two independent snapshots open on synthetic fixture data.
+        let directEntered = DispatchSemaphore(value: 0)
+        let directReleaseA = DispatchSemaphore(value: 0)
+        let directReleaseB = DispatchSemaphore(value: 0)
+        let directFinished = DispatchSemaphore(value: 0)
+        for releaseReader in [directReleaseA, directReleaseB] {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let value: Bool? = GoldgramHistoryStore.committedRead(accountId: account) { reader in
+                    var statement: OpaquePointer?
+                    precondition(sqlite3_prepare_v2(reader,"SELECT COUNT(*) FROM messages;",-1,&statement,nil) == SQLITE_OK)
+                    defer { sqlite3_finalize(statement) }
+                    precondition(sqlite3_step(statement) == SQLITE_ROW)
+                    directEntered.signal()
+                    precondition(releaseReader.wait(timeout: .now() + 5) == .success)
+                    return true
+                }
+                precondition(value == true)
+                directFinished.signal()
+            }
+        }
+        precondition(directEntered.wait(timeout: .now() + 5) == .success)
+        precondition(directEntered.wait(timeout: .now() + 5) == .success)
+        goldgramArchiveAdmissionV1(0)
+        // Admission closes before the queued writer cleanup.
+        let denied: Bool? = GoldgramHistoryStore.committedRead(accountId: account) { _ in
+            fatalError("new direct reader admitted during close")
+        }
+        precondition(denied == nil)
+        let directBarrier = DispatchSemaphore(value: 0)
+        goldgramArchiveBarrierV1(Unmanaged.passUnretained(directBarrier).toOpaque()) { raw in
+            Unmanaged<DispatchSemaphore>.fromOpaque(raw).takeUnretainedValue().signal()
+        }
+        GoldgramHistoryStore.storageQueue.sync {}
+        precondition(directBarrier.wait(timeout: .now() + .milliseconds(100)) == .timedOut,
+                     "archive barrier must wait for direct SQLite readers")
+        directReleaseA.signal()
+        precondition(directFinished.wait(timeout: .now() + 5) == .success)
+        precondition(directBarrier.wait(timeout: .now() + .milliseconds(100)) == .timedOut,
+                     "archive barrier must wait for ALL admitted readers")
+        directReleaseB.signal()
+        precondition(directFinished.wait(timeout: .now() + 5) == .success)
+        precondition(directBarrier.wait(timeout: .now() + 5) == .success)
+        // With no admitted readers, the barrier completes without waiting.
+        let emptyBarrier = DispatchSemaphore(value: 0)
+        goldgramArchiveBarrierV1(Unmanaged.passUnretained(emptyBarrier).toOpaque()) { raw in
+            Unmanaged<DispatchSemaphore>.fromOpaque(raw).takeUnretainedValue().signal()
+        }
+        precondition(emptyBarrier.wait(timeout: .now() + 5) == .success)
+        goldgramArchiveAdmissionV1(1)
+        precondition(goldgramFlushCaptureV1() == 1)
+        let resumed: Bool? = GoldgramHistoryStore.committedRead(accountId: account) { _ in true }
+        precondition(resumed == true)
+        print("Goldgram SQLite Lifecycle 2.0a: two direct readers, close admission, barrier and reopen OK")
         // Hold an actual SQLite write transaction while admission closes. The
         // system expiration path must return before the worker is released.
         let entered = DispatchSemaphore(value: 0)
