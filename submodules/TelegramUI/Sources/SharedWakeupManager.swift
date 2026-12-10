@@ -93,6 +93,7 @@ public final class SharedWakeupManager {
     private var explicitWindow: BackgroundWindow?
     private var allowBackgroundTimeExtensionDeadline: Double?
     private var allowBackgroundTimeExtensionDeadlineTimer: SwiftSignalKit.Timer?
+    private var backgroundTimeExtensionDeadlineGeneration: UInt64 = 0
     private var isInBackgroundExtension: Bool = false
     
     private var accountSettingsDisposable: Disposable?
@@ -244,8 +245,7 @@ public final class SharedWakeupManager {
                 if let window = strongSelf.explicitWindow {
                     strongSelf.retire(window)
                 }
-                strongSelf.allowBackgroundTimeExtensionDeadlineTimer?.invalidate()
-                strongSelf.allowBackgroundTimeExtensionDeadlineTimer = nil
+                strongSelf.clearBackgroundTimeExtensionDeadline()
                 strongSelf.pendingBackgroundProcessingTaskTimer?.invalidate()
                 strongSelf.pendingBackgroundProcessingTaskTimer = nil
                 strongSelf.pendingBackgroundStoryProcessingTaskTimer?.invalidate()
@@ -451,6 +451,7 @@ public final class SharedWakeupManager {
         self.pendingStoryUploadsDisposable?.dispose()
         self.managedPausedInBackgroundPlayer?.dispose()
         self.keepIdleDisposable?.dispose()
+        self.clearBackgroundTimeExtensionDeadline()
         self.pendingBackgroundProcessingTaskTimer?.invalidate()
         self.pendingBackgroundStoryProcessingTaskTimer?.invalidate()
         for window in self.retiring + [self.currentTask, self.explicitWindow].compactMap({ $0 }) {
@@ -982,21 +983,26 @@ public final class SharedWakeupManager {
         }
     }
     
-    func allowBackgroundTimeExtension(timeout: Double, extendNow: Bool = false) {
-        let shouldCheckTasks = self.allowBackgroundTimeExtensionDeadline == nil
-        self.allowBackgroundTimeExtensionDeadline = CFAbsoluteTimeGetCurrent() + timeout
-        
+    private func clearBackgroundTimeExtensionDeadline() {
+        self.backgroundTimeExtensionDeadlineGeneration &+= 1
+        self.allowBackgroundTimeExtensionDeadline = nil
         self.allowBackgroundTimeExtensionDeadlineTimer?.invalidate()
+        self.allowBackgroundTimeExtensionDeadlineTimer = nil
+    }
+
+    func allowBackgroundTimeExtension(timeout: Double, extendNow: Bool = false) {
+        let now = CFAbsoluteTimeGetCurrent()
+        let shouldCheckTasks = self.allowBackgroundTimeExtensionDeadline.map { $0 <= now } ?? true
+        self.clearBackgroundTimeExtensionDeadline()
+        self.allowBackgroundTimeExtensionDeadline = now + timeout
+        let generation = self.backgroundTimeExtensionDeadlineGeneration
         self.allowBackgroundTimeExtensionDeadlineTimer = SwiftSignalKit.Timer(timeout: timeout, repeat: false, completion: { [weak self] in
-            guard let strongSelf = self else {
-                return
-            }
-            strongSelf.allowBackgroundTimeExtensionDeadlineTimer?.invalidate()
-            strongSelf.allowBackgroundTimeExtensionDeadlineTimer = nil
-            strongSelf.checkTasks()
+            guard let self, self.backgroundTimeExtensionDeadlineGeneration == generation else { return }
+            self.clearBackgroundTimeExtensionDeadline()
+            self.checkTasks()
         }, queue: .mainQueue())
         self.allowBackgroundTimeExtensionDeadlineTimer?.start()
-        
+
         if extendNow && self.explicitWindow == nil {
             self.explicitWindow = self.startWindow("explicit-extension", timeout: 20.0)
         }
@@ -1004,7 +1010,7 @@ public final class SharedWakeupManager {
             self.checkTasks()
         }
     }
-    
+
     func replaceCurrentExtensionWithExternalTime(completion: @escaping () -> Void, timeout: Double) {
         if let (currentCompletion, timer) = self.currentExternalCompletion {
             self.pendingExternalCompletions.append(currentCompletion)
@@ -1047,7 +1053,7 @@ public final class SharedWakeupManager {
             guard let self, window.id != nil else { return }
             GoldgramProcessJournal.record("iOS отозвала фоновое время: \(name)")
             let wasActive = self.retire(window)
-            if wasActive { self.allowBackgroundTimeExtensionDeadline = nil }
+            if wasActive { self.clearBackgroundTimeExtensionDeadline() }
             // The OS deadline cannot wait for either queue. Previously queued
             // drain callbacks lose ownership when this consumes the identifier.
             self.checkTasks()
@@ -1059,7 +1065,7 @@ public final class SharedWakeupManager {
         let timer = SwiftSignalKit.Timer(timeout: timeout(), repeat: false, completion: { [weak self, weak window] in
             guard let self, let window, self.retire(window) else { return }
             GoldgramProcessJournal.record("Таймер фонового окна: \(name)")
-            if name == "background-wakeup" { self.allowBackgroundTimeExtensionDeadline = nil }
+            if name == "background-wakeup" { self.clearBackgroundTimeExtensionDeadline() }
             self.checkTasks()
         }, queue: .mainQueue())
         window.timer = timer

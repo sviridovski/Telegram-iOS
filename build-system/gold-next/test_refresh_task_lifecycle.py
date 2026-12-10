@@ -217,3 +217,85 @@ precondition(show(false, "13.5", "13.2", Double.infinity))
 print("Goldgram optional update reminder: 14 checks passed")
 ''')
         subprocess.run([swift, "-swift-version", "5", str(harness)], check=True, timeout=60)
+
+
+# Background Lifecycle Optimization 1.0a: exercise the exact host deadline methods
+# with deterministic clock and timer doubles, including an already queued stale callback.
+wakeup = (root / "submodules/TelegramUI/Sources/SharedWakeupManager.swift").read_text()
+deadline_methods = "    private func clearBackgroundTimeExtensionDeadline()" + wakeup.split(
+    "    private func clearBackgroundTimeExtensionDeadline()", 1
+)[1].split("    func replaceCurrentExtensionWithExternalTime", 1)[0].rstrip()
+foreground_block = wakeup.split("            if value {", 1)[1].split("            strongSelf.updateBackgroundProcessingTaskStateFromPendingMediaUploads()", 1)[0]
+assert "strongSelf.clearBackgroundTimeExtensionDeadline()" in foreground_block
+assert "if wasActive { self.clearBackgroundTimeExtensionDeadline() }" in wakeup
+assert 'if name == "background-wakeup" { self.clearBackgroundTimeExtensionDeadline() }' in wakeup
+assert wakeup.count("self.allowBackgroundTimeExtensionDeadline = nil") == 1
+assert "min(30.0, max(0.0, self.backgroundTimeRemaining() - 5.0))" in wakeup
+assert "strongSelf.allowBackgroundTimeExtension(timeout: 20.0, extendNow: true)" in wakeup
+assert "goldgramSetArchiveAdmission(false, immediately: true)" in wakeup
+assert "goldgramArchiveBarrier {" in wakeup
+if swift is not None:
+    with tempfile.TemporaryDirectory() as directory:
+        harness = Path(directory) / "BackgroundDeadline.swift"
+        harness.write_text(r'''
+import Foundation
+var testNow: Double = 100
+func CFAbsoluteTimeGetCurrent() -> Double { testNow }
+enum SwiftSignalKit {
+    enum Queue { case main; static func mainQueue() -> Queue { .main } }
+    final class Timer {
+        let completion: () -> Void
+        var invalidated = false
+        var started = false
+        init(timeout: Double, repeat: Bool, completion: @escaping () -> Void, queue: Queue) { self.completion = completion }
+        func invalidate() { invalidated = true }
+        func start() { started = true }
+        func fireEvenIfInvalidated() { completion() }
+    }
+}
+final class Owner {
+    var allowBackgroundTimeExtensionDeadline: Double?
+    var allowBackgroundTimeExtensionDeadlineTimer: SwiftSignalKit.Timer?
+    var backgroundTimeExtensionDeadlineGeneration: UInt64 = 0
+    var explicitWindow: Int?
+    var checks = 0
+    var starts = 0
+    func startWindow(_ name: String, timeout: Double) -> Int? { starts += 1; return starts }
+    func checkTasks() { checks += 1 }
+    func foreground() { clearBackgroundTimeExtensionDeadline() }
+''' + deadline_methods + r'''
+}
+let owner = Owner()
+owner.allowBackgroundTimeExtension(timeout: 20)
+precondition(owner.checks == 1 && owner.allowBackgroundTimeExtensionDeadline == 120)
+let first = owner.allowBackgroundTimeExtensionDeadlineTimer!
+precondition(first.started)
+testNow = 105
+owner.allowBackgroundTimeExtension(timeout: 20)
+let second = owner.allowBackgroundTimeExtensionDeadlineTimer!
+precondition(first.invalidated && owner.checks == 1 && owner.allowBackgroundTimeExtensionDeadline == 125)
+first.fireEvenIfInvalidated()
+precondition(owner.checks == 1 && owner.allowBackgroundTimeExtensionDeadlineTimer === second)
+owner.foreground()
+precondition(second.invalidated && owner.allowBackgroundTimeExtensionDeadline == nil && owner.allowBackgroundTimeExtensionDeadlineTimer == nil)
+second.fireEvenIfInvalidated()
+precondition(owner.checks == 1 && owner.allowBackgroundTimeExtensionDeadline == nil)
+owner.allowBackgroundTimeExtension(timeout: 2)
+precondition(owner.checks == 2 && owner.allowBackgroundTimeExtensionDeadline == 107)
+let third = owner.allowBackgroundTimeExtensionDeadlineTimer!
+testNow = 108
+owner.allowBackgroundTimeExtension(timeout: 2)
+precondition(third.invalidated && owner.checks == 3 && owner.allowBackgroundTimeExtensionDeadline == 110)
+let fourth = owner.allowBackgroundTimeExtensionDeadlineTimer!
+testNow = 110
+fourth.fireEvenIfInvalidated()
+precondition(owner.checks == 4 && fourth.invalidated && owner.allowBackgroundTimeExtensionDeadline == nil && owner.allowBackgroundTimeExtensionDeadlineTimer == nil)
+fourth.fireEvenIfInvalidated()
+precondition(owner.checks == 4)
+owner.allowBackgroundTimeExtension(timeout: 2, extendNow: true)
+precondition(owner.starts == 1 && owner.checks == 5)
+owner.allowBackgroundTimeExtension(timeout: 2, extendNow: true)
+precondition(owner.starts == 1 && owner.checks == 6)
+print("Background deadline lifecycle: 11 checks passed")
+''')
+        subprocess.run([swift, "-swift-version", "5", str(harness)], check=True, timeout=60)
