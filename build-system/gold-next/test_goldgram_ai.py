@@ -2546,3 +2546,26 @@ assert "guard chatChromeState != state else { return }" in ou_screen
 assert 'chatPanel.addArrangedSubview(chatHeader)' not in ou_screen
 print("OU Chat UI 3.0a: 21 presentation source checks passed")
 
+# OU Chat UI 3.0b: local drawer, guarded selection and lifecycle cleanup.
+assert "private final class DialogueDrawer:UIView, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate" in ou_screen
+assert "panel.widthAnchor.constraint(lessThanOrEqualToConstant:380)" in ou_screen
+assert "UIAccessibility.isReduceMotionEnabled" in ou_screen
+assert "item.title.localizedStandardContains(query)" in ou_screen
+assert "(\"Закреплённые\",[])" in ou_screen
+assert "cell.accessoryType = .detailButton" in ou_screen
+assert "if showingChat { showDialogueDrawer(book); return }" in ou_screen
+assert "let items = book.sorted.map { DialogueDrawer.Item" in ou_screen
+assert "rootContentStack?.accessibilityElementsHidden = true" in ou_screen
+assert "rootContentStack?.accessibilityElementsHidden = false" in ou_screen
+assert "closeDialogueDrawer(); archiveSearchEpoch" in ou_screen
+assert "closeDialogueDrawer(); invalidateOUFile()" in ou_screen
+assert "self.localSnapshot(expected) && self.profileData == expectedProfile" in ou_screen
+assert "self.openSavedDialogue(dialog,expected:expected)" in ou_screen
+assert "self?.openSavedDialogue(dialog,expected:expected)" in ou_screen
+assert "guard persistDialogs(next) else { render(); return }" in ou_screen
+assert "pendingQuestion.isEmpty,partial.isEmpty else" in ou_screen
+assert "guard detachDialog() else { render(); return }" in ou_screen
+assert "status.isHidden = !warning && !metadataBusy && !busy && routine" in ou_screen
+assert "chatModelButton.setTitle(compactModel+chosenState+\" ▾\",for:.normal)" in ou_screen
+assert "chatModelButton.accessibilityLabel = \"Модель: \"+chosenTitle+chosenState" in ou_screen
+print("OU Chat UI 3.0b: 21 drawer source checks passed")

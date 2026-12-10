@@ -4021,6 +4021,160 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private var questionHeight:NSLayoutConstraint?
     private var chatStatusDetails = ""
     private var chatChromeState:[Bool]?
+    private weak var rootContentStack:UIStackView?
+    private var dialogueDrawer:DialogueDrawer?
+    // Local metadata only. The drawer owns no archive pages, prompts, credentials or requests.
+    private final class DialogueDrawer:UIView, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate {
+        struct Item {
+            let id:UUID
+            let title:String
+            let pinned:Bool
+            let updated:Date
+        }
+        private let items:[Item]
+        private let active:UUID?
+        private var sections:[(title:String,items:[Item])] = []
+        private let list = UITableView(frame:.zero,style:.plain)
+        private let search = UISearchBar()
+        private let empty = UILabel()
+        private let panel = UIView()
+        private let shade = UIButton(type:.custom)
+        private let onClose:()->Void
+        private let onNew:()->Void
+        private let onSettings:()->Void
+        private let onChoose:(UUID)->Void
+        private let onManage:(UUID)->Void
+        init(items:[Item],active:UUID?,onClose:@escaping ()->Void,onNew:@escaping ()->Void,onSettings:@escaping ()->Void,onChoose:@escaping (UUID)->Void,onManage:@escaping (UUID)->Void) {
+            self.items = items; self.active = active
+            self.onClose = onClose; self.onNew = onNew; self.onSettings = onSettings
+            self.onChoose = onChoose; self.onManage = onManage
+            super.init(frame:.zero)
+            accessibilityViewIsModal = true
+            shade.backgroundColor = UIColor(white:0,alpha:0.55)
+            shade.accessibilityLabel = "Закрыть список чатов"
+            shade.addTarget(self,action:#selector(closeTapped),for:.touchUpInside)
+            panel.backgroundColor = UIColor(white:0.105,alpha:1)
+            panel.layer.cornerRadius = 20
+            panel.layer.maskedCorners = [.layerMaxXMinYCorner,.layerMaxXMaxYCorner]
+            panel.clipsToBounds = true
+            shade.translatesAutoresizingMaskIntoConstraints = false
+            panel.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(shade); addSubview(panel)
+            let preferredWidth = panel.widthAnchor.constraint(equalTo:widthAnchor,multiplier:0.82)
+            preferredWidth.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                shade.topAnchor.constraint(equalTo:topAnchor),shade.bottomAnchor.constraint(equalTo:bottomAnchor),
+                shade.leadingAnchor.constraint(equalTo:leadingAnchor),shade.trailingAnchor.constraint(equalTo:trailingAnchor),
+                panel.topAnchor.constraint(equalTo:topAnchor),panel.bottomAnchor.constraint(equalTo:bottomAnchor),
+                panel.leadingAnchor.constraint(equalTo:leadingAnchor),preferredWidth,
+                panel.widthAnchor.constraint(lessThanOrEqualToConstant:380)
+            ])
+            let heading = UILabel()
+            heading.text = "OpenUncensored"; heading.font = .preferredFont(forTextStyle:.headline)
+            heading.textColor = .white; heading.adjustsFontForContentSizeCategory = true
+            heading.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+            let close = UIButton(type:.system)
+            close.setImage(UIImage(systemName:"xmark"),for:.normal); close.tintColor = .white
+            close.accessibilityLabel = "Закрыть чаты"; close.addTarget(self,action:#selector(closeTapped),for:.touchUpInside)
+            close.widthAnchor.constraint(equalToConstant:44).isActive = true
+            close.heightAnchor.constraint(equalToConstant:44).isActive = true
+            let header = UIStackView(arrangedSubviews:[heading,close]); header.alignment = .center
+            search.searchBarStyle = .minimal; search.placeholder = "Поиск диалогов"; search.delegate = self
+            search.tintColor = .white
+            if #available(iOS 13.0, *) { search.searchTextField.textColor = .white }
+            let new = UIButton(type:.system)
+            configure(new,title:"Новый чат",symbol:"square.and.pencil")
+            new.addTarget(self,action:#selector(newTapped),for:.touchUpInside)
+            let settings = UIButton(type:.system)
+            configure(settings,title:"Настройки OU",symbol:"gearshape")
+            settings.addTarget(self,action:#selector(settingsTapped),for:.touchUpInside)
+            list.dataSource = self; list.delegate = self
+            list.backgroundColor = .clear; list.separatorStyle = .none
+            list.rowHeight = UITableView.automaticDimension; list.estimatedRowHeight = 54
+            list.keyboardDismissMode = .onDrag
+            list.tintColor = .white
+            if #available(iOS 15.0, *) { list.sectionHeaderTopPadding = 6 }
+            list.setContentCompressionResistancePriority(.defaultLow,for:.vertical)
+            empty.text = "Диалогов нет"; empty.textColor = .secondaryLabel
+            empty.font = .preferredFont(forTextStyle:.subheadline); empty.textAlignment = .center
+            empty.numberOfLines = 0; empty.adjustsFontForContentSizeCategory = true
+            list.backgroundView = empty
+            let stack = UIStackView(arrangedSubviews:[header,search,new,list,settings])
+            stack.axis = .vertical; stack.spacing = 4; stack.translatesAutoresizingMaskIntoConstraints = false
+            panel.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo:panel.topAnchor,constant:6),
+                stack.bottomAnchor.constraint(equalTo:panel.bottomAnchor,constant:-8),
+                stack.leadingAnchor.constraint(equalTo:panel.leadingAnchor,constant:10),
+                stack.trailingAnchor.constraint(equalTo:panel.trailingAnchor,constant:-10)
+            ])
+            filter("")
+        }
+        required init?(coder:NSCoder) { return nil }
+        private func configure(_ button:UIButton,title:String,symbol:String) {
+            button.setTitle("  "+title,for:.normal); button.setImage(UIImage(systemName:symbol),for:.normal)
+            button.tintColor = .white; button.setTitleColor(.white,for:.normal)
+            button.contentHorizontalAlignment = .leading
+            button.titleLabel?.font = .preferredFont(forTextStyle:.body)
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant:44).isActive = true
+        }
+        func animateIn() {
+            layoutIfNeeded()
+            guard !UIAccessibility.isReduceMotionEnabled else { return }
+            panel.transform = CGAffineTransform(translationX:-panel.bounds.width,y:0)
+            shade.alpha = 0
+            UIView.animate(withDuration:0.24,delay:0,options:[.curveEaseOut,.beginFromCurrentState]) {
+                self.panel.transform = .identity; self.shade.alpha = 1
+            }
+        }
+        @objc private func closeTapped() { onClose() }
+        @objc private func newTapped() { onNew() }
+        @objc private func settingsTapped() { onSettings() }
+        override func accessibilityPerformEscape()->Bool { onClose(); return true }
+        private func filter(_ raw:String) {
+            let query = raw.trimmingCharacters(in:.whitespacesAndNewlines)
+            let calendar = Calendar.current, today = calendar.startOfDay(for:Date())
+            let week = calendar.date(byAdding:.day,value:-7,to:today) ?? today
+            var groups:[(title:String,items:[Item])] = [("Закреплённые",[]),("Сегодня",[]),("Предыдущие 7 дней",[]),("Ранее",[])]
+            for item in items where query.isEmpty || item.title.localizedStandardContains(query) {
+                let index = item.pinned ? 0 : (item.updated >= today ? 1 : (item.updated >= week ? 2 : 3))
+                groups[index].items.append(item)
+            }
+            sections = groups.filter { !$0.items.isEmpty }
+            empty.text = query.isEmpty ? "Диалогов пока нет" : "Ничего не найдено"
+            empty.isHidden = !sections.isEmpty
+            list.reloadData()
+        }
+        func searchBar(_ searchBar:UISearchBar,textDidChange searchText:String) { filter(searchText) }
+        func searchBarSearchButtonClicked(_ searchBar:UISearchBar) { searchBar.resignFirstResponder() }
+        func numberOfSections(in tableView:UITableView)->Int { sections.count }
+        func tableView(_ tableView:UITableView,numberOfRowsInSection section:Int)->Int { sections[section].items.count }
+        func tableView(_ tableView:UITableView,titleForHeaderInSection section:Int)->String? { sections[section].title }
+        func tableView(_ tableView:UITableView,cellForRowAt indexPath:IndexPath)->UITableViewCell {
+            let item = sections[indexPath.section].items[indexPath.row]
+            let cell = tableView.dequeueReusableCell(withIdentifier:"OUDrawerRow") ?? UITableViewCell(style:.default,reuseIdentifier:"OUDrawerRow")
+            cell.backgroundColor = .clear
+            cell.textLabel?.text = item.title
+            cell.textLabel?.font = .preferredFont(forTextStyle:.body)
+            cell.textLabel?.adjustsFontForContentSizeCategory = true; cell.textLabel?.numberOfLines = 2
+            cell.textLabel?.textColor = .white
+            cell.imageView?.image = UIImage(systemName:item.id == active ? "checkmark.circle.fill" : (item.pinned ? "pin.fill" : "bubble.left"))
+            cell.imageView?.tintColor = item.id == active ? .white : .secondaryLabel
+            cell.accessoryType = .detailButton
+            let highlight = UIView(); highlight.backgroundColor = UIColor(white:0.22,alpha:1); highlight.layer.cornerRadius = 10
+            cell.backgroundView = item.id == active ? highlight : nil
+            cell.accessibilityTraits = item.id == active ? [.button,.selected] : [.button]
+            return cell
+        }
+        func tableView(_ tableView:UITableView,didSelectRowAt indexPath:IndexPath) {
+            tableView.deselectRow(at:indexPath,animated:true)
+            onChoose(sections[indexPath.section].items[indexPath.row].id)
+        }
+        func tableView(_ tableView:UITableView,accessoryButtonTappedForRowWith indexPath:IndexPath) {
+            onManage(sections[indexPath.section].items[indexPath.row].id)
+        }
+    }
     // Native, bounded table cells. Keep the existing rich text renderer and
     // full-text/branch actions; only presentation changes.
     private final class ConversationCell: UITableViewCell {
@@ -4275,7 +4429,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         chatPanel.isHidden = true
         let stack = UIStackView(arrangedSubviews:[status,dashboardScroll,chatPanel])
         stack.axis = .vertical; stack.spacing = 6; stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
+        view.addSubview(stack); rootContentStack = stack
         NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor,constant:6),
                                      stack.leadingAnchor.constraint(equalTo:view.safeAreaLayoutGuide.leadingAnchor,constant:12),
                                      stack.trailingAnchor.constraint(equalTo:view.safeAreaLayoutGuide.trailingAnchor,constant:-12)])
@@ -4292,6 +4446,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        closeDialogueDrawer()
         archiveSearchEpoch = UUID(); recallWork?.cancel()
         balanceRefreshEpoch = UUID()
         if navigationController?.topViewController !== self || isBeingDismissed || navigationController?.isBeingDismissed == true { cancel() }
@@ -4306,12 +4461,12 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             }
         }
     }
-    @objc private func backgrounded() { archiveSearchEpoch = UUID(); recallWork?.cancel(); balanceRefreshEpoch = UUID(); invalidateOUFile(); cancel(); render() }
+    @objc private func backgrounded() { closeDialogueDrawer(); archiveSearchEpoch = UUID(); recallWork?.cancel(); balanceRefreshEpoch = UUID(); invalidateOUFile(); cancel(); render() }
     @objc private func registryChanged(_ note: Notification) {
         guard note.object as? String == account else { return }
         if let record = currentRecord() {
-            if record.ouProfileData != profileData || record.ouDialogData != dialogData { invalidateOUFile(); cancel(); refreshProfiles(record); refreshDialogs(record); render() }
-        } else { invalidateOUFile(); cancel(); dialogBook = nil; partial = ""; pendingQuestion = ""; question.text = ""; core = GoldgramOUCore(); profileBook = nil; reportText = "Плагин или аккаунт недоступен"; render() }
+            if record.ouProfileData != profileData || record.ouDialogData != dialogData { closeDialogueDrawer(); invalidateOUFile(); cancel(); refreshProfiles(record); refreshDialogs(record); render() }
+        } else { closeDialogueDrawer(); invalidateOUFile(); cancel(); dialogBook = nil; partial = ""; pendingQuestion = ""; question.text = ""; core = GoldgramOUCore(); profileBook = nil; reportText = "Плагин или аккаунт недоступен"; render() }
     }
     private func render() {
         guard isViewLoaded else { return }
@@ -4348,7 +4503,8 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         let chosenTitle = models.first(where:{ $0.id == selected })?.title ?? selected ?? "выберите"
         let chosenState = selected.map { core.isManualPersonal($0) ? " · вручную" : (!selectedAvailable ? " · недоступна" : "") } ?? ""
         modelButton.setTitle("Модель по умолчанию: "+defaultTitle+inherited+defaultState,for:.normal)
-        chatModelButton.setTitle(chosenTitle+chosenState+" ▾",for:.normal)
+        let compactModel = chosenTitle.count > 36 ? String(chosenTitle.prefix(22))+"…"+String(chosenTitle.suffix(10)) : chosenTitle
+        chatModelButton.setTitle(compactModel+chosenState+" ▾",for:.normal)
         chatModelButton.accessibilityLabel = "Модель: "+chosenTitle+chosenState
         chatModelButton.isEnabled = ready && !busy && hasKey
         keyButton.isEnabled = ready && !busy; modelButton.isEnabled = ready && !busy && hasKey
@@ -4387,9 +4543,13 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         }
         chatStatusDetails = [status.text ?? "",contextButton.title(for:.normal) ?? "",contextDetail.text ?? "",contextProgress.isHidden ? "" : (contextProgress.accessibilityValue ?? "")].filter { !$0.isEmpty }.joined(separator:"\n\n")
         status.numberOfLines = showingChat ? 2 : 0
+        status.isHidden = false
         if showingChat {
             let warning = !ready || !hasKey || !compatibleDialog || !selectedAvailable || archiveCleanupWarning || !financeWarning.isEmpty || !metadataFailure.isEmpty || dialogBook == nil || profileBook == nil
             status.text = (warning ? "⚠ " : "")+reportText+(warning ? " · Подробнее в •••" : "")
+            // Suppress only known routine messages; errors and action feedback remain visible.
+            let routine = reportText == "OpenUncensored готов к работе" || reportText == "Диалог открыт. Можно продолжать." || reportText.hasPrefix("Каталог обновлён · ")
+            status.isHidden = !warning && !metadataBusy && !busy && routine
         }
         var next = history.map { ChatRow(user:$0["role"] == "user",text:$0["content"] ?? "",saved:true) }
         if !pendingQuestion.isEmpty { next.append(ChatRow(user:true,text:pendingQuestion,saved:false)) }
@@ -4427,7 +4587,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private func chatAction(_ title:String,_ symbol:String,_ button:UIButton) -> UIAction {
         UIAction(title:title,image:UIImage(systemName:symbol),attributes:button.isEnabled ? [] : .disabled) { [weak self,weak button] _ in
             guard let self,let button,self.valid(),button.isEnabled else { return }
-            button.sendActions(for:.touchUpInside)
+            self.closeDialogueDrawer(); button.sendActions(for:.touchUpInside)
         }
     }
     private func updateChatChrome(ready:Bool,busy:Bool) {
@@ -4465,12 +4625,13 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         navigationItem.leftBarButtonItems = [chats]
         let info = UIAction(title:"Состояние и контекст",image:UIImage(systemName:"info.circle")) { [weak self] _ in
             guard let self,self.valid() else { return }
+            self.closeDialogueDrawer()
             let alert = UIAlertController(title:"Состояние OU",message:self.chatStatusDetails,preferredStyle:.alert)
             alert.addAction(UIAlertAction(title:"Закрыть",style:.cancel)); self.present(alert,animated:true)
         }
         let rename = chatAction("Переименовать чат","pencil",dialogTitleButton)
         let switcher = UIAction(title:"Перейти в DeepSeek",image:UIImage(systemName:"arrow.left.arrow.right"),attributes:ready && !busy ? [] : .disabled) { [weak self] _ in
-            guard let self,self.valid(),self.token == nil || self.metadataBusy else { return }; self.switchProvider()
+            guard let self,self.valid(),self.token == nil || self.metadataBusy else { return }; self.closeDialogueDrawer(); self.switchProvider()
         }
         let menu = UIMenu(children:[
             chatAction("Новый чат","square.and.pencil",clearButton),
@@ -4701,7 +4862,12 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private func resetProvider() { coreStore.clearFinance(); pendingFinance = nil; financeWarning = ""; pageIndex = GoldgramOUArchiveSearch.PageIndex(); lastPrepared = nil; lastCatalogueReport = nil; core.resetCredentialScope(); saveCore(); partial = ""; pendingQuestion = ""; question.text = ""; metadataFailure = ""; balanceFailure = ""; balanceRefreshEpoch = UUID() }
     @objc private func clearChat() {
         if metadataBusy { release() }
-        guard token == nil, valid(), dialogBook != nil, detachDialog() else { render(); return }
+        guard token == nil, valid(), dialogBook != nil, recallWork == nil, !archiveSearchBusy, fileSelection == nil, !fileReading else { render(); return }
+        guard (question.text ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              pendingQuestion.isEmpty,partial.isEmpty else {
+            reportText = "Сначала отправьте или скопируйте и очистите текущий несохранённый текст."; render(); return
+        }
+        guard detachDialog() else { render(); return }
         lastPrepared = nil; question.text = ""; partial = ""; pendingQuestion = ""; reportText = "Новый диалог. Предыдущий сохранён."; render()
     }
     private func refreshDialogs(_ record: GoldgramPluginRecord) {
@@ -4751,9 +4917,60 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         book.active = nil
         return persistDialogs(book)
     }
+    private func closeDialogueDrawer() {
+        guard let drawer = dialogueDrawer else { return }
+        dialogueDrawer = nil
+        drawer.endEditing(true); drawer.removeFromSuperview()
+        rootContentStack?.accessibilityElementsHidden = false
+    }
+    private func showDialogueDrawer(_ book:GoldgramOULiveBook) {
+        guard showingChat,dialogueDrawer == nil,localSnapshot(dialogData),presentedViewController == nil,
+              token == nil,recallWork == nil,!archiveSearchBusy,fileSelection == nil,!fileReading else { return }
+        let expected = dialogData, expectedProfile = profileData
+        let permitted: ()->Bool = { [weak self] in
+            guard let self else { return false }
+            return self.showingChat && self.localSnapshot(expected) && self.profileData == expectedProfile &&
+                self.presentedViewController == nil && (self.token == nil || self.metadataBusy) &&
+                self.recallWork == nil && !self.archiveSearchBusy && self.fileSelection == nil && !self.fileReading
+        }
+        let items = book.sorted.map { DialogueDrawer.Item(id:$0.id,title:$0.title,pinned:$0.pinned,updated:$0.updated) }
+        question.resignFirstResponder()
+        let drawer = DialogueDrawer(items:items,active:book.active,onClose:{ [weak self] in
+            self?.closeDialogueDrawer()
+        },onNew:{ [weak self] in
+            guard let self else { return }; self.closeDialogueDrawer()
+            guard permitted() else { return }
+            self.clearChat()
+        },onSettings:{ [weak self] in
+            guard let self else { return }; self.closeDialogueDrawer()
+            guard permitted(),self.chatSettingsButton.isEnabled else { return }
+            self.openCoreSettings()
+        },onChoose:{ [weak self] id in
+            guard let self else { return }; self.closeDialogueDrawer()
+            guard permitted(),let dialog = self.dialogBook?.dialogs.first(where:{ $0.id == id }) else { return }
+            self.openSavedDialogue(dialog,expected:expected)
+        },onManage:{ [weak self] id in
+            guard let self else { return }; self.closeDialogueDrawer()
+            guard permitted(),let dialog = self.dialogBook?.dialogs.first(where:{ $0.id == id }) else { return }
+            self.dialogActions(dialog,expected:expected)
+        })
+        drawer.translatesAutoresizingMaskIntoConstraints = false
+        dialogueDrawer = drawer; view.addSubview(drawer)
+        rootContentStack?.accessibilityElementsHidden = true
+        NSLayoutConstraint.activate([
+            drawer.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor),
+            drawer.leadingAnchor.constraint(equalTo:view.leadingAnchor),
+            drawer.trailingAnchor.constraint(equalTo:view.trailingAnchor)
+        ])
+        if #available(iOS 15.0, *) { drawer.bottomAnchor.constraint(equalTo:view.keyboardLayoutGuide.topAnchor).isActive = true }
+        else { drawer.bottomAnchor.constraint(equalTo:view.safeAreaLayoutGuide.bottomAnchor).isActive = true }
+        view.layoutIfNeeded(); drawer.animateIn()
+    }
     @objc private func showDialogs() {
+        if dialogueDrawer != nil { closeDialogueDrawer(); return }
         if metadataBusy { release() }
         guard token == nil, valid(), let book = dialogBook else { return }
+        if showingChat { showDialogueDrawer(book); return }
         let expected = dialogData
         let options: [[String:Any]] = book.sorted.map { dialog in
             ["value":dialog.id.uuidString,"title":dialog.title,"detail":dialog.effectiveScope.model+" · "+String(dialog.count)+" пар · "+balanceFormatter.string(from:dialog.updated),"icon":dialog.pinned ? "pin.fill" : "bubble.left.and.bubble.right"]
@@ -4898,6 +5115,27 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             }
         }
     }
+    private func openSavedDialogue(_ dialog:GoldgramOULiveBook.Dialogue,expected:Data?) {
+        guard localSnapshot(expected),var next = dialogBook,next.dialogs.contains(where:{ $0.id == dialog.id }) else { return }
+        if metadataBusy { release() }
+        guard token == nil,recallWork == nil,!archiveSearchBusy,fileSelection == nil,!fileReading else { return }
+        let switched = next.active != dialog.id
+        if switched {
+            guard (question.text ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+                  pendingQuestion.isEmpty,partial.isEmpty else {
+                reportText = "Сначала отправьте или скопируйте и очистите текущий несохранённый текст."; render(); return
+            }
+            next.active = dialog.id
+            guard persistDialogs(next) else { render(); return }
+        }
+        if !showingChat { toggleChat() }
+        let reason = !profileMatches(dialog.effectiveScope) ? "Исходный профиль изменён или удалён. Выберите профиль в открытом чате." : "Модель недоступна. Выберите другую модель в открытом чате."
+        reportText = compatibleDialog ? "Диалог открыт. Можно продолжать." : reason
+        render()
+        if switched,showingChat,!rows.isEmpty {
+            table.layoutIfNeeded(); table.scrollToRow(at:IndexPath(row:rows.count-1,section:0),at:.bottom,animated:false)
+        }
+    }
     private func dialogActions(_ dialog: GoldgramOULiveBook.Dialogue, expected: Data?) {
         guard valid(), dialogData == expected, presentedViewController == nil else { return }
         let value = dialog.effectiveScope
@@ -4906,20 +5144,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         let reason = !profileMatches(value) ? "Исходный профиль изменён или удалён. Выберите профиль в открытом чате." : "Модель недоступна. Выберите другую модель в открытом чате."
         let alert = UIAlertController(title:dialog.title,message:"Модель: "+value.model+"\n"+(resumable ? "Исходная модель и профиль восстановятся автоматически." : reason),preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:resumable ? "Продолжить диалог" : "Открыть",style:.default) { [weak self] _ in
-            guard let self, self.localSnapshot(expected), var next = self.dialogBook else { return }
-            if self.metadataBusy { self.release() }
-            guard self.token == nil, self.recallWork == nil, !self.archiveSearchBusy, self.fileSelection == nil, !self.fileReading else { return }
-            if next.active != dialog.id {
-                guard (self.question.text ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
-                      self.pendingQuestion.isEmpty, self.partial.isEmpty else {
-                    self.reportText = "Сначала отправьте или скопируйте и очистите текущий несохранённый текст."; self.render(); return
-                }
-                next.active = dialog.id
-                guard self.persistDialogs(next) else { self.render(); return }
-            }
-            if !self.showingChat { self.toggleChat() }
-            self.reportText = self.compatibleDialog ? "Диалог открыт. Можно продолжать." : reason
-            self.render()
+            self?.openSavedDialogue(dialog,expected:expected)
         })
         alert.addAction(UIAlertAction(title:dialog.pinned ? "Открепить" : "Закрепить",style:.default) { [weak self] _ in
             self?.editDialog(dialog.id,expected:expected) { $0.pinned.toggle() }
@@ -4941,6 +5166,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         render()
     }
     @objc private func renameCurrentDialogue() {
+        closeDialogueDrawer()
         guard let dialog = dialogBook?.current else { return }
         renameDialog(dialog,expected:dialogData)
     }
@@ -5117,6 +5343,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     }
     @objc private func toggleChat() {
         guard token == nil || metadataBusy, valid() else { return }
+        closeDialogueDrawer()
         showingChat.toggle(); dashboardScroll.isHidden = showingChat; chatPanel.isHidden = !showingChat
         if !showingChat { question.resignFirstResponder() }
         title = showingChat ? "Чат с OU" : "OpenUncensored 2.0"
