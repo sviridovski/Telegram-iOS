@@ -2521,3 +2521,28 @@ assert 'self.editDialog(dialog.id,expected:expected) { $0.title = name }' in ou_
 
 assert 'profileBook.matchesDialogue(profile:value.profile,revision:value.revision)' in ou_screen
 assert 'navigationItem.titleView = dialogTitleButton' in ou_screen
+
+# OU Chat UI 3.0a: presentation only, existing action and scope contracts.
+assert "overrideUserInterfaceStyle = .dark" in ou_screen
+assert "ConversationCell.self,forCellReuseIdentifier:\"OUConversationV3\"" in ou_screen
+assert "bubble.widthAnchor.constraint(lessThanOrEqualTo:contentView.widthAnchor,multiplier:0.84)" in ou_screen
+assert "chatPanel.addArrangedSubview(table)" in ou_screen
+assert "question.delegate = self" in ou_screen
+assert "min(136,max(44,ceil(measured)))" in ou_screen
+assert "questionPlaceholder.isHidden = !(question.text ?? \"\").isEmpty" in ou_screen
+assert "view.keyboardLayoutGuide.topAnchor" in ou_screen
+assert "action:#selector(showDialogs)" in ou_screen
+assert "UIBarButtonItem(image:UIImage(systemName:\"ellipsis.circle\"),menu:menu)" in ou_screen
+assert "button.sendActions(for:.touchUpInside)" in ou_screen
+assert "guard let self,let button,self.valid(),button.isEnabled else { return }" in ou_screen
+assert "attachButton.showsMenuAsPrimaryAction = true" in ou_screen
+assert "chatAction(\"Центр памяти\",\"brain\",memoryButton)" in ou_screen
+assert "chatAction(\"Архив и поиск в чате\",\"text.magnifyingglass\",archivePagesButton)" in ou_screen
+assert "sendButton.accessibilityLabel = stopping ? \"Остановить\" : \"Отправить\"" in ou_screen
+assert "chatStatusDetails" in ou_screen
+assert "Подробнее в •••" in ou_screen
+assert "cell.messageLabel.attributedText = rich" in ou_screen
+assert "guard chatChromeState != state else { return }" in ou_screen
+assert 'chatPanel.addArrangedSubview(chatHeader)' not in ou_screen
+print("OU Chat UI 3.0a: 21 presentation source checks passed")
+

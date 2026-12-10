@@ -3892,7 +3892,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
 // This screen has no Telegram chat context, draft, history bridge or automatic send capability.
 @MainActor
 // Native second-provider chat. No JS bridge, Telegram content, or DeepSeek data transfer.
-private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate {
+private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate, UITextViewDelegate {
     private let store: GoldgramPluginStore
     private let account: String
     private let id: UUID
@@ -4016,6 +4016,67 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private let templateButton = UIButton(type:.system)
     private let chatSettingsButton = UIButton(type:.system)
     private let question = UITextView()
+    private let questionPlaceholder = UILabel()
+    private let attachButton = UIButton(type:.system)
+    private var questionHeight:NSLayoutConstraint?
+    private var chatStatusDetails = ""
+    private var chatChromeState:[Bool]?
+    // Native, bounded table cells. Keep the existing rich text renderer and
+    // full-text/branch actions; only presentation changes.
+    private final class ConversationCell: UITableViewCell {
+        let messageLabel = UILabel()
+        private let note = UILabel()
+        private let bubble = UIStackView()
+        private var userConstraints:[NSLayoutConstraint] = []
+        private var assistantConstraints:[NSLayoutConstraint] = []
+        override init(style:UITableViewCell.CellStyle,reuseIdentifier:String?) {
+            super.init(style:style,reuseIdentifier:reuseIdentifier)
+            backgroundColor = .clear
+            selectionStyle = .none
+            messageLabel.numberOfLines = 0
+            messageLabel.font = .preferredFont(forTextStyle:.body)
+            messageLabel.textColor = .label
+            messageLabel.adjustsFontForContentSizeCategory = true
+            note.numberOfLines = 0
+            note.font = .preferredFont(forTextStyle:.caption1)
+            note.textColor = .secondaryLabel
+            note.adjustsFontForContentSizeCategory = true
+            bubble.axis = .vertical; bubble.spacing = 4
+            bubble.addArrangedSubview(messageLabel); bubble.addArrangedSubview(note)
+            bubble.isLayoutMarginsRelativeArrangement = true
+            bubble.translatesAutoresizingMaskIntoConstraints = false
+            contentView.addSubview(bubble)
+            NSLayoutConstraint.activate([
+                bubble.topAnchor.constraint(equalTo:contentView.topAnchor,constant:6),
+                bubble.bottomAnchor.constraint(equalTo:contentView.bottomAnchor,constant:-6)
+            ])
+            userConstraints = [
+                bubble.trailingAnchor.constraint(equalTo:contentView.trailingAnchor,constant:-4),
+                bubble.leadingAnchor.constraint(greaterThanOrEqualTo:contentView.leadingAnchor,constant:12),
+                bubble.widthAnchor.constraint(lessThanOrEqualTo:contentView.widthAnchor,multiplier:0.84)
+            ]
+            assistantConstraints = [
+                bubble.leadingAnchor.constraint(equalTo:contentView.leadingAnchor,constant:4),
+                bubble.trailingAnchor.constraint(equalTo:contentView.trailingAnchor,constant:-4)
+            ]
+            NSLayoutConstraint.activate(assistantConstraints)
+        }
+        required init?(coder:NSCoder) { return nil }
+        func configure(user:Bool,truncated:Bool,partial:Bool) {
+            NSLayoutConstraint.deactivate(userConstraints+assistantConstraints)
+            NSLayoutConstraint.activate(user ? userConstraints : assistantConstraints)
+            bubble.backgroundColor = user ? UIColor(white:0.17,alpha:1) : .clear
+            bubble.layer.cornerRadius = user ? 20 : 0
+            bubble.layoutMargins = user ? UIEdgeInsets(top:10,left:14,bottom:10,right:14) : UIEdgeInsets(top:4,left:0,bottom:4,right:0)
+            messageLabel.attributedText = nil
+            messageLabel.text = nil
+            messageLabel.font = .preferredFont(forTextStyle:.body)
+            messageLabel.textColor = .label
+            note.text = truncated ? "Ответ ограничен лимитом · нажмите для действий" : (partial && !user ? "Ответ в процессе" : nil)
+            note.isHidden = note.text == nil
+            messageLabel.accessibilityHint = user ? "Ваш вопрос" : "Ответ OpenUncensored"
+        }
+    }
     init(store: GoldgramPluginStore, record: GoldgramPluginRecord, account: String) {
         self.store = store; self.account = account; self.id = record.id
         self.expectedCode = record.code; self.expectedGrants = record.grants
@@ -4046,6 +4107,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     }
     override func viewDidLoad() {
         super.viewDidLoad()
+        overrideUserInterfaceStyle = .dark
         title = "OpenUncensored 2.0"; view.backgroundColor = GoldgramOUAppearance.canvas
         view.tintColor = GoldgramOUAppearance.accent
         richCache.countLimit = 12; richCache.totalCostLimit = 1024 * 1024
@@ -4066,9 +4128,23 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         status.adjustsFontForContentSizeCategory = true
         table.dataSource = self; table.delegate = self
         table.rowHeight = UITableView.automaticDimension; table.estimatedRowHeight = 100
-        table.separatorStyle = .none; table.backgroundColor = GoldgramOUAppearance.canvas; table.keyboardDismissMode = .interactive
+        table.separatorStyle = .none; table.backgroundColor = .black; table.keyboardDismissMode = .interactive
+        table.setContentCompressionResistancePriority(.defaultLow,for:.vertical)
+        table.setContentHuggingPriority(.defaultLow,for:.vertical)
+        table.register(ConversationCell.self,forCellReuseIdentifier:"OUConversationV3")
         GoldgramOUAppearance.editor(question); question.accessibilityLabel = "Вопрос OpenUncensored"
-        question.heightAnchor.constraint(equalToConstant:84).isActive = true
+        question.backgroundColor = .clear
+        question.textColor = .label; question.tintColor = .systemBlue
+        question.textContainerInset = UIEdgeInsets(top:10,left:8,bottom:8,right:8)
+        question.delegate = self
+        let questionHeight = question.heightAnchor.constraint(equalToConstant:44)
+        questionHeight.isActive = true; self.questionHeight = questionHeight
+        questionPlaceholder.text = "Отправить сообщение"
+        questionPlaceholder.font = .preferredFont(forTextStyle:.body)
+        questionPlaceholder.adjustsFontForContentSizeCategory = true
+        questionPlaceholder.textColor = .placeholderText
+        questionPlaceholder.isUserInteractionEnabled = false
+        questionPlaceholder.translatesAutoresizingMaskIntoConstraints = false
         let accent = GoldgramOUAppearance.accent
         for button in [chatProfileButton,chatModelButton,contextButton,copyButton,templateButton,chatSettingsButton,chatHistoryButton,archivePagesButton,memoryButton,continueButton,fileButton,clearButton,sendButton] { GoldgramOUAppearance.button(button) }
         GoldgramOUAppearance.button(dialogTitleButton)
@@ -4152,20 +4228,50 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                                      dashboard.trailingAnchor.constraint(equalTo:dashboardScroll.contentLayoutGuide.trailingAnchor),
                                      dashboard.bottomAnchor.constraint(equalTo:dashboardScroll.contentLayoutGuide.bottomAnchor,constant:-8),
                                      dashboard.widthAnchor.constraint(equalTo:dashboardScroll.frameLayoutGuide.widthAnchor)])
-        let composer = UIStackView(arrangedSubviews:[question,sendButton]); composer.spacing = 8; composer.alignment = .center
+        let input = UIView()
+        question.translatesAutoresizingMaskIntoConstraints = false
+        input.addSubview(question); input.addSubview(questionPlaceholder)
+        NSLayoutConstraint.activate([
+            question.topAnchor.constraint(equalTo:input.topAnchor),
+            question.bottomAnchor.constraint(equalTo:input.bottomAnchor),
+            question.leadingAnchor.constraint(equalTo:input.leadingAnchor),
+            question.trailingAnchor.constraint(equalTo:input.trailingAnchor),
+            questionPlaceholder.leadingAnchor.constraint(equalTo:input.leadingAnchor,constant:13),
+            questionPlaceholder.trailingAnchor.constraint(lessThanOrEqualTo:input.trailingAnchor,constant:-10),
+            questionPlaceholder.topAnchor.constraint(equalTo:input.topAnchor,constant:10)
+        ])
+        attachButton.setImage(UIImage(systemName:"plus"),for:.normal)
+        attachButton.tintColor = .white
+        attachButton.accessibilityLabel = "Добавить файл или шаблон"
+        attachButton.widthAnchor.constraint(equalToConstant:44).isActive = true
+        attachButton.heightAnchor.constraint(equalToConstant:44).isActive = true
+        attachButton.showsMenuAsPrimaryAction = true
+        chatModelButton.tintColor = .secondaryLabel
+        chatModelButton.titleLabel?.numberOfLines = 1
+        chatModelButton.titleLabel?.lineBreakMode = .byTruncatingTail
+        chatModelButton.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        sendButton.backgroundColor = .white; sendButton.tintColor = .black
+        sendButton.layer.cornerRadius = 22
+        sendButton.widthAnchor.constraint(equalToConstant:44).isActive = true
+        sendButton.heightAnchor.constraint(equalToConstant:44).isActive = true
         sendButton.setContentHuggingPriority(.required,for:.horizontal)
+        let composerActions = UIStackView(arrangedSubviews:[attachButton,chatModelButton,sendButton])
+        composerActions.axis = .horizontal; composerActions.spacing = 8; composerActions.alignment = .center
+        let composer = UIStackView(arrangedSubviews:[input,composerActions])
+        composer.axis = .vertical; composer.spacing = 0
+        composer.backgroundColor = UIColor(white:0.13,alpha:1)
+        composer.layer.cornerRadius = 24
+        composer.layer.borderWidth = 1; composer.layer.borderColor = UIColor(white:0.25,alpha:1).cgColor
+        composer.isLayoutMarginsRelativeArrangement = true
+        composer.layoutMargins = UIEdgeInsets(top:2,left:6,bottom:4,right:6)
+        composer.setContentCompressionResistancePriority(.required,for:.vertical)
         chatPanel.axis = .vertical; chatPanel.spacing = 8
-        let dialogActions = UIStackView(arrangedSubviews:[clearButton,chatHistoryButton,memoryButton]); dialogActions.distribution = .fillEqually
         contextDetail.font = .preferredFont(forTextStyle:.caption1); contextDetail.adjustsFontForContentSizeCategory = true
         contextDetail.numberOfLines = 0; contextDetail.textColor = .secondaryLabel
         contextProgress.progressTintColor = GoldgramOUAppearance.accent
-        let chatHeader = UIStackView(arrangedSubviews:[chatProfileButton,chatModelButton,contextButton,contextDetail,contextProgress])
-        chatHeader.axis = .vertical; chatHeader.spacing = 0
-        chatHeader.backgroundColor = GoldgramOUAppearance.panel; chatHeader.layer.cornerRadius = 12
-        chatHeader.isLayoutMarginsRelativeArrangement = true; chatHeader.layoutMargins = UIEdgeInsets(top:2,left:10,bottom:2,right:10)
-        chatPanel.addArrangedSubview(chatHeader); chatPanel.addArrangedSubview(dialogActions); chatPanel.addArrangedSubview(archivePagesButton); chatPanel.addArrangedSubview(table)
-        let tools = UIStackView(arrangedSubviews:[copyButton,templateButton,fileButton,chatSettingsButton]); tools.distribution = .fillEqually; tools.spacing = 4
-        chatPanel.addArrangedSubview(continueButton); chatPanel.addArrangedSubview(tools); chatPanel.addArrangedSubview(composer)
+        chatPanel.addArrangedSubview(table)
+        chatPanel.addArrangedSubview(continueButton)
+        chatPanel.addArrangedSubview(composer)
         chatPanel.isHidden = true
         let stack = UIStackView(arrangedSubviews:[status,dashboardScroll,chatPanel])
         stack.axis = .vertical; stack.spacing = 6; stack.translatesAutoresizingMaskIntoConstraints = false
@@ -4235,14 +4341,15 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         let telegramTitle = "Telegram · "+(core.telegram.provider == "ou" ? "OU" : "DeepSeek")
         if #available(iOS 15.0, *), var configuration = telegramButton.configuration { configuration.title = telegramTitle; telegramButton.configuration = configuration }
         else { telegramButton.setTitle(telegramTitle,for:.normal) }
-        navigationItem.rightBarButtonItems?.last?.title = showingChat ? "Центр" : "Чат"
+
         let inherited = profileBook?.current != nil && profileBook?.current?.model == nil ? " · общая" : ""
         let defaultTitle = models.first(where:{ $0.id == defaultSelected })?.title ?? defaultSelected ?? "выберите"
         let defaultState = defaultSelected.map { value in core.isManualPersonal(value) ? " · вручную" : (!models.contains(where:{ $0.id == value }) ? " · недоступна" : "") } ?? ""
         let chosenTitle = models.first(where:{ $0.id == selected })?.title ?? selected ?? "выберите"
         let chosenState = selected.map { core.isManualPersonal($0) ? " · вручную" : (!selectedAvailable ? " · недоступна" : "") } ?? ""
         modelButton.setTitle("Модель по умолчанию: "+defaultTitle+inherited+defaultState,for:.normal)
-        chatModelButton.setTitle("Модель: "+chosenTitle+chosenState,for:.normal)
+        chatModelButton.setTitle(chosenTitle+chosenState+" ▾",for:.normal)
+        chatModelButton.accessibilityLabel = "Модель: "+chosenTitle+chosenState
         chatModelButton.isEnabled = ready && !busy && hasKey
         keyButton.isEnabled = ready && !busy; modelButton.isEnabled = ready && !busy && hasKey
         refreshButton.isEnabled = ready && !importing && recallWork == nil && token == nil && hasKey
@@ -4263,8 +4370,11 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         question.isEditable = ready && !busy && compatibleDialog
         fileButton.isEnabled = ready && !busy && compatibleDialog
         sendButton.isEnabled = !importing && (generating || recallWork != nil || (!archiveSearchBusy && ready && hasKey && selectedAvailable && profileBook != nil && compatibleDialog))
-        sendButton.setTitle(generating || recallWork != nil ? "Стоп" : "Отправить",for:.normal)
-        navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = ready && !busy }
+        let stopping = generating || recallWork != nil
+        sendButton.setTitle(nil,for:.normal)
+        sendButton.setImage(UIImage(systemName:stopping ? "stop.fill" : "arrow.up"),for:.normal)
+        sendButton.accessibilityLabel = stopping ? "Остановить" : "Отправить"
+        sendButton.alpha = sendButton.isEnabled ? 1 : 0.35
         let catalogState = GoldgramOUCore.fresh(core.catalogue?.updated,now:Date().timeIntervalSince1970,seconds:3600) ? "" : " · каталог требует обновления"
         status.text = reportText+catalogState+(metadataBusy ? "\nОбновление данных…" : "")+(metadataFailure.isEmpty ? "" : "\n"+metadataFailure)+(profileBook == nil ? "\nБиблиотека OU повреждена; не перезаписана." : "")
         if archiveCleanupWarning { status.text = (status.text ?? "")+"\nНе все старые файлы архива удалось удалить. Повторите сохранение для очистки." }
@@ -4272,8 +4382,14 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         if dialogBook == nil { status.text = (status.text ?? "")+"\nИстория OU не читается. Исходные данные сохранены." }
         else if showingChat {
             let dialogTitle = dialogBook?.current?.title ?? "Новый диалог"
-            let detail = compatibleDialog ? dialogTitle : dialogTitle+" · только чтение; выберите доступную модель и действующий профиль в шапке чата"
+            let detail = compatibleDialog ? dialogTitle : dialogTitle+" · только чтение; выберите доступную модель и действующий профиль в меню •••"
             status.text = (status.text ?? "")+"\n"+profileName+" · "+(selected ?? "модель не выбрана")+"\n"+detail
+        }
+        chatStatusDetails = [status.text ?? "",contextButton.title(for:.normal) ?? "",contextDetail.text ?? "",contextProgress.isHidden ? "" : (contextProgress.accessibilityValue ?? "")].filter { !$0.isEmpty }.joined(separator:"\n\n")
+        status.numberOfLines = showingChat ? 2 : 0
+        if showingChat {
+            let warning = !ready || !hasKey || !compatibleDialog || !selectedAvailable || archiveCleanupWarning || !financeWarning.isEmpty || !metadataFailure.isEmpty || dialogBook == nil || profileBook == nil
+            status.text = (warning ? "⚠ " : "")+reportText+(warning ? " · Подробнее в •••" : "")
         }
         var next = history.map { ChatRow(user:$0["role"] == "user",text:$0["content"] ?? "",saved:true) }
         if !pendingQuestion.isEmpty { next.append(ChatRow(user:true,text:pendingQuestion,saved:false)) }
@@ -4288,36 +4404,125 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             }
         }
         if !ready { richCache.removeAllObjects() }
+        updateChatChrome(ready:ready,busy:busy)
+        updateComposerHeight()
+    }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateComposerHeight()
+    }
+    func textViewDidChange(_ textView:UITextView) {
+        if textView === question { updateComposerHeight() }
+    }
+    private func updateComposerHeight() {
+        questionPlaceholder.isHidden = !(question.text ?? "").isEmpty
+        guard showingChat,question.bounds.width > 0,let height = questionHeight else { return }
+        let measured = question.sizeThatFits(CGSize(width:question.bounds.width,height:CGFloat.greatestFiniteMagnitude)).height
+        let target = min(136,max(44,ceil(measured)))
+        if abs(height.constant-target) > 0.5 { height.constant = target }
+        let scroll = measured > 136
+        if question.isScrollEnabled != scroll { question.isScrollEnabled = scroll }
+    }
+    // Menu actions delegate to the original controls, including their guards.
+    private func chatAction(_ title:String,_ symbol:String,_ button:UIButton) -> UIAction {
+        UIAction(title:title,image:UIImage(systemName:symbol),attributes:button.isEnabled ? [] : .disabled) { [weak self,weak button] _ in
+            guard let self,let button,self.valid(),button.isEnabled else { return }
+            button.sendActions(for:.touchUpInside)
+        }
+    }
+    private func updateChatChrome(ready:Bool,busy:Bool) {
+        // Streaming updates must not reconstruct native menus on every chunk.
+        let controls = [clearButton,dialogTitleButton,chatHistoryButton,archivePagesButton,chatModelButton,chatProfileButton,contextButton,memoryButton,copyButton,financeButton,chatSettingsButton,chatButton,fileButton,templateButton,historyButton]
+        let state = [showingChat,ready,busy]+controls.map { $0.isEnabled }
+        guard chatChromeState != state else { return }
+        chatChromeState = state
+        view.backgroundColor = showingChat ? .black : GoldgramOUAppearance.canvas
+        guard showingChat else {
+            navigationItem.leftItemsSupplementBackButton = false
+            navigationItem.leftBarButtonItems = nil
+            navigationItem.standardAppearance = nil
+            navigationItem.scrollEdgeAppearance = nil
+            navigationItem.compactAppearance = nil
+            navigationItem.rightBarButtonItems = [
+                UIBarButtonItem(title:"DeepSeek",style:.plain,target:self,action:#selector(switchProvider)),
+                UIBarButtonItem(title:"Чат",style:.plain,target:self,action:#selector(toggleChat))
+            ]
+            navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = ready && !busy }
+            return
+        }
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = .black; appearance.shadowColor = .clear
+        appearance.titleTextAttributes = [.foregroundColor:UIColor.white]
+        navigationItem.standardAppearance = appearance
+        navigationItem.scrollEdgeAppearance = appearance
+        navigationItem.compactAppearance = appearance
+        dialogTitleButton.tintColor = .white
+        navigationItem.leftItemsSupplementBackButton = true
+        let chats = UIBarButtonItem(image:UIImage(systemName:"line.3.horizontal"),style:.plain,target:self,action:#selector(showDialogs))
+        chats.tintColor = .white; chats.accessibilityLabel = "Чаты OU"
+        chats.isEnabled = ready && !busy && historyButton.isEnabled
+        navigationItem.leftBarButtonItems = [chats]
+        let info = UIAction(title:"Состояние и контекст",image:UIImage(systemName:"info.circle")) { [weak self] _ in
+            guard let self,self.valid() else { return }
+            let alert = UIAlertController(title:"Состояние OU",message:self.chatStatusDetails,preferredStyle:.alert)
+            alert.addAction(UIAlertAction(title:"Закрыть",style:.cancel)); self.present(alert,animated:true)
+        }
+        let rename = chatAction("Переименовать чат","pencil",dialogTitleButton)
+        let switcher = UIAction(title:"Перейти в DeepSeek",image:UIImage(systemName:"arrow.left.arrow.right"),attributes:ready && !busy ? [] : .disabled) { [weak self] _ in
+            guard let self,self.valid(),self.token == nil || self.metadataBusy else { return }; self.switchProvider()
+        }
+        let menu = UIMenu(children:[
+            chatAction("Новый чат","square.and.pencil",clearButton),
+            rename,
+            chatAction("Чаты и поиск","magnifyingglass",chatHistoryButton),
+            chatAction("Архив и поиск в чате","text.magnifyingglass",archivePagesButton),
+            UIMenu(title:"Диалог",options:.displayInline,children:[
+                chatAction("Модель","cpu",chatModelButton),
+                chatAction("Профиль","person.crop.circle",chatProfileButton),
+                chatAction("Контекст","square.stack",contextButton),
+                chatAction("Центр памяти","brain",memoryButton),
+                info
+            ]),
+            UIMenu(title:"Инструменты",options:.displayInline,children:[
+                chatAction("Копировать последний ответ","doc.on.doc",copyButton),
+                chatAction("Финансы OU","chart.bar",financeButton),
+                chatAction("Настройки OU","gearshape",chatSettingsButton),
+                chatAction("Центр OU","square.grid.2x2",chatButton),
+                switcher
+            ])
+        ])
+        let more = UIBarButtonItem(image:UIImage(systemName:"ellipsis.circle"),menu:menu)
+        more.tintColor = .white; more.accessibilityLabel = "Меню чата OU"
+        more.isEnabled = ready
+        navigationItem.rightBarButtonItems = [more]
+        attachButton.menu = UIMenu(children:[
+            chatAction("Файл","paperclip",fileButton),
+            chatAction("Шаблоны","text.badge.plus",templateButton)
+        ])
+        attachButton.isEnabled = fileButton.isEnabled || templateButton.isEnabled
     }
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier:"OUMessage") ?? UITableViewCell(style:.subtitle,reuseIdentifier:"OUMessage")
-        guard rows.indices.contains(indexPath.row) else { return cell }
+        guard let cell = tableView.dequeueReusableCell(withIdentifier:"OUConversationV3",for:indexPath) as? ConversationCell,
+              rows.indices.contains(indexPath.row) else { return UITableViewCell() }
         let row = rows[indexPath.row]
         let truncated = row.saved && !row.user && (dialogBook?.tail.indices.contains(indexPath.row/2) ?? false) && dialogBook?.tail[indexPath.row/2].truncated == true
-        cell.textLabel?.text = row.user ? "Вы" : (truncated ? "OpenUncensored · обрыв по лимиту" : (row.saved ? "OpenUncensored" : "OpenUncensored · ответ"))
-        cell.textLabel?.font = .preferredFont(forTextStyle:.caption1)
-        cell.textLabel?.textColor = row.user ? .systemBlue : GoldgramOUAppearance.accent
-        cell.textLabel?.adjustsFontForContentSizeCategory = true
-        cell.detailTextLabel?.attributedText = nil; cell.detailTextLabel?.numberOfLines = 0
-        cell.detailTextLabel?.font = .preferredFont(forTextStyle:.body); cell.detailTextLabel?.textColor = .label
-        cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
+        cell.configure(user:row.user,truncated:truncated,partial:!row.saved)
         // Keep huge responses out of rich-text layout and repeated table relayouts.
         // Full text remains in the row/archive and is never truncated on disk.
         if !row.user && row.text.utf8.count > 128 * 1024 {
             let prefix = String(decoding:row.text.utf8.prefix(32 * 1024),as:UTF8.self)
-            cell.detailTextLabel?.text = prefix+"\n\n… "+String(row.text.utf8.count/1024)+" КиБ · нажмите для полного текста или копирования."
+            cell.messageLabel.text = prefix+"\n\n… "+String(row.text.utf8.count/1024)+" КиБ · нажмите для полного текста или копирования."
         } else if !row.user && row.saved {
             let key = (row.text+"\u{0001}"+traitCollection.preferredContentSizeCategory.rawValue) as NSString
-            if let cached = richCache.object(forKey:key) { cell.detailTextLabel?.attributedText = cached }
+            if let cached = richCache.object(forKey:key) { cell.messageLabel.attributedText = cached }
             else {
                 let rich = GoldgramPersonalRichText.render(row.text)
                 richCache.setObject(rich,forKey:key,cost:row.text.utf8.count)
-                cell.detailTextLabel?.attributedText = rich
+                cell.messageLabel.attributedText = rich
             }
-        } else { cell.detailTextLabel?.text = row.text }
-        cell.backgroundColor = row.user ? GoldgramOUAppearance.panel : GoldgramOUAppearance.canvas
-        cell.accessoryType = .none; cell.selectionStyle = .default
+        } else { cell.messageLabel.text = row.text }
         return cell
     }
     @objc private func showTemplates() {
