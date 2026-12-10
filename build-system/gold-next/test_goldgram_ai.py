@@ -600,6 +600,27 @@ mx_recipe = (root / "build-system/gold-next/prepare_mx.py").read_text()
 assert "identifier:35 compact:NO" in mx_recipe and "presentIntelligenceFromController:" in mx_recipe
 print("Channel Intelligence 2.0: 14 source contract checks passed")
 
+# IC 6.0: navigation-only hub and explicit comparison entry.
+center = search.split("private func renderCenter() {",1)[1].split("private func pickChannel()",1)[0]
+center_home = search.split("private final class GoldgramIntelligenceHome:",1)[1].split("// BEGIN GOLDGRAM_COMMENTS_V1",1)[0]
+for tile in ["AI Search","Channel Intelligence","AI Compare","Comments Intelligence","Deep Analysis","Модель и финансы"]:
+    assert center.count('button("'+tile+'"') == 1
+assert "mode:Mode = .center" in center_home
+assert "if mode == .center { renderCenter(); return }" in center_home
+assert "guard mode == .center,active,broker == nil,let nav = navigationController" in center_home
+assert "nav.transitionCoordinator == nil" in center_home
+assert "nav.pushViewController(destination,animated:true)" in center_home
+assert center.count("guard let self,self.active else { return }") == 6
+assert center.count("GoldgramUnifiedSearchScreen(context:self.context,chatId:nil)") == 2
+assert "GoldgramIntelligenceHome(context:self.context,mode:.channel)" in center
+assert "GoldgramIntelligenceHome(context:self.context,mode:.compare)" in center
+assert "GoldgramCommentsScreen(context:self.context)" in center
+assert "settingsOnly:true" in center
+assert "(mode != .compare || !additionalChannels.isEmpty)" in center_home
+assert "network.fetch" not in center and "GoldgramPluginNetwork(" not in center
+print("AI Intelligence 6.0: center navigation source checks passed")
+
+
 # Channel Intelligence 2.1 automatic selection: compile the pure model and test actual rules.
 sample = search.split("// BEGIN GOLDGRAM_CHANNEL_SAMPLE_V1\n",1)[1].split("// END GOLDGRAM_CHANNEL_SAMPLE_V1",1)[0]
 fixture = r'''

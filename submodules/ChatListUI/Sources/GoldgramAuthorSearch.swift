@@ -1793,6 +1793,8 @@ private struct GoldgramChannelOptions {
 }
 
 private final class GoldgramIntelligenceHome: UIViewController {
+    enum Mode { case center, channel, compare }
+    private let mode:Mode
     private let context:AccountContext
     private let stack = UIStackView()
     private var channel:EnginePeer?
@@ -1816,11 +1818,13 @@ private final class GoldgramIntelligenceHome: UIViewController {
         valid && viewIfLoaded?.window != nil && navigationController?.topViewController === self && UIApplication.shared.applicationState == .active
     }
     private let periods = ["Любая дата","Сегодня","Последние 7 дней","Последние 30 дней"]
-    init(context:AccountContext) { self.context = context; super.init(nibName:nil,bundle:nil) }
+    init(context:AccountContext,mode:Mode = .center) { self.context = context; self.mode = mode; super.init(nibName:nil,bundle:nil) }
     required init?(coder:NSCoder) { return nil }
     deinit { broker?.cancel(); if let lease { GoldgramAIQueryLease.release(account,lease) }; NotificationCenter.default.removeObserver(self) }
     override func viewDidLoad() {
         super.viewDidLoad(); title = "AI Channel Intelligence"; view.backgroundColor = .systemGroupedBackground
+        if mode == .center { title = "AI Intelligence Center" }
+        else if mode == .compare { title = "AI Compare" }
         let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical; stack.spacing = 12; stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll); scroll.addSubview(stack)
@@ -1875,6 +1879,8 @@ private final class GoldgramIntelligenceHome: UIViewController {
         guard isViewLoaded else { return }
         for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
         guard valid else { caption("AI недоступен: аккаунт изменён или включён безопасный режим."); return }
+        if mode == .center { renderCenter(); return }
+        if mode == .compare { caption("Выберите основной канал и добавьте ещё 1–3 канала для сравнения по одной теме и периоду.") }
         stack.addArrangedSubview(button("Тематика анализа",topic.isEmpty ? "Введите тему" : topic,"text.alignleft") { [weak self] in self?.editTopic() })
         let dateLabel:String
         if let from,let through {
@@ -1901,11 +1907,11 @@ private final class GoldgramIntelligenceHome: UIViewController {
         pair(button("Словоформы",morphology ? "Включены" : "Выключены","textformat") { [weak self] in guard let self,self.active else { return }; self.morphology.toggle(); self.render() },
              button("Синонимы",synonyms ? "Включены" : "Выключены","sparkles") { [weak self] in guard let self,self.active else { return }; self.synonyms.toggle(); self.render() })
         let start = button("Найти и проанализировать","","magnifyingglass",primary:true) { [weak self] in self?.start() }
-        if !additionalChannels.isEmpty {
+        if mode == .compare || !additionalChannels.isEmpty {
             if #available(iOS 15.0,*) { var c = start.configuration; c?.title = "Сравнить источники"; start.configuration = c }
             else { start.setTitle("Сравнить источники",for:.normal) }
         }
-        start.isEnabled = broker == nil && channel != nil && GoldgramChannelSample.topic(topic) != nil && limit >= additionalChannels.count+1
+        start.isEnabled = broker == nil && channel != nil && GoldgramChannelSample.topic(topic) != nil && limit >= additionalChannels.count+1 && (mode != .compare || !additionalChannels.isEmpty)
         stack.addArrangedSubview(start)
         if broker != nil {
             let stop = button("Остановить","Подбор слов","stop.circle") { [weak self] in self?.stopPlanning() }
@@ -1927,6 +1933,40 @@ private final class GoldgramIntelligenceHome: UIViewController {
             let screen = GoldgramAIQueryScreen(context:self.context,filters:filters,settingsOnly:true) { _ in }
             self.navigationController?.pushViewController(screen,animated:true)
         })
+    }
+    // IC 6.0: navigation only. Reuse existing controllers and their own
+    // account, consent, budget, cancellation and source verification contracts.
+    private func openCenter(_ destination:UIViewController) {
+        guard mode == .center,active,broker == nil,let nav = navigationController,
+              nav.transitionCoordinator == nil else { return }
+        nav.pushViewController(destination,animated:true)
+    }
+    private func renderCenter() {
+        caption("AI Intelligence 6.0 · единый центр анализа")
+        pair(button("AI Search","Поиск и ручной выбор","magnifyingglass") { [weak self] in
+            guard let self,self.active else { return }
+            self.openCenter(GoldgramUnifiedSearchScreen(context:self.context,chatId:nil))
+        },button("Channel Intelligence","Один канал · тема и период","antenna.radiowaves.left.and.right") { [weak self] in
+            guard let self,self.active else { return }
+            self.openCenter(GoldgramIntelligenceHome(context:self.context,mode:.channel))
+        })
+        pair(button("AI Compare","Сравнение 2–4 каналов","arrow.left.arrow.right") { [weak self] in
+            guard let self,self.active else { return }
+            self.openCenter(GoldgramIntelligenceHome(context:self.context,mode:.compare))
+        },button("Comments Intelligence","Анализ обсуждения новости","bubble.left.and.bubble.right") { [weak self] in
+            guard let self,self.active else { return }
+            self.openCenter(GoldgramCommentsScreen(context:self.context))
+        })
+        pair(button("Deep Analysis","Выбор публикаций → пакетный анализ","brain") { [weak self] in
+            guard let self,self.active else { return }
+            self.openCenter(GoldgramUnifiedSearchScreen(context:self.context,chatId:nil))
+        },button("Модель и финансы","Ключ, модель, статистика и лимит","chart.bar") { [weak self] in
+            guard let self,self.active else { return }
+            let filters = GoldgramAIQueryFilters(term:"",source:0,event:0,media:0,period:3,oldest:false)
+            self.openCenter(GoldgramAIQueryScreen(context:self.context,filters:filters,settingsOnly:true) { _ in })
+        })
+        caption("Deep Analysis: выберите публикации, откройте AI Intelligence и нажмите «Подготовить пакеты». Отчёты доступны в текущем сеансе анализа; отдельного хранилища отчётов пока нет.")
+        caption("Открытие раздела не запускает AI-анализ. Передача выбранных данных и расход средств регулируются существующими подтверждениями и лимитами.")
     }
     private func pickChannel() {
         guard active,broker == nil else { return }
@@ -2002,7 +2042,8 @@ private final class GoldgramIntelligenceHome: UIViewController {
         navigationController?.pushViewController(screen,animated:true)
     }
     private func start() {
-        guard active,broker == nil,let channel,GoldgramIntelligenceEntry.channelRejection(channel) == nil,
+        guard active,broker == nil,mode != .center,(mode != .compare || !additionalChannels.isEmpty),
+              let channel,GoldgramIntelligenceEntry.channelRejection(channel) == nil,
               let topic = GoldgramChannelSample.topic(topic) else { return }
         let original = GoldgramSearchTerms.base(topic)
         guard !original.isEmpty else { status = "Введите поисковое слово или тему."; render(); return }
