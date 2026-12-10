@@ -274,6 +274,51 @@ final class GoldgramSQLiteLease: @unchecked Sendable {
 }
 // END GOLDGRAM_SQLITE_LEASE_V1
 
+// No delay, no cross-owner transaction, no success before the outer COMMIT.
+// This helper does not own a connection or define which data may be stored.
+enum GoldgramBoundedTransaction {
+    enum Outcome: Equatable { case committed, retrySingles, deferred, uncertain }
+    private enum Abort: Error { case stopped }
+    static let maxItems = 4
+    static let maxBytes = 128 * 1024
+    static let maxSeconds: TimeInterval = 0.050
+
+    static func run(operations: [() throws -> Void],
+                    canContinue: () -> Bool, inTransaction: () -> Bool,
+                    execute: (String) throws -> Void,
+                    clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) -> Outcome {
+        guard operations.count >= 2, operations.count <= maxItems else { return .retrySingles }
+        guard canContinue() else { return .deferred }
+        guard !inTransaction() else { return .uncertain }
+        let started = clock()
+        var commitAttempted = false
+        func checkBudget() throws {
+            guard canContinue(), clock() - started < maxSeconds else { throw Abort.stopped }
+        }
+        do {
+            try execute("BEGIN IMMEDIATE;")
+            for operation in operations {
+                try checkBudget()
+                try operation()
+            }
+            try checkBudget()
+            commitAttempted = true
+            try execute("COMMIT;")
+            return inTransaction() ? .uncertain : .committed
+        } catch {
+            let wasOpen = inTransaction()
+            if wasOpen {
+                do { try execute("ROLLBACK;") } catch { return .uncertain }
+            }
+            guard !inTransaction() else { return .uncertain }
+            // A failed COMMIT with no active transaction is ambiguous; never
+            // announce success or assume the group may simply be discarded.
+            if commitAttempted && !wasOpen { return .uncertain }
+            return canContinue() ? .retrySingles : .deferred
+        }
+    }
+}
+
 enum GoldgramHistoryStore {
     enum StorageError: Error {
         case invalidAccount
@@ -293,7 +338,23 @@ enum GoldgramHistoryStore {
     private static var generation: UInt64 = 0
     private static var admitted = true
     private static var readAdmitted = true
-    private static var deferred: [() -> Void] = []
+    // Only the serial storage queue owns the pending work. Ordinary work is
+    // an ordering barrier; explicitly eligible operations may share a commit.
+    private struct GroupedWork {
+        let account: Int64
+        let scope: String
+        let bytes: Int
+        let apply: (OpaquePointer) throws -> Void
+        let afterCommit: () -> Void
+    }
+    private struct ArchiveWork {
+        let single: () -> Void
+        let group: GroupedWork?
+        init(_ single: @escaping () -> Void, group: GroupedWork? = nil) {
+            self.single = single; self.group = group
+        }
+    }
+    private static var deferred: [ArchiveWork] = []
 
     fileprivate static var archiveIsOpen: Bool {
         admissionLock.lock()
@@ -367,8 +428,51 @@ enum GoldgramHistoryStore {
 
     private static func drainDeferredWork() {
         while archiveIsOpen,!deferred.isEmpty {
+            // No timer or extra waiting: batch only a contiguous compatible
+            // prefix already present on the owner queue.
+            var group: [GroupedWork] = []
+            if let first = deferred.first?.group {
+                var scopes = Set<String>(), bytes = 0
+                for work in deferred.prefix(GoldgramBoundedTransaction.maxItems) {
+                    guard let next = work.group, next.account == first.account,
+                          next.bytes >= 0, next.bytes <= GoldgramBoundedTransaction.maxBytes - bytes,
+                          scopes.insert(next.scope).inserted else { break }
+                    bytes += next.bytes; group.append(next)
+                }
+            }
+            if group.count >= 2 {
+                let jobs = Array(deferred.prefix(group.count))
+                deferred.removeFirst(group.count)
+                var outcome = GoldgramBoundedTransaction.Outcome.deferred
+                let ran = runWriter {
+                    let allowed = { archiveIsOpen && GoldgramSQLiteLease.current?.cancelled != true }
+                    guard allowed() else { return }
+                    do {
+                        let db = try archiveConnection(for:group[0].account)
+                        guard GoldgramSQLiteLease.configureCurrentBusy(db,fast:true) == SQLITE_OK else {
+                            outcome = .retrySingles; return
+                        }
+                        outcome = GoldgramBoundedTransaction.run(
+                            operations:group.map { item in { try item.apply(db) } },
+                            canContinue:allowed,
+                            inTransaction:{ sqlite3_get_autocommit(db) == 0 },
+                            execute:{ try archiveSQL($0,db:db,ints:[]) })
+                        if outcome == .committed {
+                            for item in group { item.afterCommit() }
+                        }
+                    } catch { outcome = allowed() ? .retrySingles : .deferred }
+                }
+                if ran && outcome == .committed { continue }
+                // Retry only as original single transactions, in FIFO order.
+                // A failed/ambiguous commit never acknowledges the handoff.
+                // Stop this drain on ambiguity; existing fence remains false.
+                deferred.insert(contentsOf:jobs.map { ArchiveWork($0.single) },at:0)
+                if outcome == .uncertain { nativeWriteFailed = true; break }
+                if !ran || outcome == .deferred { break }
+                continue
+            }
             let work = deferred.removeFirst()
-            if !runWriter(work) { deferred.insert(work,at:0); break }
+            if !runWriter(work.single) { deferred.insert(work,at:0); break }
             if nativeRetryRequested { nativeRetryRequested = false; break }
         }
     }
@@ -378,7 +482,7 @@ enum GoldgramHistoryStore {
         storageQueue.async {
             let wait = GoldgramStabilityDiagnostics.ms(queued)
             if wait >= 100 { GoldgramStabilityDiagnostics.emit(.queueWait, ms: wait, important: true) }
-            deferred.append(work)
+            deferred.append(ArchiveWork(work))
             drainDeferredWork()
         }
     }
@@ -2903,7 +3007,7 @@ fileprivate extension GoldgramHistoryStore {
                     nativeWriteFailed = true
                     if GoldgramSQLiteLease.current?.cancelled == true {
                         nativeRetryRequested = true
-                        deferred.insert(writeUnresolved,at:0)
+                        deferred.insert(ArchiveWork(writeUnresolved),at:0)
                     }
                 }
             }
@@ -2934,60 +3038,66 @@ fileprivate extension GoldgramHistoryStore {
         for byte in identity.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
         let enqueueState = lifecycleState()
         let key = event == 2 ? "native.delete.\(kind).\(peer).\(id)" : "native.edit.\(kind).\(peer).\(id).\(hash)"
+        func apply(_ db: OpaquePointer) throws {
+            let scope = [Int64(kind), peer, Int64(id)]
+            let alreadyKnown = try originalIsKnown(db: db, scope: scope)
+            try archiveSQL("INSERT OR IGNORE INTO dialogs(peer_kind,peer_id) VALUES(?,?);", db: db, ints: [Int64(kind),peer])
+            let baseline = original ?? before ?? (event != 1 ? content : nil)
+            try archiveSQL("INSERT OR IGNORE INTO messages(peer_kind,peer_id,message_id,first_seen_at,last_seen_at,original_observed,original_text) VALUES(?,?,?,?,?,?,?);", db: db, ints: scope + [now,now,known ? 1 : 0], text: known ? baseline : nil)
+            if known, let baseline {
+                try archiveSQL("UPDATE messages SET original_observed=1, original_text=?4 WHERE peer_kind=?1 AND peer_id=?2 AND message_id=?3 AND original_observed=0;", db: db, ints: scope, text: baseline)
+                if !alreadyKnown {
+                    // First-baseline audit shares the COMMIT with the original.
+                    // A baseline supplied with an edit is NOT evidence
+                    // that the client had it before the server edit.
+                    let source = event == 1 ? "edit_with_before" :
+                        ((payload["evidenceSource"] as? String) ?? "native_unclassified")
+                    try recordFirstOriginalEvidence(db: db, scope: scope,
+                        at: now, source: source,
+                        attempt: payload["evidenceAttempt"] as? String,
+                        concurrentEdit: event == 1,
+                        committedAt: Int64(Date().timeIntervalSince1970 * 1000),
+                        enqueueState: enqueueState, commitState: lifecycleState())
+                }
+            }
+            try archiveSQL("UPDATE messages SET sender_kind=COALESCE(sender_kind,CASE WHEN ?4 BETWEEN 0 AND 3 THEN ?4 ELSE NULL END),sender_id=COALESCE(sender_id,NULLIF(?5,0)),sent_at=COALESCE(sent_at,NULLIF(?6,0)),thread_id=COALESCE(thread_id,NULLIF(?7,0)),last_seen_at=MAX(last_seen_at,?8),is_deleted=MAX(is_deleted,?9) WHERE peer_kind=?1 AND peer_id=?2 AND message_id=?3;", db: db, ints: scope + [senderKind,sender,sent,thread,now,event == 2 ? 1 : 0])
+            if try lastSavedRevision(db: db, peerId: peer, messageId: id, peerKind: kind) == nil, let baseline {
+                try archiveSQL("INSERT INTO revisions(peer_kind,peer_id,message_id,version_index,observed_at,revision_provenance,content) VALUES(?,?,?,0,?,?,?);", db: db, ints: scope + [now,known ? 1 : 2], text: baseline)
+            }
+            let source = event == 2 && retained ? "goldgram_native_retained_v1" : event == 1 ? "goldgram_native_live_v2" : "goldgram_native_v1"
+            var duplicateEdit = false
+            // Claim the edit in this transaction before appending a revision.
+            // A Postbox handoff may retry after COMMIT but before its acknowledgement.
+            if event != 0 {
+                try archiveSQL("INSERT OR IGNORE INTO events(peer_kind,peer_id,message_id,event_kind,source,server_time,observed_at,event_key) VALUES(?,?,?,?, '\(source)',NULLIF(?,0),?,?);", db: db, ints: scope + [Int64(event),edited,now], text: key)
+                duplicateEdit = event == 1 && sqlite3_changes(db) == 0
+            }
+            let last = try lastSavedRevision(db: db, peerId: peer, messageId: id, peerKind: kind)
+            // A delete receipt with no native body must never replace
+            // text already saved by an earlier observation in SQLite.
+            let hasContent = !baselineOnly && !duplicateEdit && (event != 2 || retained)
+            if hasContent && last?.text != content {
+                guard last?.index != Int64.max else { throw StorageError.sqlite(SQLITE_TOOBIG) }
+                try archiveSQL("INSERT INTO revisions(peer_kind,peer_id,message_id,version_index,observed_at,server_edit_at,revision_provenance,content) VALUES(?,?,?,?,?,NULLIF(?,0),3,?);", db: db, ints: scope + [(last?.index ?? -1)+1,now,edited], text: content)
+            }
+            if event == 0 && known && baseline != nil {
+                try recordAttempt(db: db, token: payload["evidenceAttempt"] as? String,
+                    source: payload["evidenceSource"] as? String ?? "geo_unclassified",
+                    outcome: alreadyKnown ? "existing" : "new")
+            }
+        }
+        func didCommit(_ pendingFile: URL?) {
+            if let pendingFile { try? FileManager.default.removeItem(at: pendingFile) }
+            if event != 0 { DispatchQueue.main.async { NotificationCenter.default.post(name: Notification.Name("GoldgramArchiveChanged"), object: NSNumber(value: account)) } }
+        }
         func write(_ pendingFile: URL?) {
             do {
                 let db = try archiveConnection(for: account)
                 try archiveSQL("BEGIN IMMEDIATE;", db: db, ints: [])
                 do {
-                    let scope = [Int64(kind), peer, Int64(id)]
-                    let alreadyKnown = try originalIsKnown(db: db, scope: scope)
-                    try archiveSQL("INSERT OR IGNORE INTO dialogs(peer_kind,peer_id) VALUES(?,?);", db: db, ints: [Int64(kind),peer])
-                    let baseline = original ?? before ?? (event != 1 ? content : nil)
-                    try archiveSQL("INSERT OR IGNORE INTO messages(peer_kind,peer_id,message_id,first_seen_at,last_seen_at,original_observed,original_text) VALUES(?,?,?,?,?,?,?);", db: db, ints: scope + [now,now,known ? 1 : 0], text: known ? baseline : nil)
-                    if known, let baseline {
-                        try archiveSQL("UPDATE messages SET original_observed=1, original_text=?4 WHERE peer_kind=?1 AND peer_id=?2 AND message_id=?3 AND original_observed=0;", db: db, ints: scope, text: baseline)
-                        if !alreadyKnown {
-                            // First-baseline audit shares the COMMIT with the original.
-                            // A baseline supplied with an edit is NOT evidence
-                            // that the client had it before the server edit.
-                            let source = event == 1 ? "edit_with_before" :
-                                ((payload["evidenceSource"] as? String) ?? "native_unclassified")
-                            try recordFirstOriginalEvidence(db: db, scope: scope,
-                                at: now, source: source,
-                                attempt: payload["evidenceAttempt"] as? String,
-                                concurrentEdit: event == 1,
-                                committedAt: Int64(Date().timeIntervalSince1970 * 1000),
-                                enqueueState: enqueueState, commitState: lifecycleState())
-                        }
-                    }
-                    try archiveSQL("UPDATE messages SET sender_kind=COALESCE(sender_kind,CASE WHEN ?4 BETWEEN 0 AND 3 THEN ?4 ELSE NULL END),sender_id=COALESCE(sender_id,NULLIF(?5,0)),sent_at=COALESCE(sent_at,NULLIF(?6,0)),thread_id=COALESCE(thread_id,NULLIF(?7,0)),last_seen_at=MAX(last_seen_at,?8),is_deleted=MAX(is_deleted,?9) WHERE peer_kind=?1 AND peer_id=?2 AND message_id=?3;", db: db, ints: scope + [senderKind,sender,sent,thread,now,event == 2 ? 1 : 0])
-                    if try lastSavedRevision(db: db, peerId: peer, messageId: id, peerKind: kind) == nil, let baseline {
-                        try archiveSQL("INSERT INTO revisions(peer_kind,peer_id,message_id,version_index,observed_at,revision_provenance,content) VALUES(?,?,?,0,?,?,?);", db: db, ints: scope + [now,known ? 1 : 2], text: baseline)
-                    }
-                    let source = event == 2 && retained ? "goldgram_native_retained_v1" : event == 1 ? "goldgram_native_live_v2" : "goldgram_native_v1"
-                    var duplicateEdit = false
-                    // Claim the edit in this transaction before appending a revision.
-                    // A Postbox handoff may retry after COMMIT but before its acknowledgement.
-                    if event != 0 {
-                        try archiveSQL("INSERT OR IGNORE INTO events(peer_kind,peer_id,message_id,event_kind,source,server_time,observed_at,event_key) VALUES(?,?,?,?, '\(source)',NULLIF(?,0),?,?);", db: db, ints: scope + [Int64(event),edited,now], text: key)
-                        duplicateEdit = event == 1 && sqlite3_changes(db) == 0
-                    }
-                    let last = try lastSavedRevision(db: db, peerId: peer, messageId: id, peerKind: kind)
-                    // A delete receipt with no native body must never replace
-                    // text already saved by an earlier observation in SQLite.
-                    let hasContent = !baselineOnly && !duplicateEdit && (event != 2 || retained)
-                    if hasContent && last?.text != content {
-                        guard last?.index != Int64.max else { throw StorageError.sqlite(SQLITE_TOOBIG) }
-                        try archiveSQL("INSERT INTO revisions(peer_kind,peer_id,message_id,version_index,observed_at,server_edit_at,revision_provenance,content) VALUES(?,?,?,?,?,NULLIF(?,0),3,?);", db: db, ints: scope + [(last?.index ?? -1)+1,now,edited], text: content)
-                    }
-                    if event == 0 && known && baseline != nil {
-                        try recordAttempt(db: db, token: payload["evidenceAttempt"] as? String,
-                            source: payload["evidenceSource"] as? String ?? "geo_unclassified",
-                            outcome: alreadyKnown ? "existing" : "new")
-                    }
+                    try apply(db)
                     try archiveSQL("COMMIT;", db: db, ints: [])
-                    if let pendingFile { try? FileManager.default.removeItem(at: pendingFile) }
-                    if event != 0 { DispatchQueue.main.async { NotificationCenter.default.post(name: Notification.Name("GoldgramArchiveChanged"), object: NSNumber(value: account)) } }
+                    didCommit(pendingFile)
                 } catch {
                     try? archiveSQL("ROLLBACK;", db: db, ints: [])
                     // Failed writes are best-effort diagnostics after rollback.
@@ -3004,10 +3114,17 @@ fileprivate extension GoldgramHistoryStore {
                 nativeWriteFailed = true
                 if GoldgramSQLiteLease.current?.cancelled == true {
                     nativeRetryRequested = true
-                    deferred.insert({ write(pendingFile) },at:0)
+                    deferred.insert(ArchiveWork({ write(pendingFile) }),at:0)
                 }
             }
         }
+        // First increment: only existing deduplicated edit writes without
+        // original-evidence or attempt accounting, never replay/spool work.
+        // Leave the original admission and all other single-write paths intact.
+        let group: GroupedWork? = event == 1 && !known && payload["evidenceAttempt"] == nil && replayFile == nil
+            ? GroupedWork(account:account,scope:"\(kind):\(peer):\(id)",
+                bytes:identity.utf8.count + 2048,apply:apply,afterCommit:{ didCommit(nil) })
+            : nil
         if let replayFile {
             // Called exclusively by restoreDeferredOriginals on storageQueue.
             if archiveIsOpen { _ = runWriter { write(replayFile) } }
@@ -3017,7 +3134,7 @@ fileprivate extension GoldgramHistoryStore {
                 let wait = GoldgramStabilityDiagnostics.ms(queued)
                 if wait >= 100 { GoldgramStabilityDiagnostics.emit(.queueWait, ms: wait, important: true) }
                 if archiveIsOpen {
-                    deferred.append { write(nil) }
+                    deferred.append(ArchiveWork({ write(nil) },group:group))
                     drainDeferredWork()
                     return
                 }
@@ -3026,12 +3143,12 @@ fileprivate extension GoldgramHistoryStore {
                         if let file = try GoldgramSQLiteLease.perform({ _ in
                             Result { try stageOriginal(payload,key:"\(account)_\(kind)_\(peer)_\(id)",observed:now) }
                         })?.get() {
-                            deferred.append { write(file) }
+                            deferred.append(ArchiveWork({ write(file) }))
                             return
                         }
                     } catch { nativeWriteFailed = true }
                 }
-                deferred.append { write(nil) }
+                deferred.append(ArchiveWork({ write(nil) },group:group))
             }
         }
         return true // enqueued, not a synchronous claim of SQLite commit

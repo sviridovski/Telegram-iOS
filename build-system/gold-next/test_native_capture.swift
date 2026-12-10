@@ -20,6 +20,60 @@ struct NativeCaptureFixture {
         precondition(GoldgramStabilityDiagnostics.SQLKind.classify("INSERT INTO private_table VALUES(?)") == .insert)
         precondition(GoldgramStabilityDiagnostics.SQLKind.classify("unrecognized private text") == .other)
         print("Goldgram Stability Diagnostics V1: fixed labels and rate limit OK")
+        // Storage optimization: real SQLite, generic local synthetic records.
+        do {
+            var p: OpaquePointer?
+            precondition(sqlite3_open(":memory:",&p) == SQLITE_OK)
+            let db = p!
+            defer { sqlite3_close(db) }
+            struct Fault: Error {}
+            func exec(_ sql:String) throws {
+                guard sqlite3_exec(db,sql,nil,nil,nil) == SQLITE_OK else { throw Fault() }
+            }
+            func count() -> Int {
+                var stmt: OpaquePointer?
+                precondition(sqlite3_prepare_v2(db,"SELECT count(*) FROM fixture;",-1,&stmt,nil) == SQLITE_OK)
+                defer { sqlite3_finalize(stmt) }
+                precondition(sqlite3_step(stmt) == SQLITE_ROW)
+                return Int(sqlite3_column_int(stmt,0))
+            }
+            try exec("CREATE TABLE fixture(id INTEGER PRIMARY KEY, label TEXT NOT NULL);")
+            let inTx = { sqlite3_get_autocommit(db) == 0 }
+            var calls: [String] = []
+            func traced(_ sql:String) throws { calls.append(sql); try exec(sql) }
+            let success = GoldgramBoundedTransaction.run(operations:[
+                { try exec("INSERT INTO fixture VALUES(1,'a');") },
+                { try exec("INSERT INTO fixture VALUES(2,'b');") }
+            ],canContinue:{ true },inTransaction:inTx,execute:traced)
+            precondition(success == .committed && count() == 2 && calls == ["BEGIN IMMEDIATE;","COMMIT;"])
+            calls = []
+            let failed = GoldgramBoundedTransaction.run(operations:[
+                { try exec("INSERT INTO fixture VALUES(3,'c');") }, { throw Fault() }
+            ],canContinue:{ true },inTransaction:inTx,execute:traced)
+            precondition(failed == .retrySingles && count() == 2 && calls == ["BEGIN IMMEDIATE;","ROLLBACK;"])
+            var ready = true
+            let stopped = GoldgramBoundedTransaction.run(operations:[
+                { try exec("INSERT INTO fixture VALUES(3,'c');"); ready = false }, { fatalError("must not run") }
+            ],canContinue:{ ready },inTransaction:inTx,execute:traced)
+            precondition(stopped == .deferred && count() == 2)
+            var time = 0.0
+            let late = GoldgramBoundedTransaction.run(operations:[
+                { try exec("INSERT INTO fixture VALUES(3,'c');"); time = 1 }, { fatalError("must not run") }
+            ],canContinue:{ true },inTransaction:inTx,execute:traced,clock:{ time })
+            precondition(late == .retrySingles && count() == 2)
+            let ambiguous = GoldgramBoundedTransaction.run(operations:[
+                { try exec("INSERT INTO fixture VALUES(3,'c');") },
+                { try exec("INSERT INTO fixture VALUES(4,'d');") }
+            ],canContinue:{ true },inTransaction:inTx,execute:{ sql in
+                try exec(sql); if sql == "COMMIT;" { throw Fault() }
+            })
+            precondition(ambiguous == .uncertain && count() == 4)
+            try exec("BEGIN IMMEDIATE;")
+            precondition(GoldgramBoundedTransaction.run(operations:[{},{}],canContinue:{ true },inTransaction:inTx,execute:traced) == .uncertain && inTx())
+            try exec("ROLLBACK;")
+            precondition(GoldgramBoundedTransaction.run(operations:[{}],canContinue:{ true },inTransaction:inTx,execute:traced) == .retrySingles)
+            print("Goldgram transaction group: 7 synthetic SQLite cases passed")
+        }
         // P0: actual production scope, real SQLite and cancelled fence.
         precondition(GoldgramSQLiteLease.perform { lease -> Bool in
             var pointer:OpaquePointer?
@@ -263,6 +317,19 @@ struct NativeCaptureFixture {
         precondition(row("SELECT original_text, original_observed FROM messages WHERE message_id=1003") ==
             ["NULL", "0"],
             "an edited-only catch-up must NOT fabricate an original")
+        // Existing queue and DB: no new data scope, only synthetic local IDs.
+        goldgramArchiveAdmissionV1(-1)
+        GoldgramHistoryStore.storageQueue.sync {}
+        for id in 1901...1904 {
+            try send(id, event: 1, text: "Synthetic transaction fixture")
+        }
+        GoldgramHistoryStore.storageQueue.sync {}
+        precondition(row("SELECT COUNT(*) FROM messages WHERE message_id BETWEEN 1901 AND 1904") == ["0"])
+        goldgramArchiveAdmissionV1(1)
+        precondition(goldgramFlushCaptureV1() == 1)
+        precondition(row("SELECT COUNT(*) FROM events WHERE message_id BETWEEN 1901 AND 1904 AND event_kind=1") == ["4"])
+        precondition(row("SELECT COUNT(*) FROM messages WHERE message_id BETWEEN 1901 AND 1904 AND original_observed=0") == ["4"])
+        print("Goldgram transaction group: admission/FIFO fixture passed")
         // Hold an actual SQLite write transaction while admission closes. The
         // system expiration path must return before the worker is released.
         let entered = DispatchSemaphore(value: 0)
