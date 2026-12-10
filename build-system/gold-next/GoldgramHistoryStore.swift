@@ -135,6 +135,7 @@ final class GoldgramSQLiteLease: @unchecked Sendable {
     #if os(iOS)
     private static let applicationLock = NSLock()
     private static var application: UIApplication?
+    @MainActor private static var memoryWarningObserver: NSObjectProtocol?
     private var task = UIBackgroundTaskIdentifier.invalid
     private static func boundApplication() -> UIApplication? {
         applicationLock.lock(); defer { applicationLock.unlock() }
@@ -146,6 +147,12 @@ final class GoldgramSQLiteLease: @unchecked Sendable {
         guard Thread.isMainThread else { return }
         let app = UIApplication.shared
         applicationLock.lock(); application = app; applicationLock.unlock()
+        if memoryWarningObserver == nil {
+            memoryWarningObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didReceiveMemoryWarningNotification,
+                object: nil, queue: .main
+            ) { _ in GoldgramHistoryStore.requestMemoryPressureTrim() }
+        }
     }
     #endif
     static var current: GoldgramSQLiteLease? {
@@ -319,6 +326,29 @@ enum GoldgramBoundedTransaction {
     }
 }
 
+// Coalesce repeated pressure notifications without waiting on the owner queue.
+final class GoldgramMemoryTrimGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = false
+    func begin() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !pending else { return false }
+        pending = true
+        return true
+    }
+    func finish() {
+        lock.lock(); pending = false; lock.unlock()
+    }
+}
+
+enum GoldgramIdleSQLiteMemory {
+    // Owner-thread only; never initiate a transaction or close a connection.
+    @discardableResult static func release(_ db: OpaquePointer) -> Bool {
+        guard sqlite3_get_autocommit(db) != 0 else { return false }
+        return sqlite3_db_release_memory(db) == SQLITE_OK
+    }
+}
+
 enum GoldgramHistoryStore {
     enum StorageError: Error {
         case invalidAccount
@@ -368,6 +398,23 @@ enum GoldgramHistoryStore {
         }
     }
     private static var deferred: [ArchiveWork] = []
+    private static let memoryTrimGate = GoldgramMemoryTrimGate()
+
+    // Only trim already-open, idle caches on their serial owner. Pressure
+    // notifications do not open a database, start network work or write data.
+    static func requestMemoryPressureTrim() {
+        guard memoryTrimGate.begin() else { return }
+        storageQueue.async {
+            defer { memoryTrimGate.finish() }
+            guard archiveIsOpen,!archiveConnections.isEmpty else { return }
+            _ = runWriter {
+                for db in archiveConnections.values {
+                    guard archiveIsOpen,GoldgramSQLiteLease.current?.cancelled == false else { break }
+                    GoldgramIdleSQLiteMemory.release(db)
+                }
+            }
+        }
+    }
 
     fileprivate static var archiveIsOpen: Bool {
         admissionLock.lock()
@@ -981,7 +1028,10 @@ fileprivate extension GoldgramHistoryStore {
                 return
             }
             _ = runWriter {
-                for db in archiveConnections.values { sqlite3_db_release_memory(db) }
+                for db in archiveConnections.values {
+                    guard archiveIsOpen,GoldgramSQLiteLease.current?.cancelled == false else { break }
+                    GoldgramIdleSQLiteMemory.release(db)
+                }
             }
         }
     }

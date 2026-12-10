@@ -385,6 +385,54 @@ struct NativeCaptureFixture {
         let resumed: Bool? = GoldgramHistoryStore.committedRead(accountId: account) { _ in true }
         precondition(resumed == true)
         print("Goldgram SQLite Lifecycle 2.0a: two direct readers, close admission, barrier and reopen OK")
+        // Memory Optimization 1.0a: gate coalesces concurrent warnings, and
+        // the production trim primitive refuses active transactions.
+        let trimGate = GoldgramMemoryTrimGate()
+        precondition(trimGate.begin())
+        DispatchQueue.concurrentPerform(iterations:128) { _ in precondition(!trimGate.begin()) }
+        trimGate.finish()
+        precondition(trimGate.begin())
+        trimGate.finish()
+        do {
+            let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at:temporary) }
+            var pointer: OpaquePointer?
+            precondition(sqlite3_open(temporary.path,&pointer) == SQLITE_OK)
+            let trimDB = pointer!
+            defer { sqlite3_close(trimDB) }
+            func trimExec(_ sql:String) {
+                precondition(sqlite3_exec(trimDB,sql,nil,nil,nil) == SQLITE_OK)
+            }
+            func scalar(_ sql:String) -> Int64 {
+                var statement: OpaquePointer?
+                precondition(sqlite3_prepare_v2(trimDB,sql,-1,&statement,nil) == SQLITE_OK)
+                defer { sqlite3_finalize(statement) }
+                precondition(sqlite3_step(statement) == SQLITE_ROW)
+                return sqlite3_column_int64(statement,0)
+            }
+            trimExec("CREATE TABLE fixture(id INTEGER PRIMARY KEY,payload BLOB); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<600) INSERT INTO fixture SELECT i,zeroblob(2048) FROM n;")
+            precondition(scalar("SELECT sum(length(payload)) FROM fixture;") == 600*2048)
+            trimExec("BEGIN IMMEDIATE; INSERT INTO fixture VALUES(601,zeroblob(2048));")
+            precondition(!GoldgramIdleSQLiteMemory.release(trimDB))
+            precondition(sqlite3_get_autocommit(trimDB) == 0)
+            trimExec("ROLLBACK;")
+            precondition(GoldgramIdleSQLiteMemory.release(trimDB))
+            precondition(scalar("SELECT count(*) FROM fixture;") == 600)
+            precondition(scalar("SELECT sum(length(payload)) FROM fixture;") == 600*2048)
+        }
+        let beforeTrim = row("SELECT COUNT(*) FROM messages;")
+        GoldgramHistoryStore.requestMemoryPressureTrim()
+        GoldgramHistoryStore.storageQueue.sync {}
+        precondition(row("SELECT COUNT(*) FROM messages;") == beforeTrim)
+        precondition(goldgramFlushCaptureV1() == 1)
+        goldgramArchiveAdmissionV1(-1)
+        GoldgramHistoryStore.requestMemoryPressureTrim()
+        GoldgramHistoryStore.storageQueue.sync {}
+        precondition(goldgramFlushCaptureV1() == 0)
+        goldgramArchiveAdmissionV1(1)
+        precondition(goldgramFlushCaptureV1() == 1)
+        precondition(row("SELECT COUNT(*) FROM messages;") == beforeTrim)
+        print("Goldgram Memory Optimization 1.0a: coalescing, idle-only release, data and admission OK")
         // Hold an actual SQLite write transaction while admission closes. The
         // system expiration path must return before the worker is released.
         let entered = DispatchSemaphore(value: 0)
