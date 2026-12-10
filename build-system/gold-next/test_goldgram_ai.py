@@ -2569,3 +2569,22 @@ assert "status.isHidden = !warning && !metadataBusy && !busy && routine" in ou_s
 assert "chatModelButton.setTitle(compactModel+chosenState+\" ▾\",for:.normal)" in ou_screen
 assert "chatModelButton.accessibilityLabel = \"Модель: \"+chosenTitle+chosenState" in ou_screen
 print("OU Chat UI 3.0b: 21 drawer source checks passed")
+
+# OU Chat UI 3.0c: short tap dismisses keyboard, long hold opens existing actions.
+assert "let messageHold = UILongPressGestureRecognizer(target:self,action:#selector(handleMessageHold(_:)))" in ou_screen
+assert "messageHold.minimumPressDuration = 0.5" in ou_screen
+assert "messageHold.allowableMovement = 10" in ou_screen
+assert "messageHold.cancelsTouchesInView = true" in ou_screen
+assert "table.addGestureRecognizer(messageHold)" in ou_screen
+assert "guard recognizer.state == .began,recognizer.view === table" in ou_screen
+assert "table.indexPathForRow(at:recognizer.location(in:table))" in ou_screen
+assert "_ = showMessageActions(at:path)" in ou_screen
+assert "guard showingChat,dialogueDrawer == nil, indexPath.section == 0" in ou_screen
+assert "UIAccessibilityCustomAction(name:\"Действия сообщения\"" in ou_screen
+assert "self.rows[path.row] == row" in ou_screen
+assert "Ответ ограничен лимитом · удерживайте для действий" in ou_screen
+assert "table.keyboardDismissMode = .interactive" in ou_screen
+ou_tap = ou_screen.split('    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath)',1)[1].split('    @objc private func handleMessageHold',1)[0]
+assert 'question.resignFirstResponder()' in ou_tap
+assert 'showMessageActions' not in ou_tap and 'present(' not in ou_tap and 'question.text' not in ou_tap
+print('OU Chat UI 3.0c: 15 gesture source checks passed')

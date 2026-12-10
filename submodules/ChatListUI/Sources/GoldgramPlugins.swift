@@ -4226,7 +4226,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             messageLabel.text = nil
             messageLabel.font = .preferredFont(forTextStyle:.body)
             messageLabel.textColor = .label
-            note.text = truncated ? "Ответ ограничен лимитом · нажмите для действий" : (partial && !user ? "Ответ в процессе" : nil)
+            note.text = truncated ? "Ответ ограничен лимитом · удерживайте для действий" : (partial && !user ? "Ответ в процессе" : nil)
             note.isHidden = note.text == nil
             messageLabel.accessibilityHint = user ? "Ваш вопрос" : "Ответ OpenUncensored"
         }
@@ -4286,6 +4286,11 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         table.setContentCompressionResistancePriority(.defaultLow,for:.vertical)
         table.setContentHuggingPriority(.defaultLow,for:.vertical)
         table.register(ConversationCell.self,forCellReuseIdentifier:"OUConversationV3")
+        let messageHold = UILongPressGestureRecognizer(target:self,action:#selector(handleMessageHold(_:)))
+        messageHold.minimumPressDuration = 0.5
+        messageHold.allowableMovement = 10
+        messageHold.cancelsTouchesInView = true
+        table.addGestureRecognizer(messageHold)
         GoldgramOUAppearance.editor(question); question.accessibilityLabel = "Вопрос OpenUncensored"
         question.backgroundColor = .clear
         question.textColor = .label; question.tintColor = .systemBlue
@@ -4674,7 +4679,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         // Full text remains in the row/archive and is never truncated on disk.
         if !row.user && row.text.utf8.count > 128 * 1024 {
             let prefix = String(decoding:row.text.utf8.prefix(32 * 1024),as:UTF8.self)
-            cell.messageLabel.text = prefix+"\n\n… "+String(row.text.utf8.count/1024)+" КиБ · нажмите для полного текста или копирования."
+            cell.messageLabel.text = prefix+"\n\n… "+String(row.text.utf8.count/1024)+" КиБ · удерживайте для полного текста или копирования."
         } else if !row.user && row.saved {
             let key = (row.text+"\u{0001}"+traitCollection.preferredContentSizeCategory.rawValue) as NSString
             if let cached = richCache.object(forKey:key) { cell.messageLabel.attributedText = cached }
@@ -4684,6 +4689,14 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                 cell.messageLabel.attributedText = rich
             }
         } else { cell.messageLabel.text = row.text }
+        cell.messageLabel.accessibilityHint = (row.user ? "Ваш вопрос" : "Ответ OpenUncensored")+" · удерживайте для действий"
+        if #available(iOS 13.0, *) {
+            cell.messageLabel.accessibilityCustomActions = [UIAccessibilityCustomAction(name:"Действия сообщения",actionHandler:{ [weak self,weak cell] _ in
+                guard let self,let cell,let path = self.table.indexPath(for:cell),
+                      self.rows.indices.contains(path.row),self.rows[path.row] == row else { return false }
+                return self.showMessageActions(at:path)
+            })]
+        }
         return cell
     }
     @objc private func showTemplates() {
@@ -4734,9 +4747,21 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         UIPasteboard.general.string = answer.text
     }
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at:indexPath,animated:true)
-        guard rows.indices.contains(indexPath.row), localSnapshot(dialogData), presentedViewController == nil else { return }
+        guard tableView === table else { return }
+        tableView.deselectRow(at:indexPath,animated:false)
+        // A short tap only dismisses the composer keyboard; do not modify the draft.
+        question.resignFirstResponder()
+    }
+    @objc private func handleMessageHold(_ recognizer:UILongPressGestureRecognizer) {
+        guard recognizer.state == .began,recognizer.view === table,
+              let path = table.indexPathForRow(at:recognizer.location(in:table)) else { return }
+        _ = showMessageActions(at:path)
+    }
+    @discardableResult private func showMessageActions(at indexPath:IndexPath)->Bool {
+        guard showingChat,dialogueDrawer == nil, indexPath.section == 0,
+              rows.indices.contains(indexPath.row), localSnapshot(dialogData), presentedViewController == nil else { return false }
         let row = rows[indexPath.row], expected = dialogData
+        question.resignFirstResponder()
         let alert = UIAlertController(title:row.user ? "Ваш вопрос" : "Ответ OU",message:nil,preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Копировать исходный текст",style:.default) { [weak self] _ in
             guard let self, self.localSnapshot(expected) else { return }; UIPasteboard.general.string = row.text
@@ -4784,6 +4809,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             }
         }
         alert.addAction(UIAlertAction(title:"Закрыть",style:.cancel)); present(alert,animated:true)
+        return true
     }
     private func forkDialog(source: UUID, turnIndex: Int, editQuestion: Bool, expected: Data?, expectedProfile: Data?) {
         guard token == nil, localSnapshot(expected), profileData == expectedProfile,
