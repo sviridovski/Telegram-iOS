@@ -1491,6 +1491,93 @@ fileprivate extension GoldgramHistoryStore {
         }
     }
 
+    private static let ageRetentionSelectSQL = """
+    SELECT e.peer_kind,e.peer_id,e.message_id
+    FROM events e JOIN messages m USING(peer_kind,peer_id,message_id)
+    WHERE e.event_kind=?1 AND e.observed_at>0 AND e.observed_at<?2
+      AND e.peer_kind IN (1,2,3) AND e.peer_id>0 AND e.message_id>0
+      AND NOT EXISTS (SELECT 1 FROM events n WHERE n.peer_kind=e.peer_kind AND n.peer_id=e.peer_id AND n.message_id=e.message_id AND (n.observed_at<=0 OR n.observed_at>=?2))
+      AND NOT EXISTS (SELECT 1 FROM revisions r WHERE r.peer_kind=e.peer_kind AND r.peer_id=e.peer_id AND r.message_id=e.message_id AND (r.observed_at<=0 OR r.observed_at>=?2))
+    GROUP BY e.peer_kind,e.peer_id,e.message_id
+    ORDER BY MIN(e.observed_at),e.peer_kind,e.peer_id,e.message_id LIMIT 24;
+    """
+    private static let ageRetentionDeleteSQL = """
+    DELETE FROM events WHERE peer_kind=?1 AND peer_id=?2 AND message_id=?3 AND event_kind=?4;
+    """
+    private static let ageRetentionFlagSQL = """
+    UPDATE messages SET is_deleted=0 WHERE peer_kind=?1 AND peer_id=?2 AND message_id=?3 AND is_deleted=1;
+    """
+    private static let ageRetentionRevisionSQL = """
+    DELETE FROM revisions WHERE peer_kind=?1 AND peer_id=?2 AND message_id=?3 AND version_index>0
+    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.peer_kind=?1 AND e.peer_id=?2 AND e.message_id=?3)
+    AND EXISTS (SELECT 1 FROM messages m WHERE m.peer_kind=?1 AND m.peer_id=?2 AND m.message_id=?3 AND m.is_deleted=0 AND m.original_observed=1)
+    AND EXISTS (SELECT 1 FROM revisions b WHERE b.peer_kind=?1 AND b.peer_id=?2 AND b.message_id=?3 AND b.version_index=0);
+    """
+
+    // Journal-only retention: never invoke the asynchronous native snapshot
+    // purge, which does not revalidate a cutoff. Keep shared baselines and
+    // unknown or mixed-age scopes. Existing projection triggers stay active.
+    static func purgeAgedJournal(accountId: Int64, category: Int, cutoff: Int64,
+                                 canContinue: () -> Bool) throws -> Int {
+        guard accountId > 0, category == 1 || category == 3, cutoff > 0,
+              canContinue() else { return 0 }
+        let db = try archiveConnection(for: accountId)
+        guard canContinue() else { return 0 }
+        try archiveSQL("BEGIN IMMEDIATE;", db: db, ints: [])
+        do {
+            let eventKind: Int64 = category == 1 ? 1 : 2
+            var scopes: [[Int64]] = []
+            do {
+                var pointer: OpaquePointer?
+                let rc = sqlite3_prepare_v2(db, ageRetentionSelectSQL, -1, &pointer, nil)
+                guard rc == SQLITE_OK, let stmt = pointer else {
+                    if let pointer { sqlite3_finalize(pointer) }
+                    throw StorageError.sqlite(rc)
+                }
+                defer { sqlite3_finalize(stmt) }
+                guard sqlite3_bind_int64(stmt, 1, eventKind) == SQLITE_OK,
+                      sqlite3_bind_int64(stmt, 2, cutoff) == SQLITE_OK else {
+                    throw StorageError.sqlite(SQLITE_ERROR)
+                }
+                while true {
+                    let step = sqlite3_step(stmt)
+                    if step == SQLITE_DONE { break }
+                    guard step == SQLITE_ROW, canContinue() else {
+                        throw StorageError.sqlite(step == SQLITE_ROW ? SQLITE_INTERRUPT : step)
+                    }
+                    scopes.append([sqlite3_column_int64(stmt, 0), sqlite3_column_int64(stmt, 1), sqlite3_column_int64(stmt, 2)])
+                }
+            }
+            for scope in scopes {
+                guard canContinue() else { throw StorageError.sqlite(SQLITE_INTERRUPT) }
+                try archiveSQL(ageRetentionDeleteSQL, db: db, ints: scope + [eventKind])
+                if category == 3 {
+                    try archiveSQL(ageRetentionFlagSQL, db: db, ints: scope)
+                }
+                try archiveSQL(ageRetentionRevisionSQL, db: db, ints: scope)
+            }
+            guard canContinue() else { throw StorageError.sqlite(SQLITE_INTERRUPT) }
+            try archiveSQL("COMMIT;", db: db, ints: [])
+            return scopes.count
+        } catch {
+            if sqlite3_get_autocommit(db) == 0 { try? archiveSQL("ROLLBACK;", db: db, ints: []) }
+            throw error
+        }
+    }
+
+    // Only the serial owner checks the existing deferred FIFO. Maintenance
+    // must not leapfrog capture work or accumulate while admission is closed.
+    fileprivate static var ageMaintenanceAvailable: Bool {
+        archiveIsOpen && archiveReadIsOpen && deferred.isEmpty
+    }
+
+    static func ageRetentionKey(_ account: Int64, _ category: Int) -> String {
+        "GoldgramJournalAgeHoursV1.\(account).\(category)"
+    }
+    static func validAgeRetentionHours(_ hours: Int) -> Bool {
+        hours == 0 || ((12...120).contains(hours) && hours % 12 == 0)
+    }
+
     // OFF by default. A timer is a retention interval (clear this category
     // every N hours when the foreground app is next able to run).
     static func retentionKey(_ account: Int64, _ category: Int) -> String {
@@ -1650,6 +1737,9 @@ public final class GoldgramArchiveReader: NSObject {
     private static var selectedAccount: Int64 = 0
     private static var nativeNavigate: GoldgramNativeNavigate?
     private static var journalTimer: DispatchSourceTimer?
+    // Main-queue-only admission gate and monotonic throttle for age maintenance.
+    private static var ageInFlight = false
+    private static var ageLastAttempt: [String: TimeInterval] = [:]
 
     // #234: a cheap foreground-only clock for the independent journal timers.
     // Checking two UserDefaults keys every five minutes does not query Telegram
@@ -1706,7 +1796,8 @@ public final class GoldgramArchiveReader: NSObject {
         if id > 0 {
             let settings = UserDefaults.standard
             if [1,3].contains(where: {
-                settings.integer(forKey: GoldgramHistoryStore.retentionKey(id, $0)) > 0
+                settings.integer(forKey: GoldgramHistoryStore.retentionKey(id, $0)) > 0 ||
+                settings.integer(forKey: GoldgramHistoryStore.ageRetentionKey(id, $0)) > 0
             }) {
                 ensureJournalTimer()
                 DispatchQueue.main.async {
@@ -1799,6 +1890,8 @@ public final class GoldgramArchiveReader: NSObject {
         let id = account.int64Value
         guard isSelected(id), category == 1 || category == 3,
               GoldgramHistoryStore.validRetentionHours(hours) else { return }
+        // The two modes are mutually exclusive within a category.
+        if hours > 0 { UserDefaults.standard.set(0, forKey: GoldgramHistoryStore.ageRetentionKey(id, category)) }
         UserDefaults.standard.set(hours,
             forKey: GoldgramHistoryStore.retentionKey(id, category))
         UserDefaults.standard.set(Date().timeIntervalSince1970,
@@ -1814,10 +1907,91 @@ public final class GoldgramArchiveReader: NSObject {
             forKey: GoldgramHistoryStore.retentionKey(id, category))
     }
 
+    public static func ageRetention(forAccount account: NSNumber, category: Int) -> Int {
+        let id = account.int64Value
+        guard isSelected(id), category == 1 || category == 3 else { return 0 }
+        let value = UserDefaults.standard.integer(forKey: GoldgramHistoryStore.ageRetentionKey(id, category))
+        return GoldgramHistoryStore.validAgeRetentionHours(value) ? value : 0
+    }
+
+    public static func setAgeRetention(forAccount account: NSNumber, category: Int, hours: Int) {
+        let id = account.int64Value
+        guard Thread.isMainThread, isSelected(id), category == 1 || category == 3,
+              GoldgramHistoryStore.validAgeRetentionHours(hours) else { return }
+        let key = GoldgramHistoryStore.ageRetentionKey(id, category)
+        if hours > 0 {
+            UserDefaults.standard.set(0, forKey: GoldgramHistoryStore.retentionKey(id, category))
+        }
+        UserDefaults.standard.set(hours, forKey: key)
+        ageLastAttempt.removeValue(forKey: key)
+        if hours > 0 {
+            ensureJournalTimer()
+            runAgeAutoclearIfDue(forAccount: account)
+        }
+    }
+
+    private static func runAgeAutoclearIfDue(forAccount account: NSNumber) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { runAgeAutoclearIfDue(forAccount: account) }
+            return
+        }
+        #if canImport(UIKit)
+        guard UIApplication.shared.applicationState == .active else { return }
+        #endif
+        let id = account.int64Value
+        guard isSelected(id), !ageInFlight else { return }
+        let settings = UserDefaults.standard
+        let clock = ProcessInfo.processInfo.systemUptime
+        let due: [(Int, Int)] = [1,3].compactMap { category in
+            let key = GoldgramHistoryStore.ageRetentionKey(id, category)
+            let hours = settings.integer(forKey: key)
+            guard hours > 0, GoldgramHistoryStore.validAgeRetentionHours(hours),
+                  settings.integer(forKey: GoldgramHistoryStore.retentionKey(id, category)) == 0,
+                  ageLastAttempt[key].map({ clock - $0 >= 300 }) ?? true else { return nil }
+            return (category, hours)
+        }
+        guard !due.isEmpty else { return }
+        ageInFlight = true
+        for (category, _) in due {
+            ageLastAttempt[GoldgramHistoryStore.ageRetentionKey(id, category)] = clock
+        }
+        GoldgramHistoryStore.storageQueue.async {
+            defer { DispatchQueue.main.async { ageInFlight = false } }
+            guard GoldgramHistoryStore.ageMaintenanceAvailable, isSelected(id) else { return }
+            _ = GoldgramHistoryStore.runWriter {
+                var changed = false
+                for (category, hours) in due {
+                    let allowed = {
+                        GoldgramHistoryStore.ageMaintenanceAvailable && isSelected(id)
+                            && GoldgramSQLiteLease.current?.cancelled != true
+                            && settings.integer(forKey: GoldgramHistoryStore.ageRetentionKey(id, category)) == hours
+                            && settings.integer(forKey: GoldgramHistoryStore.retentionKey(id, category)) == 0
+                    }
+                    guard allowed() else { continue }
+                    let cutoff = Int64(Date().timeIntervalSince1970 * 1000) - Int64(hours) * 3_600_000
+                    do {
+                        if try GoldgramHistoryStore.purgeAgedJournal(accountId: id, category: category, cutoff: cutoff, canContinue: allowed) > 0 {
+                            changed = true
+                        }
+                    } catch { /* Retry only at a later admitted foreground poll. */ }
+                }
+                if changed {
+                    DispatchQueue.main.async {
+                        guard isSelected(id) else { return }
+                        // Refresh journal caches only; do not request native snapshot deletion.
+                        NotificationCenter.default.post(name: Notification.Name("GoldgramArchiveChanged"),
+                            object: NSNumber(value: id), userInfo: ["journalPurge": true])
+                    }
+                }
+            }
+        }
+    }
+
     @objc(runJournalAutoclearIfDueForAccount:)
     public static func runJournalAutoclearIfDue(forAccount account: NSNumber) {
         let id = account.int64Value
         guard isSelected(id) else { return }
+        runAgeAutoclearIfDue(forAccount: account)
         let now = Date().timeIntervalSince1970
         let defaults = UserDefaults.standard
         let due = [1,3].filter { category in

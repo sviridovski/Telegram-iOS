@@ -269,7 +269,22 @@ assert cleanup.count("setJournalRetention(") == 1
 assert "guard accountOK else { tableView.reloadData(); return }" in cleanup
 assert "presentClearAllHistory(from: self, account: account)" in cleanup
 assert "presentClearAllHistory(from controller: UIViewController, account: NSNumber)" in archive_source
-assert "Возрастная очистка 12–120 часов пока не доступна." in cleanup
+assert "Возрастная автоочистка" in cleanup and "stride(from: 12, through: 120, by: 12)" in cleanup
+assert "setAgeRetention(" in cleanup and "ageBased: true" in cleanup
+assert "Снимки Postbox" in cleanup
 assert "clearHistory(forAccount: account)" in archive_source
 assert "clearJournal(forAccount: account, category: category)" in archive_source
-print("Goldgram cleanup center: native navigation, account pin, unchanged legacy intervals, explicit confirmation and age-retention unavailable")
+print("Goldgram cleanup center: native navigation, account pin, unchanged legacy intervals, explicit confirmation and separate age retention")
+
+store_source = (Path(__file__).parent / "GoldgramHistoryStore.swift").read_text()
+age = store_source.split("    private static func runAgeAutoclearIfDue(",1)[1].split("    @objc(runJournalAutoclearIfDueForAccount:)",1)[0]
+assert "UIApplication.shared.applicationState == .active" in age
+assert "ageMaintenanceAvailable" in age and "isSelected(id)" in age
+assert "ageInFlight" in age and "clock - $0 >= 300" in age
+assert "purgeAgedJournal(" in age and "postJournalPurge(" not in age
+assert "GoldgramArchivePurged" not in age and "journalPurge" in age
+assert "GoldgramSQLiteLease.current?.cancelled != true" in age
+assert "GoldgramJournalAgeHoursV1." in store_source
+assert "hours == 0 || ((12...120).contains(hours) && hours % 12 == 0)" in store_source
+assert "archiveIsOpen && archiveReadIsOpen && deferred.isEmpty" in store_source
+print("Goldgram age retention: existing clock, admission, account/settings recheck and journal-only notification OK")
