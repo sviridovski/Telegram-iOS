@@ -55,20 +55,26 @@ print('Goldgram #79: clear transaction/cascades/rollback/isolation/retention and
 # Age-retention uses the shipped SQL, existing schema and one transaction.
 # All timestamps below are synthetic; exact cutoff is kept.
 def aged(db, category, cutoff):
-    event_kind = 1 if category == 1 else 2
-    scopes = db.execute(block('ageRetentionSelectSQL'), (event_kind,cutoff)).fetchall()
+    event_kind = 1 if category % 10 == 1 else 2
+    private = category >= 10
+    scopes = db.execute(block('ageRetentionSelectSQL'), (event_kind,cutoff,int(private))).fetchall()
     for scope in scopes:
-        db.execute(block('ageRetentionRememberSQL'), (*scope,event_kind))
+        remember = block('ageRetentionRememberSQL')
+        db.execute(private_sql(remember) if private else remember, (*scope,event_kind))
         db.execute(block('ageRetentionDeleteSQL'), (*scope,event_kind))
-        if category == 3: db.execute(block('ageRetentionFlagSQL'),scope)
+        if event_kind == 2: db.execute(block('ageRetentionFlagSQL'),scope)
         db.execute(block('ageRetentionRevisionSQL'),scope)
     return scopes
+
+def private_sql(sql):
+    return sql.replace('goldgram_age_expired_keys_v1','goldgram_age_private_expired_keys_v1').replace('peer_kind IN (1,2,3)','peer_kind IN (0)')
 
 def age_fixture():
     db=sqlite3.connect(':memory:')
     db.execute('PRAGMA foreign_keys=ON')
     db.executescript(block('schemaV1')); db.executescript(block('schemaV2'))
     db.executescript(block('schemaAgeExpiredKeys'))
+    db.executescript(private_sql(block('schemaAgeExpiredKeys')))
     def add(kind,mid,events,revs=(10,20),deleted=0,known=1):
         db.execute('INSERT OR IGNORE INTO dialogs(peer_kind,peer_id) VALUES(?,81)',(kind,))
         db.execute('INSERT INTO messages(peer_kind,peer_id,message_id,first_seen_at,last_seen_at,original_observed,original_text,is_deleted) VALUES(?,?,?,1,2,?,?,?)',(kind,81,mid,known,'base' if known else None,deleted))
@@ -163,3 +169,34 @@ assert not remember_key(s,'native.edit.2.81.200.old')
 assert not remember_key(d,'native.delete.2.81.200')
 assert a.execute('PRAGMA foreign_key_check').fetchall()==[]
 print('Goldgram age retention 1.1: atomic exact expiry receipts, rollback, private/fresh/unknown/legacy exclusions, new event and account isolation, cascade OK')
+
+
+# 1.2: opt-in private and public modes never cross scope/category.
+a,add=age_fixture()
+add(0,300,[(2,10)],deleted=1)
+add(0,301,[(1,100)])
+add(0,302,[(1,10),(2,100)],deleted=1)
+add(3,300,[(2,10)],deleted=1)
+a.execute("INSERT INTO events(peer_kind,peer_id,message_id,event_kind,source,server_time,event_key,observed_at) VALUES(0,81,1,1,'goldgram_native_live_v2',5,'native.edit.private.old',10)")
+a.commit()
+a.execute('BEGIN IMMEDIATE')
+assert (0,81,1) not in aged(a,1,100)
+assert (0,81,300) not in aged(a,3,100)
+assert a.execute('SELECT is_deleted FROM messages WHERE peer_kind=0 AND message_id=300').fetchone()==(1,)
+assert aged(a,11,100)==[(0,81,1)]
+assert a.execute(private_sql(block('ageRetentionLookupSQL')),(0,81,1,1,'native.edit.private.old')).fetchone()==(1,)
+assert a.execute(block('ageRetentionLookupSQL'),(0,81,1,1,'native.edit.private.old')).fetchone() is None
+assert aged(a,13,100)==[(0,81,300)]
+assert a.execute('SELECT is_deleted FROM messages WHERE peer_kind=0 AND message_id=302').fetchone()==(1,)
+a.rollback()
+assert a.execute(private_sql(block('ageRetentionLookupSQL')),(0,81,1,1,'native.edit.private.old')).fetchone() is None
+assert a.execute('SELECT is_deleted FROM messages WHERE peer_kind=0 AND message_id=300').fetchone()==(1,)
+a.execute('BEGIN IMMEDIATE')
+assert aged(a,11,100)==[(0,81,1)]
+assert aged(a,13,100)==[(0,81,300)]
+a.commit()
+assert a.execute('SELECT is_deleted FROM messages WHERE peer_kind=3 AND message_id=300').fetchone()==(1,)
+assert a.execute('PRAGMA foreign_key_check').fetchall()==[]
+a.execute('DELETE FROM messages WHERE peer_kind=0 AND peer_id=81 AND message_id=1')
+assert a.execute(private_sql(block('ageRetentionLookupSQL')),(0,81,1,1,'native.edit.private.old')).fetchone() is None
+print('Goldgram age retention 1.2: independent private/public modes, exact cutoff, mixed age, private replay receipts and rollback OK')

@@ -280,7 +280,7 @@ store_source = (Path(__file__).parent / "GoldgramHistoryStore.swift").read_text(
 age = store_source.split("    private static func runAgeAutoclearIfDue(",1)[1].split("    @objc(runJournalAutoclearIfDueForAccount:)",1)[0]
 assert "UIApplication.shared.applicationState == .active" in age
 assert "ageMaintenanceAvailable" in age and "isSelected(id)" in age
-assert "ageInFlight" in age and "clock - $0 >= 300" in age
+assert "ageInFlight" in age and "clock >= $0" in age and "ageIdleDelay" in age and "ageBacklogDelay" in age
 assert "purgeAgedJournal(" in age and "postJournalPurge(" not in age
 assert "GoldgramArchivePurged" not in age and "journalPurge" in age
 assert "GoldgramSQLiteLease.current?.cancelled != true" in age
@@ -304,3 +304,22 @@ assert store_source.count("try GoldgramHistoryStore.ageExpiredEvent(") == 2
 assert "postJournalPurge(" not in age and "GoldgramArchivePurged" not in age
 assert "Снимки Postbox и базовые оригиналы не очищаются." in cleanup
 print("Goldgram age retention 1.1: exact replay gate before native/bridge mutations; no unverified Postbox purge")
+
+
+# #402: private scope and adaptive bounded catch-up; selection remains explicit.
+assert "ageCategories = [1,3,11,13]" in store_source
+assert "ageBatchLimit = 24" in store_source and "ageBacklogDelay: TimeInterval = 15" in store_source
+assert "ageIdleDelay: TimeInterval = 300" in store_source
+assert "privateOnly ? 1 : 0" in purge and "agePrivateSQL(ageRetentionRememberSQL)" in purge
+assert "agePrivateSQL(schemaAgeExpiredKeys)" in store_source
+assert "category % 10" in age and "count < GoldgramHistoryStore.ageBatchLimit" in age
+assert "ageNextAttempt[key] == ticket" in age
+assert "Возрастная автоочистка · личные" in cleanup
+assert "indexPath.section == 2 ? 10 : 0" in cleanup
+assert "Выделить всё" in native and "Снять выделение" in native
+assert "ownMessagesMode ? 50" in native and "page + 1 >= self.fastPeerPageLimit" in native
+assert "private let maxResults = GoldgramOwnBatchPolicy.selectionLimit" in native
+assert "ownSelectAllButton.isEnabled = canSelect" in native
+assert "ownSelection = Set(order.prefix(GoldgramOwnBatchPolicy.selectionLimit)" in own
+assert "func clearOwnSelection()" in own
+print("Goldgram #402: scoped private retention, adaptive bounded catch-up and 5000 own-result bulk selection wiring OK")

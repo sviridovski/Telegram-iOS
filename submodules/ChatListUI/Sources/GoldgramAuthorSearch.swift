@@ -2901,6 +2901,8 @@ private enum GoldgramOwnBatchPolicy {
 private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearchBarDelegate {
     private let ownMessagesMode: Bool
     private var ownSelection = Set<EngineMessage.Id>()
+    private let ownSelectAllButton = UIButton(type: .system)
+    private let ownClearSelectionButton = UIButton(type: .system)
     private let ownScope = UISegmentedControl(items: ["Все", "Личные", "Группы", "Каналы"])
     private let ownCheck = MetaDisposable()
     private var ownTimeout: DispatchWorkItem?
@@ -3030,7 +3032,8 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
     private var jumping = false
     private var returnOffset: CGPoint?
     private var needsReload = false
-    private let maxResults = 5000
+    private let maxResults = GoldgramOwnBatchPolicy.selectionLimit
+    private var fastPeerPageLimit: Int { ownMessagesMode ? 50 : (queryTerms.count > 1 ? 3 : 10) }
 
     init(context: AccountContext, chatId: EnginePeer.Id?, initialAuthorId: EnginePeer.Id? = nil,
          initialAuthorName: String? = nil,intelligenceChannel:EnginePeer? = nil,channelOptions:GoldgramChannelOptions? = nil,comparisonChannels:[EnginePeer] = [],ownMessagesMode: Bool = false) {
@@ -3132,9 +3135,21 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             ownScope.addTarget(self, action: #selector(filterChanged), for: .valueChanged)
             ownScope.accessibilityLabel = "Тип диалога"
             input.placeholder = "Текст (необязательно)"
-            note.text = "Только сообщения с подтверждённым автором — вашим аккаунтом. Группы включают доступные обсуждения. Нажмите на строки для выбора; «Все» выбирает загруженные совпадения. Поиск ограничен доступными диалогами и индексом Telegram. Удаление необратимо; результат штатной очереди не является подтверждением сервера."
+            note.text = "Только свои подтверждённые сообщения. Выделить всё выбирает до 5000 загруженных совпадений; дождитесь завершения поиска. Группы включают доступные обсуждения. Выдача зависит от индекса Telegram. Удаление необратимо; очередь не подтверждает серверное удаление."
+            ownSelectAllButton.setTitle("Выделить всё", for: .normal)
+            ownSelectAllButton.addTarget(self, action: #selector(selectAllOwn), for: .touchUpInside)
+            ownClearSelectionButton.setTitle("Снять выделение", for: .normal)
+            ownClearSelectionButton.addTarget(self, action: #selector(clearOwnSelection), for: .touchUpInside)
+            let selectionRow = UIStackView(arrangedSubviews: [ownSelectAllButton, ownClearSelectionButton])
+            selectionRow.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
+            selectionRow.distribution = .fillEqually; selectionRow.spacing = 8
+            for button in [ownSelectAllButton, ownClearSelectionButton] {
+                button.backgroundColor = .secondarySystemGroupedBackground; button.layer.cornerRadius = 12
+                button.titleLabel?.adjustsFontForContentSizeCategory = true
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            }
             info.text = "Выберите фильтры и начните поиск."
-            controls = [input,ownScope,dialogButton,period,dateButton,mediaButton,sort,actions,reset,deepProgressLabel,deepProgress,stopButton,note,info]
+            controls = [input,ownScope,dialogButton,period,dateButton,mediaButton,sort,actions,reset,deepProgressLabel,deepProgress,stopButton,note,info,selectionRow]
             refreshOwnButtons()
         } else if let intelligenceChannel {
             let channel = UILabel(); channel.numberOfLines = 0; channel.font = .preferredFont(forTextStyle:.headline)
@@ -3716,7 +3731,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
                       self.running[peer] === disposable, self.peerPages[peer] == page else { return }
                 self.peerPages.removeValue(forKey: peer)
                 self.collect(result.messages.map { EngineMessage($0) }, token: token)
-                if result.completed || page + 1 >= (self.queryTerms.count > 1 ? 3 : 10) || state == nextState || self.remoteRows.count >= self.maxResults {
+                if result.completed || page + 1 >= self.fastPeerPageLimit || state == nextState || self.remoteRows.count >= self.maxResults {
                     if !result.completed { self.partial = true }
                     self.running.removeValue(forKey: peer)?.dispose()
                     self.checked += 1; self.pump(token)
@@ -3907,7 +3922,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         }.joined(separator:"\n")
         info.text = "\(text)\n" + counts + progress + warning + network + (perChannel.isEmpty ? "" : "\n"+perChannel)
         if ownMessagesMode {
-            info.text = (info.text ?? "") + "\nВыбрано: \(ownSelection.count)" + (ownOutcome.isEmpty ? "" : "\n" + ownOutcome)
+            info.text = (info.text ?? "") + "\nВыбрано: \(ownSelection.count) из \(order.count) · лимит 5000" + (ownOutcome.isEmpty ? "" : "\n" + ownOutcome)
             refreshOwnButtons()
         }
         stopButton.isEnabled = semanticBusy || remoteBusy || localBusy || localMore || (deepStarted && deepQueue.remaining > 0 && deepPrepared)
@@ -4081,13 +4096,18 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
     private func refreshOwnButtons() {
         guard ownMessagesMode else { return }
         tableView.tableHeaderView?.isUserInteractionEnabled = !ownDeleting
+        let canSelect = accountOK && !ownDeleting && !remoteBusy && !deepRunning
+        ownSelectAllButton.isEnabled = canSelect && !order.isEmpty && ownSelection.count < order.count
+        ownSelectAllButton.setTitle("Выделить всё (\(order.count))", for: .normal)
+        ownClearSelectionButton.isEnabled = canSelect && !ownSelection.isEmpty
         if ownDeleting {
             let stop = UIBarButtonItem(title: "Стоп", style: .plain, target: self, action: #selector(cancelOwnDeletion))
             stop.isEnabled = !ownCancelled
             navigationItem.rightBarButtonItems = [stop]
         } else {
-            let all = UIBarButtonItem(title: ownSelection.count < order.count ? "Все" : "Снять", style: .plain, target: self, action: #selector(selectAllOwn))
-            all.isEnabled = accountOK && !order.isEmpty
+            let all = UIBarButtonItem(title: "Все", style: .plain, target: self, action: #selector(selectAllOwn))
+            all.accessibilityLabel = "Выделить все загруженные сообщения"
+            all.isEnabled = ownSelectAllButton.isEnabled
             let remove = UIBarButtonItem(title: "Удалить", style: .plain, target: self, action: #selector(chooseOwnDeletion))
             remove.tintColor = .systemRed
             remove.isEnabled = accountOK && !ownSelection.isEmpty && !remoteBusy && !deepRunning
@@ -4101,13 +4121,16 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         tableView.reloadData(); updateStatus()
     }
     @objc private func selectAllOwn() {
-        guard ownScreenActive, !ownDeleting else { return }
-        if ownSelection.count < order.count {
-            ownSelection = Set(order.prefix(GoldgramOwnBatchPolicy.selectionLimit).filter { id in
-                guard let message = remoteRows[id] else { return false }
-                return eligibleOwnMessage(message)
-            })
-        } else { ownSelection.removeAll() }
+        guard ownScreenActive, !ownDeleting, !remoteBusy, !deepRunning else { return }
+        ownSelection = Set(order.prefix(GoldgramOwnBatchPolicy.selectionLimit).filter { id in
+            guard let message = remoteRows[id] else { return false }
+            return eligibleOwnMessage(message)
+        })
+        tableView.reloadData(); updateStatus()
+    }
+    @objc private func clearOwnSelection() {
+        guard ownScreenActive, !ownDeleting, !remoteBusy, !deepRunning else { return }
+        ownSelection.removeAll()
         tableView.reloadData(); updateStatus()
     }
     @objc private func chooseOwnDeletion() {

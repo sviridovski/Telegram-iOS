@@ -2099,19 +2099,20 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         private var accountOK: Bool {
             GoldgramArchiveReader.activeAccountId()?.int64Value == account.int64Value
         }
-        override func numberOfSections(in tableView: UITableView) -> Int { 5 }
+        override func numberOfSections(in tableView: UITableView) -> Int { 6 }
         override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-            (1...3).contains(section) ? 2 : 1
+            (1...4).contains(section) ? 2 : 1
         }
         override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-            ["Безопасность", "Возрастная автоочистка", "Ручная очистка", "Прежние таймеры", "Полная очистка"][section]
+            ["Безопасность", "Возрастная автоочистка · группы и каналы", "Возрастная автоочистка · личные", "Ручная очистка", "Прежние таймеры", "Полная очистка"][section]
         }
         override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
             switch section {
             case 0: return accountOK ? "Только локальный журнал Swiftgram. Collector iPhone 8 и сообщения Telegram не затрагиваются." : "Аккаунт изменён. Вернитесь назад и откройте раздел снова."
-            case 1: return "По возрасту события в локальном журнале. Личные, свежие, смешанные по возрасту и неоднозначные записи сохраняются. Снимки Postbox и базовые оригиналы не очищаются. Повтор с сохранённым точным ключом не возвращает запись; другие или неоднозначные события могут появиться снова."
-            case 2: return "Удаляются все записи выбранной категории, включая свежие и личные. Требуется подтверждение."
-            case 3: return "Прежний режим: полная очистка категории по интервалу, а не по возрасту записи. Включать только осознанно."
+            case 1: return "Возраст считается с момента события в журнале, не с даты отправки. Личные чаты не затрагиваются. Свежие, смешанные и неоднозначные записи сохраняются. Снимки Postbox и базовые оригиналы не очищаются."
+            case 2: return "Отдельные сроки только для личных чатов. По умолчанию выключены. Свежие и неоднозначные записи сохраняются."
+            case 3: return "Удаляются все записи выбранной категории, включая свежие и личные. Требуется подтверждение."
+            case 4: return "Прежний режим: полная очистка категории по интервалу, включая личные и свежие. Отключает обе возрастные настройки этой категории."
             default: return "Необратимое удаление всего локального архива текущего аккаунта."
             }
         }
@@ -2122,8 +2123,8 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
             cell.textLabel?.numberOfLines = 0
             cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
             cell.backgroundColor = .secondarySystemGroupedBackground
-            let category = indexPath.row == 0 ? 1 : 3
-            let name = category == 1 ? "Изменённые" : "Удалённые"
+            let category = (indexPath.row == 0 ? 1 : 3) + (indexPath.section == 2 ? 10 : 0)
+            let name = category % 10 == 1 ? "Изменённые" : "Удалённые"
             let section = indexPath.section
             let symbol: String
             let color: UIColor
@@ -2131,16 +2132,16 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
             case 0:
                 cell.textLabel?.text = accountOK ? "Локальный архив" : "Аккаунт изменён"
                 symbol = "shield.checkered"; color = .systemGreen
-            case 1:
+            case 1, 2:
                 cell.textLabel?.text = name
                 if accountOK {
                     cell.detailTextLabel?.text = GoldgramArchiveScreen.ageLabel(GoldgramArchiveReader.ageRetention(forAccount: account, category: category))
                 }
                 symbol = "hourglass"; color = .systemOrange
-            case 2:
+            case 3:
                 cell.textLabel?.text = name
                 symbol = category == 1 ? "square.and.pencil" : "trash"; color = .systemRed
-            case 3:
+            case 4:
                 cell.textLabel?.text = name
                 if accountOK {
                     cell.detailTextLabel?.text = GoldgramArchiveScreen.retentionLabel(GoldgramArchiveReader.journalRetention(forAccount: account, category: category))
@@ -2152,7 +2153,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
             }
             cell.imageView?.image = UIImage(systemName: symbol)
             cell.imageView?.tintColor = color
-            cell.textLabel?.textColor = section == 2 || section == 4 ? .systemRed : .label
+            cell.textLabel?.textColor = section == 3 || section == 5 ? .systemRed : .label
             let enabled = accountOK && section != 0
             cell.selectionStyle = enabled ? .default : .none
             cell.accessoryType = enabled ? .disclosureIndicator : .none
@@ -2162,12 +2163,12 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
             tableView.deselectRow(at: indexPath, animated: true)
             guard accountOK, presentedViewController == nil else { tableView.reloadData(); return }
-            let category = indexPath.row == 0 ? 1 : 3
+            let category = (indexPath.row == 0 ? 1 : 3) + (indexPath.section == 2 ? 10 : 0)
             switch indexPath.section {
-            case 1: GoldgramArchiveScreen.presentRetentionPicker(from: self, account: account, category: category, ageBased: true)
-            case 2: GoldgramArchiveScreen.confirmClearJournal(from: self, account: account, category: category)
-            case 3: GoldgramArchiveScreen.presentRetentionPicker(from: self, account: account, category: category)
-            case 4: GoldgramArchiveScreen.presentClearAllHistory(from: self, account: account)
+            case 1, 2: GoldgramArchiveScreen.presentRetentionPicker(from: self, account: account, category: category, ageBased: true)
+            case 3: GoldgramArchiveScreen.confirmClearJournal(from: self, account: account, category: category)
+            case 4: GoldgramArchiveScreen.presentRetentionPicker(from: self, account: account, category: category)
+            case 5: GoldgramArchiveScreen.presentClearAllHistory(from: self, account: account)
             default: break
             }
         }
@@ -2185,7 +2186,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         init(account: NSNumber, category: Int, ageBased: Bool = false) {
             self.account = account; self.category = category; self.ageBased = ageBased
             super.init(style: .insetGrouped)
-            title = category == 1 ? "Изменённые" : "Удалённые"
+            title = (category >= 10 ? "Личные · " : "") + (category % 10 == 1 ? "Изменённые" : "Удалённые")
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
         override func viewDidLoad() {
@@ -2198,7 +2199,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { choices.count }
         override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { ageBased ? "Удалять записи старше" : "Прежний режим полной очистки" }
         override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-            ageBased ? "Личные и свежие записи сохраняются. Обработка журнала постепенно, при открытом приложении, не чаще одного прохода в 5 минут. Снимки Postbox не удаляются." : "По истечении интервала удаляются ВСЕ записи этой категории, включая свежие и личные. Очистка выполняется, когда Swiftgram может работать. Это не возрастная очистка."
+            ageBased ? "Обработка старого журнала пакетами до 24 записей каждые 15 секунд при открытом приложении и доступном хранилище; при отсутствии старых записей — раз в 5 минут. Возраст события, не отправки. Снимки Postbox не удаляются." : "По истечении интервала удаляются ВСЕ записи этой категории, включая свежие и личные. Очистка выполняется, когда Swiftgram может работать. Это не возрастная очистка."
         }
         override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
             let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
@@ -2215,8 +2216,8 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
             guard value != currentHours else { return }
             if value == 0 { apply(value); return }
             let message = ageBased
-                ? "Удалять старые записи журнала (старше \(value) ч). Свежие и личные записи сохраняются. Если включён прежний таймер этой категории, он будет отключён. Первый проход возможен сразу."
-                : "Каждые \(GoldgramArchiveScreen.retentionLabel(value)) будут удаляться все записи выбранной категории, включая свежие и личные. Возрастная очистка этой категории будет отключена."
+                ? "Удалять записи журнала старше \(value) ч только из \(category >= 10 ? "личных чатов" : "групп и каналов"). Свежие записи сохраняются. Прежний таймер этой категории будет отключён. Первый проход возможен сразу."
+                : "Каждые \(GoldgramArchiveScreen.retentionLabel(value)) будут удаляться все записи выбранной категории, включая свежие и личные. Обе возрастные настройки этой категории будут отключены."
             let alert = UIAlertController(title: ageBased ? "Включить возрастную очистку?" : "Включить полную очистку?", message: message, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
             alert.addAction(UIAlertAction(title: "Включить", style: .destructive) { [weak self] _ in self?.apply(value) })
