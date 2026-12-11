@@ -75,8 +75,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Two independent preflight lanes on the existing three-core runner.
-          # Explicit waits collect both exit statuses; no failure may reach Bazel.
+          # Three independent preflight lanes on the existing three-core runner.
+          # Explicit waits collect all exit statuses; no failure may reach Bazel.
           (
             set -euo pipefail
             swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramPlugins.swift
@@ -113,6 +113,10 @@ jobs:
             python3 build-system/gold-next/test_discussion_priority_policy.py
             python3 build-system/gold-next/test_difference_original_capture.py
             python3 build-system/gold-next/test_deletion_reconciliation.py
+          ) >"$RUNNER_TEMP/goldgram-preflight-native.log" 2>&1 &
+          native_pid=$!
+          (
+            set -euo pipefail
             python3 build-system/gold-next/run_deletion_scan_lifecycle.py --require-swift
             python3 build-system/gold-next/test_background_refresh_ci.py
             python3 build-system/gold-next/test_background_run_diagnostics.py
@@ -130,20 +134,25 @@ jobs:
             swiftc submodules/TelegramCore/Sources/State/GoldgramEventPolicy.swift build-system/gold-next/test_native_event_policy.swift -o "$RUNNER_TEMP/goldgram-event-policy-test"
             "$RUNNER_TEMP/goldgram-event-policy-test"
             xcrun swiftc -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios15.0 build-system/gold-next/GoldgramHistoryStore.swift
-          ) >"$RUNNER_TEMP/goldgram-preflight-native.log" 2>&1 &
-          native_pid=$!
+          ) >"$RUNNER_TEMP/goldgram-preflight-lifecycle.log" 2>&1 &
+          lifecycle_pid=$!
           ai_status=0
           native_status=0
+          lifecycle_status=0
           wait "$ai_pid" || ai_status=$?
           wait "$native_pid" || native_status=$?
+          wait "$lifecycle_pid" || lifecycle_status=$?
           echo '::group::AI and plugin preflight'
           cat "$RUNNER_TEMP/goldgram-preflight-ai.log"
           echo '::endgroup::'
           echo '::group::Native and SQLite preflight'
           cat "$RUNNER_TEMP/goldgram-preflight-native.log"
           echo '::endgroup::'
-          if (( ai_status != 0 || native_status != 0 )); then
-            echo "::error::Preflight failed (AI=$ai_status native=$native_status)"
+          echo '::group::Lifecycle and real SQLite preflight'
+          cat "$RUNNER_TEMP/goldgram-preflight-lifecycle.log"
+          echo '::endgroup::'
+          if (( ai_status != 0 || native_status != 0 || lifecycle_status != 0 )); then
+            echo "::error::Preflight failed (AI=$ai_status native=$native_status lifecycle=$lifecycle_status)"
             exit 1
           fi
 

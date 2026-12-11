@@ -59,23 +59,27 @@ let suite = "GoldgramLayoutTest-" + UUID().uuidString
 let defaults = UserDefaults(suiteName: suite)!
 defer { defaults.removePersistentDomain(forName: suite) }
 var layout = GoldgramLayoutPreferences.load(defaults)
-precondition(!layout.customDashboard && layout.visibleDashboard.count == 17 && layout.visibleMenu == [100])
+precondition(!layout.customDashboard && layout.visibleDashboard.count == 18 && layout.visibleMenu == [100])
 var oldLayout = layout
-oldLayout.dashboardOrder.removeAll { $0 == 33 || $0 == 34 || $0 == 35 || $0 == 36 }
+oldLayout.dashboardOrder.removeAll { $0 == 33 || $0 == 34 || $0 == 35 || $0 == 36 || $0 == 37 }
 oldLayout.normalize()
 precondition(!oldLayout.customDashboard && oldLayout.dashboardOrder[3] == 33 && oldLayout.dashboardOrder[4] == 34)
 var v266 = layout
-v266.dashboardOrder.removeAll { $0 == 34 || $0 == 35 || $0 == 36 }
+v266.dashboardOrder.removeAll { $0 == 34 || $0 == 35 || $0 == 36 || $0 == 37 }
 v266.normalize()
 precondition(!v266.customDashboard && v266.dashboardOrder[4] == 34)
 var v305 = layout
-v305.dashboardOrder.removeAll { $0 == 35 || $0 == 36 }
+v305.dashboardOrder.removeAll { $0 == 35 || $0 == 36 || $0 == 37 }
 v305.normalize()
 precondition(!v305.customDashboard && v305.dashboardOrder[5] == 35)
 var v396 = layout
-v396.dashboardOrder.removeAll { $0 == 36 }
+v396.dashboardOrder.removeAll { $0 == 36 || $0 == 37 }
 v396.normalize()
 precondition(!v396.customDashboard && v396.dashboardOrder[6] == 36)
+var v397 = layout
+v397.dashboardOrder.removeAll { $0 == 37 }
+v397.normalize()
+precondition(!v397.customDashboard && v397.dashboardOrder[7] == 37)
 layout.dashboardOrder = [31, 31, 999, 29]
 layout.dashboardHidden = [20, 999, 20]
 layout.dashboardPinned = [31, 20, 999]
@@ -83,14 +87,14 @@ layout.menuOrder = [103, 100, 100, 888]
 layout.menuHidden = [101, 102]
 layout.save(defaults)
 let loaded = GoldgramLayoutPreferences.load(defaults)
-precondition(loaded.dashboardOrder.count == 17 && loaded.dashboardOrder.prefix(2).elementsEqual([31,29]))
+precondition(loaded.dashboardOrder.count == 18 && loaded.dashboardOrder.prefix(2).elementsEqual([31,29]))
 precondition(loaded.dashboardHidden == [20] && loaded.dashboardPinned == [31])
 precondition(!loaded.visibleDashboard.contains(20) && loaded.visibleMenu == [103,100])
 precondition(loaded.customDashboard)
 GoldgramLayoutPreferences().save(defaults)
 precondition(!GoldgramLayoutPreferences.load(defaults).customDashboard)
 defaults.set(Data("broken".utf8), forKey: GoldgramLayoutPreferences.key)
-precondition(GoldgramLayoutPreferences.load(defaults).visibleDashboard.count == 17)
+precondition(GoldgramLayoutPreferences.load(defaults).visibleDashboard.count == 18)
 print("Goldgram #260 dashboard and menu preferences: defaults, ordering, hide/pin, roundtrip, corruption fallback OK")
 }
 runLayoutChecks()
@@ -202,3 +206,49 @@ assert 'remove old root cleanup row' in mx_source
 assert '36: "Очистка архива"' in native
 assert 'включая свежие и личные' in archive_source
 print("Goldgram cleanup tile: stable layout ID, legacy full-clear warning and routing guards OK")
+
+
+# Compile the production bounded batch policy and assert native safety gates.
+own_policy = native.split("// BEGIN GOLDGRAM_OWN_BATCH_POLICY_V1\n", 1)[1].split("// END GOLDGRAM_OWN_BATCH_POLICY_V1", 1)[0]
+own_checks = r'''
+private func runOwnChecks() {
+    let ids = Array(0..<63) + [2, 4, 62]
+    let batches = GoldgramOwnBatchPolicy.batches(ids, peer: { $0 % 2 })
+    precondition(batches.count == 4)
+    precondition(batches.allSatisfy { !$0.isEmpty && $0.count <= 20 })
+    precondition(batches.allSatisfy { group in group.allSatisfy { $0 % 2 == group[0] % 2 } })
+    precondition(Set(batches.flatMap { $0 }) == Set(0..<63))
+    precondition(batches.flatMap { $0 }.count == 63)
+    precondition(GoldgramOwnBatchPolicy.batches([Int](), peer: { $0 }).isEmpty)
+    precondition(GoldgramOwnBatchPolicy.batches(Array(0..<5100), peer: { _ in 1 }).flatMap { $0 }.count == 5000)
+    print("Goldgram own message batch policy: exact dedup, homogeneous peer, cap and empty input OK")
+}
+runOwnChecks()
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp) / "main.swift"
+    source.write_text("import Foundation\n" + own_policy + own_checks)
+    binary = Path(tmp) / "test"
+    subprocess.run(["swiftc", str(source), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+own = native.split("    // Own Messages uses ordinary Telegram history", 1)[1].split("    private func cancelIntelligenceCheck()", 1)[0]
+assert 'message.author?.id == context.account.peerId' in own
+assert 'GoldgramMediaEntry.eligible(message)' in own and 'autoRemoveAttributes(message).isEmpty' in own
+assert 'message.id == id' in own and 'Messages.Messages(ids: Set(batch))' in own
+assert 'actions.options.contains(.deleteGlobally)' in own and 'actions.options.contains(.deleteLocally)' in own
+assert '!ownRevoke && peer.namespace == Namespaces.Peer.CloudChannel' in own
+assert 'self.ownRevoke || peer.namespace != Namespaces.Peer.CloudChannel' in own
+assert 'deleteAllInGroup: false' in own and own.count('deleteMessagesInteractively(') == 1
+assert 'clearHistoryInteractively(' not in own and 'deleteAllMessagesWithAuthor(' not in own
+assert 'Set(ids) == self.ownSelection' in own
+assert 'self.ownBatchSerial == serial' in own and 'ownScreenActive' in own
+assert 'Серверное удаление не подтверждено' in own
+assert 'requestedAuthor = ownMessagesMode ? context.account.peerId' in native
+assert 'let wantsArchive = !ownMessagesMode' in native
+assert 'if ownMessagesMode && (!eligibleOwnMessage(message)' in native
+assert 'identifier:37 compact:NO' in mx_source and 'presentOwnMessagesFromController:' in mx_source
+assert '37: "Мои сообщения"' in native
+print("Goldgram Own Messages: scoped native search, revalidated author, explicit mode, batch and cancellation guards OK")
+
+assert 'ownTimeout?.cancel()' in own and 'armOwnTimeout(token, serial: serial' in own
+assert 'if self.ownMessagesMode && !self.matchesOwnPeer(peer)' in native

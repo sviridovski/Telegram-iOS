@@ -11,11 +11,12 @@ import AccountContext
 import Display
 import TinyThumbnail
 import QuickLook
+import ChatInterfaceState
 
 
 // BEGIN GOLDGRAM_LAYOUT_MODEL_V1
 private struct GoldgramLayoutPreferences: Codable, Equatable {
-    static let dashboardIDs = [29, 30, 31, 33, 34, 35, 36, 0, 20, 24, 27, 28, 25, 21, 22, 4, 23]
+    static let dashboardIDs = [29, 30, 31, 33, 34, 35, 36, 37, 0, 20, 24, 27, 28, 25, 21, 22, 4, 23]
     static let menuIDs = [100, 101, 102, 103]
     static let key = "Goldgram.LayoutPreferences.v1"
     var dashboardOrder = Self.dashboardIDs
@@ -30,11 +31,12 @@ private struct GoldgramLayoutPreferences: Codable, Equatable {
     }
 
     mutating func normalize() {
-        let oldDefault = Self.dashboardIDs.filter { $0 != 33 && $0 != 34 && $0 != 35 && $0 != 36 }
-        let previousDefault = Self.dashboardIDs.filter { $0 != 34 && $0 != 35 && $0 != 36 }
-        let pluginsDefault = Self.dashboardIDs.filter { $0 != 35 && $0 != 36 }
-        let intelligenceDefault = Self.dashboardIDs.filter { $0 != 36 }
-        if dashboardOrder == oldDefault || dashboardOrder == previousDefault || dashboardOrder == pluginsDefault || dashboardOrder == intelligenceDefault { dashboardOrder = Self.dashboardIDs }
+        let oldDefault = Self.dashboardIDs.filter { $0 != 33 && $0 != 34 && $0 != 35 && $0 != 36 && $0 != 37 }
+        let previousDefault = Self.dashboardIDs.filter { $0 != 34 && $0 != 35 && $0 != 36 && $0 != 37 }
+        let pluginsDefault = Self.dashboardIDs.filter { $0 != 35 && $0 != 36 && $0 != 37 }
+        let intelligenceDefault = Self.dashboardIDs.filter { $0 != 36 && $0 != 37 }
+        let cleanupDefault = Self.dashboardIDs.filter { $0 != 37 }
+        if dashboardOrder == oldDefault || dashboardOrder == previousDefault || dashboardOrder == pluginsDefault || dashboardOrder == intelligenceDefault || dashboardOrder == cleanupDefault { dashboardOrder = Self.dashboardIDs }
         dashboardOrder = Self.order(dashboardOrder, known: Self.dashboardIDs)
         dashboardHidden = dashboardOrder.filter { dashboardHidden.contains($0) }
         dashboardPinned = dashboardOrder.filter { dashboardPinned.contains($0) && !dashboardHidden.contains($0) }
@@ -72,7 +74,7 @@ private final class GoldgramLayoutScreen: UITableViewController {
     private var preferences: GoldgramLayoutPreferences
 
     private static let names: [Int: String] = [
-        29: "Расширенный поиск", 30: "Личное избранное", 31: "Карточки контактов", 33: "Единый медиацентр", 34: "Плагины", 35: "AI Intelligence", 36: "Очистка архива",
+        29: "Расширенный поиск", 30: "Личное избранное", 31: "Карточки контактов", 33: "Единый медиацентр", 34: "Плагины", 35: "AI Intelligence", 36: "Очистка архива", 37: "Мои сообщения",
         0: "Режим невидимки", 20: "Изменённые", 24: "Удалённые",
         27: "Личные сообщения", 28: "Группы и чаты", 25: "Каналы и комментарии",
         21: "Приватность", 22: "Медиа", 4: "Геопозиция", 23: "Другие функции",
@@ -256,6 +258,12 @@ public final class GoldgramAuthorSearchBridge: NSObject {
             guard let context else { return false }
             return GoldgramAuthorSearchBridge.isCurrentAccount(context)
         }), from: controller)
+    }
+
+    @objc(presentOwnMessagesFromController:)
+    public static func presentOwnMessagesFromController(_ controller: UIViewController) {
+        guard let context = primaryContext, isCurrentAccount(context) else { return }
+        presentPersonal(GoldgramUnifiedSearchScreen(context: context, chatId: nil, ownMessagesMode: true), from: controller)
     }
 
     @objc(presentLayoutFromController:)
@@ -2865,7 +2873,50 @@ private struct GoldgramDeepSearchQueue<Peer:Hashable, Cursor> {
 }
 // END GOLDGRAM_DEEP_SEARCH_V1
 
+// BEGIN GOLDGRAM_OWN_BATCH_POLICY_V1
+private enum GoldgramOwnBatchPolicy {
+    static let batchLimit = 20
+    static let selectionLimit = 5000
+    static func batches<ID: Hashable, Peer: Hashable>(_ ids: [ID], peer: (ID) -> Peer) -> [[ID]] {
+        var seen = Set<ID>()
+        var peers: [Peer] = []
+        var groups: [Peer: [ID]] = [:]
+        for id in ids.prefix(selectionLimit) where seen.insert(id).inserted {
+            let key = peer(id)
+            if groups[key] == nil { peers.append(key) }
+            groups[key, default: []].append(id)
+        }
+        var result: [[ID]] = []
+        for key in peers {
+            let values = groups[key] ?? []
+            for start in stride(from: 0, to: values.count, by: batchLimit) {
+                result.append(Array(values[start..<min(start + batchLimit, values.count)]))
+            }
+        }
+        return result
+    }
+}
+// END GOLDGRAM_OWN_BATCH_POLICY_V1
+
 private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearchBarDelegate {
+    private let ownMessagesMode: Bool
+    private var ownSelection = Set<EngineMessage.Id>()
+    private let ownScope = UISegmentedControl(items: ["Все", "Личные", "Группы", "Каналы"])
+    private let ownCheck = MetaDisposable()
+    private var ownTimeout: DispatchWorkItem?
+    private var ownRun = 0
+    private var ownBatchSerial = 0
+    private var ownDeleting = false
+    private var ownInFlight = false
+    private var ownCancelled = false
+    private var ownBatches: [[EngineMessage.Id]] = []
+    private var ownQueued = 0
+    private var ownSkipped = 0
+    private var ownUncertain = 0
+    private var ownTotal = 0
+    private var ownOutcome = ""
+    private var ownRevoke = false
+
     private let context: AccountContext
     private let intelligenceChannel:EnginePeer?
     private let comparisonChannels:[EnginePeer]
@@ -2982,11 +3033,12 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
     private let maxResults = 5000
 
     init(context: AccountContext, chatId: EnginePeer.Id?, initialAuthorId: EnginePeer.Id? = nil,
-         initialAuthorName: String? = nil,intelligenceChannel:EnginePeer? = nil,channelOptions:GoldgramChannelOptions? = nil,comparisonChannels:[EnginePeer] = []) {
+         initialAuthorName: String? = nil,intelligenceChannel:EnginePeer? = nil,channelOptions:GoldgramChannelOptions? = nil,comparisonChannels:[EnginePeer] = [],ownMessagesMode: Bool = false) {
+        self.ownMessagesMode = ownMessagesMode
         self.context = context; self.intelligenceChannel = intelligenceChannel; self.channelOptions = channelOptions; self.comparisonChannels = comparisonChannels
         self.autoStartPending = channelOptions != nil
-        self.personalAuthorId = initialAuthorId
-        self.personalAuthorName = initialAuthorName
+        self.personalAuthorId = ownMessagesMode ? context.account.peerId : initialAuthorId
+        self.personalAuthorName = ownMessagesMode ? "Я" : initialAuthorName
         self.chosenChat = chatId
         self.chosenChatName = intelligenceChannel?.compactDisplayTitle ?? (chatId == nil ? nil : "Текущий чат")
         super.init(style: .insetGrouped)
@@ -2994,7 +3046,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
     required init?(coder: NSCoder) { return nil }
     deinit {
         NotificationCenter.default.removeObserver(self)
-        dialogs.dispose(); global.dispose(); deepTask.dispose(); intelligenceCheck.dispose(); semanticWatch.dispose(); semanticBroker?.cancel()
+        dialogs.dispose(); global.dispose(); deepTask.dispose(); intelligenceCheck.dispose(); semanticWatch.dispose(); semanticBroker?.cancel(); ownCheck.dispose(); ownTimeout?.cancel()
         if let semanticLease { GoldgramAIQueryLease.release(String(accountId),semanticLease) }
         for task in running.values { task.dispose() }
     }
@@ -3004,7 +3056,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = intelligenceChannel == nil ? "Расширенный поиск 3.0" : (comparisonChannels.isEmpty ? "Тематический анализ" : "AI Compare")
+        title = ownMessagesMode ? "Мои сообщения" : (intelligenceChannel == nil ? "Расширенный поиск 3.0" : (comparisonChannels.isEmpty ? "Тематический анализ" : "AI Compare"))
         let ai = UIButton(type: .system)
         ai.setTitle("✦ AI-поиск", for: .normal)
         ai.titleLabel?.font = .preferredFont(forTextStyle: .headline)
@@ -3018,7 +3070,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
                                        target: self, action: #selector(openPersonalContacts))
         contacts.accessibilityLabel = "Личные карточки контактов"
         navigationItem.rightBarButtonItems = [favorites, contacts]
-        source.selectedSegmentIndex = intelligenceChannel == nil ? 2 : 0
+        source.selectedSegmentIndex = ownMessagesMode ? 0 : (intelligenceChannel == nil ? 2 : 0)
         period.selectedSegmentIndex = channelOptions?.period ?? (intelligenceChannel == nil ? 0 : 3)
         if let channelOptions {
             input.text = channelOptions.terms; morphology.isOn = channelOptions.morphology
@@ -3075,7 +3127,16 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         info.font = .preferredFont(forTextStyle: .footnote)
         info.text = "Введите текст или выберите автора, диалог либо период."
         let controls:[UIView]
-        if let intelligenceChannel {
+        if ownMessagesMode {
+            ownScope.selectedSegmentIndex = 0
+            ownScope.addTarget(self, action: #selector(filterChanged), for: .valueChanged)
+            ownScope.accessibilityLabel = "Тип диалога"
+            input.placeholder = "Текст (необязательно)"
+            note.text = "Только сообщения с подтверждённым автором — вашим аккаунтом. Группы включают доступные обсуждения. Нажмите на строки для выбора; «Все» выбирает загруженные совпадения. Поиск ограничен доступными диалогами и индексом Telegram. Удаление необратимо; результат штатной очереди не является подтверждением сервера."
+            info.text = "Выберите фильтры и начните поиск."
+            controls = [input,ownScope,dialogButton,period,dateButton,mediaButton,sort,actions,reset,deepProgressLabel,deepProgress,stopButton,note,info]
+            refreshOwnButtons()
+        } else if let intelligenceChannel {
             let channel = UILabel(); channel.numberOfLines = 0; channel.font = .preferredFont(forTextStyle:.headline)
             channel.text = comparisonChannels.isEmpty ? intelligenceChannel.compactDisplayTitle : comparisonChannels.map { $0.compactDisplayTitle }.joined(separator:" · ")
             input.placeholder = "Тема или слова через |"
@@ -3099,7 +3160,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         stack.axis = .vertical
         stack.spacing = 7
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for control in [source, period, event, sort] { control.heightAnchor.constraint(equalToConstant: 32).isActive = true }
+        for control in [source, period, event, sort, ownScope] { control.heightAnchor.constraint(equalToConstant: 32).isActive = true }
         input.heightAnchor.constraint(equalToConstant: 50).isActive = true
         for button in [authorButton, dialogButton, dateButton, mediaButton, presetsButton, reset] {
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
@@ -3117,6 +3178,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 110
         updateButtons(); refreshDeepUI()
+        if ownMessagesMode { refreshOwnButtons() }
         NotificationCenter.default.addObserver(self, selector: #selector(archiveChanged(_:)),
             name: Notification.Name("GoldgramArchiveChanged"), object: nil)
         NotificationCenter.default.addObserver(self,selector:#selector(pauseDeepForBackground),name:UIApplication.didEnterBackgroundNotification,object:nil)
@@ -3153,7 +3215,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if !accountOK { invalidate("Аккаунт изменён. Откройте поиск заново.") }
+        if !accountOK { cancelOwnDeletion(); invalidate("Аккаунт изменён. Откройте поиск заново.") }
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -3176,15 +3238,17 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         if semanticBusy { stopSearch() }
         if channelOptions != nil && remoteBusy { stopSearch() }
         if !handingOff && (isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true) {
+            cancelOwnDeletion()
             cancelWork()
         }
     }
-    @objc fileprivate func closeModal() { cancelWork(); dismiss(animated: true) }
+    @objc fileprivate func closeModal() { cancelOwnDeletion(); cancelWork(); dismiss(animated: true) }
     @objc private func archiveChanged(_ note: Notification) {
         guard note.userInfo?["journalPurge"] as? Bool == true,
               (note.object as? NSNumber)?.int64Value == accountId else { return }
         DispatchQueue.main.async { [weak self = self] in
-            self?.invalidate("Архив очищен. Повторите поиск.")
+            guard let self, !self.ownMessagesMode else { return }
+            self.invalidate("Архив очищен. Повторите поиск.")
         }
     }
 
@@ -3248,9 +3312,13 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         navigationController?.pushViewController(picker, animated: true)
     }
     @objc private func resetFilters() {
-        input.text = ""; morphology.isOn = false; author = nil; personalAuthorId = nil; personalAuthorName = nil
+        guard !ownDeleting else { return }
+        input.text = ""; morphology.isOn = false; author = nil
+        personalAuthorId = ownMessagesMode ? context.account.peerId : nil
+        personalAuthorName = ownMessagesMode ? "Я" : nil
         chosenChat = nil; chosenChatName = nil
-        source.selectedSegmentIndex = 2; event.selectedSegmentIndex = 0; period.selectedSegmentIndex = 0
+        ownScope.selectedSegmentIndex = 0
+        source.selectedSegmentIndex = ownMessagesMode ? 0 : 2; event.selectedSegmentIndex = 0; period.selectedSegmentIndex = 0
         customFrom = nil; customThrough = nil; mediaMode = 0; sort.selectedSegmentIndex = 0
         updateButtons(); filterChanged()
     }
@@ -3397,7 +3465,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         present(sheet, animated: true)
     }
 
-    @objc private func filterChanged() { invalidate("Фильтры изменены. Нажмите «Найти».") }
+    @objc private func filterChanged() { guard !ownDeleting else { return }; invalidate("Фильтры изменены. Нажмите «Найти».") }
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) { filterChanged() }
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { submit() }
 
@@ -3424,6 +3492,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         cancelWork()
         semanticMatches = nil; semanticChecked = 0; semanticEvaluated.removeAll()
         localRows.removeAll(); remoteRows.removeAll(); order.removeAll(); intelligenceIDs.removeAll(); updateIntelligenceButton()
+        if ownMessagesMode { ownSelection.removeAll(); ownOutcome = ""; refreshOwnButtons() }
         titles.removeAll(); allowed.removeAll(); localMore = false
         localStatus = ""; remoteStatus = ""; info.text = message
         refreshDeepUI(); tableView.reloadData(); view.setNeedsLayout()
@@ -3431,6 +3500,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
 
     @objc private func submit() { submitSearch(deep:false) }
     private func submitSearch(deep:Bool) {
+        guard !ownDeleting else { return }
         guard accountOK else { invalidate("Аккаунт изменён. Откройте поиск заново."); return }
         input.resignFirstResponder()
         invalidate("Поиск…")
@@ -3461,9 +3531,9 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         until = customThrough
         requestedMedia = mediaMode
         requestedOldest = sort.selectedSegmentIndex == 1
-        requestedAuthor = author?.id ?? personalAuthorId; requestedChat = chosenChat; requestedEvent = event.selectedSegmentIndex
-        let wantsTelegram = source.selectedSegmentIndex != 1
-        let wantsArchive = source.selectedSegmentIndex != 0
+        requestedAuthor = ownMessagesMode ? context.account.peerId : (author?.id ?? personalAuthorId); requestedChat = chosenChat; requestedEvent = event.selectedSegmentIndex
+        let wantsTelegram = ownMessagesMode || source.selectedSegmentIndex != 1
+        let wantsArchive = !ownMessagesMode && source.selectedSegmentIndex != 0
         if wantsTelegram && term.isEmpty && requestedAuthor == nil && requestedChat == nil && since == nil && requestedMedia == 0 {
             invalidate("Для Telegram задайте текст, автора, диалог или период. Для всех записей выберите «Архив»."); return
         }
@@ -3509,6 +3579,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             for item in a.items + b.items {
                 guard case let .chatList(id) = item.id, let peer = item.renderedPeer.peer,
                       GoldgramUnifiedIdentity.sources(id) != nil else { continue }
+                if self.ownMessagesMode && !self.matchesOwnPeer(peer) { continue }
                 if self.allowed.insert(id).inserted { self.pending.append(id); self.deepPeers.append(id) }
                 self.titles[id] = peer.compactDisplayTitle
             }
@@ -3527,6 +3598,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
                   since == nil || message.timestamp >= (since ?? 0),
                   until == nil || message.timestamp <= (until ?? Int32.max),
                   matchesMedia(message), queryTerms == [""] || !GoldgramSearchTerms.ranges(message.text,terms:queryTerms).isEmpty else { continue }
+            if ownMessagesMode && (!eligibleOwnMessage(message) || !matchesOwnScope(message)) { continue }
             if let channel = intelligenceChannel {
                 let scopedChannel = comparisonChannels.isEmpty ? channel : comparisonChannels.first(where:{ $0.id == message.id.peerId })
                 guard let channel = scopedChannel,message.id.peerId == channel.id,
@@ -3658,11 +3730,15 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         viewIfLoaded?.window != nil && UIApplication.shared.applicationState == .active
     }
     @objc private func pauseDeepForBackground() {
+        if ownMessagesMode {
+            cancelOwnDeletion()
+            if remoteBusy { stopSearch() }
+        }
         if deepRunning { pauseDeepSearch("Пауза: приложение в фоне") }
         if channelOptions != nil && (semanticBusy || remoteBusy) { stopSearch() }
     }
     @objc private func deepTileTapped() {
-        guard deepActive else { return }
+        guard !ownDeleting, deepActive else { return }
         if deepRunning { pauseDeepSearch("Пауза по запросу"); return }
         if deepCanContinue { startDeepSearch(); return }
         guard !remoteBusy else { return }
@@ -3671,6 +3747,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         submitSearch(deep:true)
     }
     @objc private func startDeepSearch() {
+        guard !ownDeleting else { return }
         guard deepCanContinue,deepActive,!semanticBusy else { return }
         if channelOptions != nil { semanticMatches = nil; semanticChecked = 0; semanticEvaluated.removeAll(); intelligenceIDs.removeAll(); updateIntelligenceButton() }
         if !deepStarted {
@@ -3812,6 +3889,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             if a.peerId.toInt64() != b.peerId.toInt64() { return a.peerId.toInt64() < b.peerId.toInt64() }
             return a.id > b.id
         }
+        if ownMessagesMode { ownSelection.formIntersection(Set(order)); refreshOwnButtons() }
         if handingOff { needsReload = true } else { tableView.reloadData() }
     }
     private func updateStatus() {
@@ -3828,6 +3906,10 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             return "Канал \(index+1) · \(peer.compactDisplayTitle): найдено \(found), проверено \(checked), прямых \(direct), выбрано \(selected)"
         }.joined(separator:"\n")
         info.text = "\(text)\n" + counts + progress + warning + network + (perChannel.isEmpty ? "" : "\n"+perChannel)
+        if ownMessagesMode {
+            info.text = (info.text ?? "") + "\nВыбрано: \(ownSelection.count)" + (ownOutcome.isEmpty ? "" : "\n" + ownOutcome)
+            refreshOwnButtons()
+        }
         stopButton.isEnabled = semanticBusy || remoteBusy || localBusy || localMore || (deepStarted && deepQueue.remaining > 0 && deepPrepared)
         refreshDeepUI()
         view.setNeedsLayout()
@@ -3882,7 +3964,7 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             for range in GoldgramSearchTerms.ranges(body,terms:queryTerms) {
                 attributed.addAttributes([.backgroundColor:UIColor.systemYellow.withAlphaComponent(0.55),.foregroundColor:UIColor.label],range:range)
             }
-            return resultCard(title:cell.textLabel?.text ?? "",body:attributed,selected:intelligenceIDs.contains(id))
+            return resultCard(title:cell.textLabel?.text ?? "",body:attributed,selected:ownMessagesMode ? ownSelection.contains(id) : intelligenceIDs.contains(id))
         } else if localMore && indexPath.row == order.count {
             cell.textLabel?.text = localBusy ? "Загрузка архива…" : "Загрузить ещё из архива"
         } else if deepCanContinue {
@@ -3902,20 +3984,21 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         NSLayoutConstraint.activate([card.topAnchor.constraint(equalTo:cell.contentView.topAnchor,constant:5),card.bottomAnchor.constraint(equalTo:cell.contentView.bottomAnchor,constant:-5),card.leadingAnchor.constraint(equalTo:cell.contentView.leadingAnchor,constant:4),card.trailingAnchor.constraint(equalTo:cell.contentView.trailingAnchor,constant:-4)])
         let heading = UILabel(); heading.text = title; heading.font = .preferredFont(forTextStyle:.headline); heading.numberOfLines = 2; heading.adjustsFontForContentSizeCategory = true
         let text = UILabel(); text.font = .preferredFont(forTextStyle:.subheadline); text.numberOfLines = 8; text.attributedText = body; text.adjustsFontForContentSizeCategory = true
-        let action = UILabel(); action.text = channelOptions != nil && semanticMatches == nil ? "Кандидат · смысл ещё не проверен" : intelligenceChannel != nil ? (selected ? "✓ Выбрано · Нажмите для отмены" : "Нажмите для выбора") : (selected ? "✓ Выбрано для AI · Открыть сообщение  ›" : "Открыть сообщение  ›"); action.font = .preferredFont(forTextStyle:.footnote); action.textColor = .systemOrange
+        let action = UILabel(); action.text = ownMessagesMode ? (selected ? "✓ Выбрано · Нажмите для отмены" : "Нажмите для выбора") : channelOptions != nil && semanticMatches == nil ? "Кандидат · смысл ещё не проверен" : intelligenceChannel != nil ? (selected ? "✓ Выбрано · Нажмите для отмены" : "Нажмите для выбора") : (selected ? "✓ Выбрано для AI · Открыть сообщение  ›" : "Открыть сообщение  ›"); action.font = .preferredFont(forTextStyle:.footnote); action.textColor = .systemOrange
         card.addArrangedSubview(heading); card.addArrangedSubview(text); card.addArrangedSubview(action)
         cell.accessibilityLabel = title+", "+body.string; cell.accessibilityTraits.insert(.button)
         return cell
     }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard accountOK else { return }
+        guard accountOK, !ownDeleting else { return }
         guard order.indices.contains(indexPath.row) else {
             if localMore && indexPath.row == order.count { fetchArchive(generation); updateStatus() }
             else if deepCanContinue { startDeepSearch() }
             return
         }
         let id = order[indexPath.row]
+        if ownMessagesMode { toggleOwnSelection(id); return }
         if intelligenceChannel != nil { toggleIntelligence(id); return }
         if remoteRows[id] != nil { jump(id) }
         else if let row = localRows[id] { showArchive(id, row: row) }
@@ -3927,6 +4010,15 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self = self] _ in
             guard let self, self.accountOK else { return UIMenu(children: []) }
             var actions: [UIMenuElement] = []
+            if self.ownMessagesMode {
+                guard !self.ownDeleting, self.remoteRows[id] != nil else { return UIMenu(children: []) }
+                actions.append(UIAction(title: self.ownSelection.contains(id) ? "Снять выбор" : "Выбрать", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.toggleOwnSelection(id) })
+                actions.append(UIAction(title: "Открыть сообщение", image: UIImage(systemName: "arrow.up.right")) { [weak self] _ in
+                    guard let self, !self.ownDeleting, let message = self.remoteRows[id], self.eligibleOwnMessage(message) else { return }
+                    self.jump(id)
+                })
+                return UIMenu(children: actions)
+            }
             if self.intelligenceIDs.contains(id) || id.peerId.namespace == Namespaces.Peer.CloudChannel {
                 let selected = self.intelligenceIDs.contains(id)
                 actions.append(UIAction(title:selected ? "Убрать из AI Intelligence" : "Выбрать для AI Intelligence",image:UIImage(systemName:selected ? "checkmark.circle.fill" : "sparkles")) { [weak self] _ in self?.toggleIntelligence(id) })
@@ -3954,6 +4046,194 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
             return UIMenu(children: actions)
         }
     }
+    // Own Messages uses ordinary Telegram history and native deletion eligibility.
+    // The local queue does not expose a server acknowledgement. Never label it as such.
+    private func eligibleOwnMessage(_ message: EngineMessage) -> Bool {
+        guard accountOK, message.author?.id == context.account.peerId,
+              message.id.namespace == Namespaces.Message.Cloud, message.id.id > 0,
+              GoldgramMediaEntry.eligible(message),
+              GoldgramMediaEntry.autoRemoveAttributes(message).isEmpty,
+              message._asMessage().minAutoremoveOrClearTimeout == nil,
+              message._asMessage().autoremoveAttribute == nil,
+              message._asMessage().activeEphemeralReplacementMessage == nil else { return false }
+        return true
+    }
+    private func matchesOwnScope(_ message: EngineMessage) -> Bool {
+        guard let peer = message.enginePeers[message.id.peerId] else { return false }
+        return matchesOwnPeer(peer)
+    }
+    private func matchesOwnPeer(_ peer: EnginePeer) -> Bool {
+        switch ownScope.selectedSegmentIndex {
+        case 0: return true
+        case 1: if case .user = peer { return true }
+        case 2:
+            if case .legacyGroup = peer { return true }
+            if case let .channel(channel) = peer, case .group = channel.info { return true }
+        case 3: if case let .channel(channel) = peer, case .broadcast = channel.info { return true }
+        default: break
+        }
+        return false
+    }
+    private var ownScreenActive: Bool {
+        ownMessagesMode && accountOK && navigationController?.topViewController === self &&
+            viewIfLoaded?.window != nil && UIApplication.shared.applicationState == .active
+    }
+    private func refreshOwnButtons() {
+        guard ownMessagesMode else { return }
+        tableView.tableHeaderView?.isUserInteractionEnabled = !ownDeleting
+        if ownDeleting {
+            let stop = UIBarButtonItem(title: "Стоп", style: .plain, target: self, action: #selector(cancelOwnDeletion))
+            stop.isEnabled = !ownCancelled
+            navigationItem.rightBarButtonItems = [stop]
+        } else {
+            let all = UIBarButtonItem(title: ownSelection.count < order.count ? "Все" : "Снять", style: .plain, target: self, action: #selector(selectAllOwn))
+            all.isEnabled = accountOK && !order.isEmpty
+            let remove = UIBarButtonItem(title: "Удалить", style: .plain, target: self, action: #selector(chooseOwnDeletion))
+            remove.tintColor = .systemRed
+            remove.isEnabled = accountOK && !ownSelection.isEmpty && !remoteBusy && !deepRunning
+            navigationItem.rightBarButtonItems = [remove, all]
+        }
+    }
+    private func toggleOwnSelection(_ id: EngineMessage.Id) {
+        guard ownScreenActive, !ownDeleting, let message = remoteRows[id], eligibleOwnMessage(message) else { return }
+        if ownSelection.contains(id) { ownSelection.remove(id) }
+        else { ownSelection.insert(id) }
+        tableView.reloadData(); updateStatus()
+    }
+    @objc private func selectAllOwn() {
+        guard ownScreenActive, !ownDeleting else { return }
+        if ownSelection.count < order.count {
+            ownSelection = Set(order.prefix(GoldgramOwnBatchPolicy.selectionLimit).filter { id in
+                guard let message = remoteRows[id] else { return false }
+                return eligibleOwnMessage(message)
+            })
+        } else { ownSelection.removeAll() }
+        tableView.reloadData(); updateStatus()
+    }
+    @objc private func chooseOwnDeletion() {
+        guard ownScreenActive, !ownDeleting, !remoteBusy, !deepRunning, !ownSelection.isEmpty else { return }
+        input.resignFirstResponder()
+        let ids = order.filter { ownSelection.contains($0) }
+        let sheet = UIAlertController(title: "Удаление своих сообщений", message: "Выбрано: \(ids.count). Доступность проверяется по штатным правам Telegram перед каждой группой. В каналах и супергруппах режим «только у меня» пропускается, чтобы не удалить у всех.", preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "Только у меня", style: .destructive) { [weak self] _ in self?.confirmOwnDeletion(ids, revoke: false) })
+        sheet.addAction(UIAlertAction(title: "У всех", style: .destructive) { [weak self] _ in self?.confirmOwnDeletion(ids, revoke: true) })
+        sheet.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItems?.first
+        present(sheet, animated: true)
+    }
+    private func confirmOwnDeletion(_ ids: [EngineMessage.Id], revoke: Bool) {
+        guard ownScreenActive, !ownDeleting, !ids.isEmpty, ids.count <= GoldgramOwnBatchPolicy.selectionLimit else { return }
+        let mode = revoke ? "У всех" : "Только у меня"
+        let alert = UIAlertController(title: mode, message: "Удалить \(ids.count) выбранных сообщений? Операция необратима. Недоступные записи будут пропущены. Остановка не отменяет уже переданные в очередь операции.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Удалить", style: .destructive) { [weak self] _ in
+            guard let self, self.ownScreenActive, !self.ownDeleting, !self.remoteBusy, !self.deepRunning,
+                  Set(ids) == self.ownSelection else { return }
+            self.cancelWork()
+            self.ownRun += 1
+            self.ownDeleting = true; self.ownCancelled = false; self.ownInFlight = false
+            self.ownQueued = 0; self.ownSkipped = 0; self.ownUncertain = 0; self.ownTotal = ids.count
+            self.ownRevoke = revoke
+            self.ownBatches = GoldgramOwnBatchPolicy.batches(ids, peer: { $0.peerId })
+            self.ownOutcome = "Проверка выбранных сообщений…"
+            self.updateStatus()
+            let token = self.ownRun
+            DispatchQueue.main.async { [weak self] in self?.nextOwnBatch(token) }
+        })
+        present(alert, animated: true)
+    }
+    private func ownBatchActive(_ token: Int) -> Bool {
+        ownDeleting && ownRun == token && !ownCancelled && ownScreenActive
+    }
+    private func nextOwnBatch(_ token: Int) {
+        guard ownDeleting, ownRun == token else { return }
+        guard ownBatchActive(token), !ownBatches.isEmpty else { finishOwnDeletion(token); return }
+        let batch = ownBatches.removeFirst()
+        ownBatchSerial += 1
+        let serial = ownBatchSerial
+        guard let peer = batch.first?.peerId, batch.allSatisfy({ $0.peerId == peer }),
+              batch.count <= GoldgramOwnBatchPolicy.batchLimit else { finishOwnDeletion(token); return }
+        if !ownRevoke && peer.namespace == Namespaces.Peer.CloudChannel {
+            ownSkipped += batch.count
+            continueOwnBatch(token); return
+        }
+        armOwnTimeout(token, serial: serial, uncertain: 0)
+        let query = context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Messages(ids: Set(batch))) |> take(1) |> deliverOnMainQueue
+        ownCheck.set(query.start(next: { [weak self] messages in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.ownBatchActive(token), self.ownBatchSerial == serial else { return }
+                let verified = batch.filter { id in
+                    guard let message = messages[id], message.id == id else { return false }
+                    return self.eligibleOwnMessage(message)
+                }
+                self.ownSkipped += batch.count - verified.count
+                guard !verified.isEmpty else { self.continueOwnBatch(token); return }
+                let eligibility = self.context.sharedContext.chatAvailableMessageActions(engine: self.context.engine, accountPeerId: self.context.account.peerId, messageIds: Set(verified), keepUpdated: false) |> take(1) |> deliverOnMainQueue
+                self.ownCheck.set(eligibility.start(next: { [weak self] actions in
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.ownBatchActive(token), self.ownBatchSerial == serial else { return }
+                        let allowed = self.ownRevoke ? actions.options.contains(.deleteGlobally) : actions.options.contains(.deleteLocally)
+                        guard allowed, self.ownRevoke || peer.namespace != Namespaces.Peer.CloudChannel else {
+                            self.ownSkipped += verified.count
+                            self.continueOwnBatch(token); return
+                        }
+                        self.ownInFlight = true
+                        self.armOwnTimeout(token, serial: serial, uncertain: verified.count)
+                        // No group expansion, no clearHistory, no silent mode promotion.
+                        let signal = self.context.engine.messages.deleteMessagesInteractively(messageIds: verified, type: self.ownRevoke ? .forEveryone : .forLocalPeer, deleteAllInGroup: false) |> deliverOnMainQueue
+                        let _ = signal.startStandalone(completed: { [weak self] in
+                            DispatchQueue.main.async { [weak self] in
+                                guard let self, self.ownDeleting, self.ownRun == token, self.ownBatchSerial == serial, self.ownInFlight else { return }
+                                self.ownInFlight = false
+                                self.ownQueued += verified.count
+                                for id in verified { self.remoteRows.removeValue(forKey: id); self.ownSelection.remove(id) }
+                                self.rebuild()
+                                self.continueOwnBatch(token)
+                            }
+                        })
+                    }
+                }))
+            }
+        }))
+    }
+    private func armOwnTimeout(_ token: Int, serial: Int, uncertain: Int) {
+        ownTimeout?.cancel()
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self, self.ownDeleting, self.ownRun == token, self.ownBatchSerial == serial else { return }
+            // No retry after an unknown local queue outcome.
+            if self.ownInFlight { self.ownUncertain += uncertain }
+            self.ownInFlight = false
+            self.finishOwnDeletion(token)
+        }
+        ownTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: timeout)
+    }
+    private func continueOwnBatch(_ token: Int) {
+        guard ownDeleting, ownRun == token else { return }
+        ownTimeout?.cancel(); ownTimeout = nil; ownCheck.set(nil)
+        ownBatchSerial += 1
+        ownOutcome = "Передано в очередь: \(ownQueued)/\(ownTotal) · Пропущено: \(ownSkipped)"
+        updateStatus()
+        DispatchQueue.main.async { [weak self] in self?.nextOwnBatch(token) }
+    }
+    @objc private func cancelOwnDeletion() {
+        guard ownDeleting else { return }
+        ownCancelled = true
+        if ownInFlight {
+            ownOutcome = "Остановка после текущей операции…"; updateStatus()
+        } else { finishOwnDeletion(ownRun) }
+    }
+    private func finishOwnDeletion(_ token: Int) {
+        guard ownDeleting, ownRun == token else { return }
+        ownRun += 1; ownCheck.set(nil); ownTimeout?.cancel(); ownTimeout = nil; ownBatches.removeAll()
+        ownDeleting = false; ownInFlight = false
+        let remaining = max(0, ownTotal - ownQueued - ownSkipped - ownUncertain)
+        ownOutcome = "Передано в штатную очередь: \(ownQueued). Пропущено: \(ownSkipped). Не подтверждено: \(ownUncertain). Не обработано: \(remaining). Серверное удаление не подтверждено."
+        ownSelection.removeAll()
+        if accountOK { rebuild(); updateStatus() }
+        else { remoteRows.removeAll(); localRows.removeAll(); order.removeAll(); tableView.reloadData(); refreshOwnButtons() }
+    }
+
     private func cancelIntelligenceCheck() {
         intelligenceCheckToken += 1; intelligenceChecking = false; intelligenceCheck.set(nil); updateIntelligenceButton()
     }

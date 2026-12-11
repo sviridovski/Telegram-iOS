@@ -2292,3 +2292,27 @@ patch_260('  if (!self.goldgramSection) return 1;',
           '  if (!self.goldgramSection) return 0;', 'remove old root cleanup row')
 mx_ui_path.write_text(mx_ui_source)
 print('Goldgram: dedicated archive cleanup dashboard entry')
+
+
+# Goldgram Own Messages: dedicated local UI, native search / native deletion rights.
+patch_260('NSArray *known = @[@29,@30,@31,@33,@34,@35,@36,@0,@20,@24,@27,@28,@25,@21,@22,@4,@23];',
+    'NSArray *known = @[@29,@30,@31,@33,@34,@35,@36,@37,@0,@20,@24,@27,@28,@25,@21,@22,@4,@23];', 'own messages layout ids')
+patch_260('[@[@29, @33, @34, @35, @36, @0, @25] containsObject:identifier]',
+    '[@[@29, @33, @34, @35, @36, @37, @0, @25] containsObject:identifier]', 'own messages wide tile')
+patch_260(media_tile_anchor_261, '''  [stack addArrangedSubview:[self goldgramDashboardTile:
+    russian ? @"Мои сообщения" : @"My messages"
+    subtitle:russian ? @"Поиск и выборочное удаление своих сообщений" : @"Find and delete your own messages"
+    symbol:@"person.crop.circle.badge.checkmark" tint:UIColor.systemOrangeColor identifier:37 compact:NO]];
+''' + media_tile_anchor_261, 'own messages tile')
+patch_260('  if (identifier == 36) {', '''  if (identifier == 37) {
+    Class bridge = NSClassFromString(@"GoldgramAuthorSearchBridge");
+    SEL action = NSSelectorFromString(@"presentOwnMessagesFromController:");
+    if ([bridge respondsToSelector:action]) {
+      typedef void (*OpenOwn)(id, SEL, UIViewController *);
+      ((OpenOwn)[bridge methodForSelector:action])(bridge, action, self);
+    }
+    return;
+  }
+  if (identifier == 36) {''', 'own messages route')
+mx_ui_path.write_text(mx_ui_source)
+print('Goldgram: own messages dashboard entry')
