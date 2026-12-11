@@ -14,6 +14,145 @@ import QuickLook
 import ChatInterfaceState
 
 
+// BEGIN GOLDGRAM_THEME_MODEL_V1
+private enum GoldgramThemePreference: String, CaseIterable {
+    case gold = "gold"
+    case gptDark = "gpt-dark"
+    static let key = "Goldgram.Theme.v1"
+
+    static func load(_ defaults: UserDefaults = .standard) -> Self {
+        guard let value = defaults.string(forKey: key), let theme = Self(rawValue: value) else { return .gold }
+        return theme
+    }
+
+    @discardableResult
+    func save(_ defaults: UserDefaults = .standard) -> Bool {
+        guard Self.load(defaults) != self else { return false }
+        defaults.set(rawValue, forKey: Self.key)
+        return true
+    }
+}
+
+private enum GoldgramThemePalette {
+    // Gold returns nil: each existing surface keeps its original host color.
+    // Every GPT Dark consumer uses this single semantic palette.
+    static func rgb(_ role: String, theme: GoldgramThemePreference) -> UInt32? {
+        guard theme == .gptDark else { return nil }
+        switch role {
+        case "background": return 0x212121
+        case "surface": return 0x2F2F2F
+        case "text": return 0xEEEEEE
+        case "secondary", "tertiary": return 0x999999
+        case "separator": return 0x424242
+        case "accent": return 0xD4D4D4
+        case "danger": return 0xFF7878
+        case "success": return 0x47D68B
+        default: return nil
+        }
+    }
+}
+// END GOLDGRAM_THEME_MODEL_V1
+
+// Single native runtime provider. Mx consumes it by selector, not by a
+// second copy of the palette or a second persistent setting.
+@objc(GoldgramThemeEngine)
+public final class GoldgramThemeEngine: NSObject {
+    @objc(currentThemeIdentifier)
+    public static func currentThemeIdentifier() -> String {
+        GoldgramThemePreference.load().rawValue
+    }
+
+    @objc(colorForRole:)
+    public static func color(forRole role: String) -> UIColor? {
+        guard let rgb = GoldgramThemePalette.rgb(role, theme: GoldgramThemePreference.load()) else { return nil }
+        return UIColor(red: CGFloat((rgb >> 16) & 255) / 255,
+                       green: CGFloat((rgb >> 8) & 255) / 255,
+                       blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+
+    fileprivate static func resolved(_ role: String, fallback: UIColor) -> UIColor {
+        color(forRole: role) ?? fallback
+    }
+
+    fileprivate static func select(_ theme: GoldgramThemePreference) {
+        guard Thread.isMainThread, theme.save() else { return }
+        NotificationCenter.default.post(name: Notification.Name("GoldgramThemeChanged"), object: nil)
+    }
+}
+
+// First native consumer, with an explicit scope. Do not change the host
+// UINavigationController, window, appearance proxy or other controllers.
+private final class GoldgramThemeSettingsScreen: UITableViewController {
+    init() {
+        super.init(style: .insetGrouped)
+        title = "Оформление Goldgram"
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 72
+        applyTheme()
+    }
+
+    private func applyTheme() {
+        overrideUserInterfaceStyle = GoldgramThemePreference.load() == .gptDark ? .dark : .unspecified
+        tableView.backgroundColor = GoldgramThemeEngine.resolved("background", fallback: .systemGroupedBackground)
+        tableView.separatorColor = GoldgramThemeEngine.resolved("separator", fallback: .separator)
+        tableView.tintColor = GoldgramThemeEngine.resolved("accent", fallback: .systemOrange)
+        tableView.reloadData()
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        section == 0 ? GoldgramThemePreference.allCases.count : 1
+    }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        section == 0 ? "Тема" : "Предпросмотр"
+    }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        section == 0
+            ? "Gold Edition сохраняет прежний стиль. GPT Dark — графитовая палитра. Выбор сохраняется на этом устройстве."
+            : "Движок 1.0: панель Goldgram и этот экран. Остальные разделы подключаются постепенно; тема самого Telegram не меняется."
+    }
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        cell.backgroundColor = GoldgramThemeEngine.resolved("surface", fallback: .secondarySystemGroupedBackground)
+        cell.textLabel?.textColor = GoldgramThemeEngine.resolved("text", fallback: .label)
+        cell.detailTextLabel?.textColor = GoldgramThemeEngine.resolved("secondary", fallback: .secondaryLabel)
+        cell.textLabel?.font = .preferredFont(forTextStyle: .headline)
+        cell.detailTextLabel?.font = .preferredFont(forTextStyle: .subheadline)
+        cell.textLabel?.numberOfLines = 0
+        cell.detailTextLabel?.numberOfLines = 0
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
+        cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
+        if indexPath.section == 0 {
+            let theme = GoldgramThemePreference.allCases[indexPath.row]
+            cell.textLabel?.text = theme == .gold ? "Gold Edition" : "GPT Dark"
+            cell.detailTextLabel?.text = theme == .gold ? "Оригинальное оформление" : "Графитовый минимализм"
+            cell.imageView?.image = UIImage(systemName: theme == .gold ? "sparkles" : "moon.stars")
+            cell.imageView?.tintColor = GoldgramThemeEngine.resolved("accent", fallback: .systemOrange)
+            let selected = GoldgramThemePreference.load() == theme
+            cell.accessoryType = selected ? .checkmark : .none
+            if selected { cell.accessibilityTraits.insert(.selected) }
+        } else {
+            cell.textLabel?.text = "Goldgram"
+            cell.detailTextLabel?.text = "Поверхность · основной и дополнительный текст"
+            cell.imageView?.image = UIImage(systemName: "checkmark.shield")
+            cell.imageView?.tintColor = GoldgramThemeEngine.resolved("success", fallback: .systemGreen)
+            cell.selectionStyle = .none
+        }
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard indexPath.section == 0 else { return }
+        GoldgramThemeEngine.select(GoldgramThemePreference.allCases[indexPath.row])
+        applyTheme()
+    }
+}
+
 // BEGIN GOLDGRAM_LAYOUT_MODEL_V1
 private struct GoldgramLayoutPreferences: Codable, Equatable {
     static let dashboardIDs = [29, 30, 31, 33, 34, 35, 36, 37, 0, 20, 24, 27, 28, 25, 21, 22, 4, 23]
@@ -264,6 +403,12 @@ public final class GoldgramAuthorSearchBridge: NSObject {
     public static func presentOwnMessagesFromController(_ controller: UIViewController) {
         guard let context = primaryContext, isCurrentAccount(context) else { return }
         presentPersonal(GoldgramUnifiedSearchScreen(context: context, chatId: nil, ownMessagesMode: true), from: controller)
+    }
+
+    @objc(presentThemeFromController:)
+    public static func presentThemeFromController(_ controller: UIViewController) {
+        guard controller.presentedViewController == nil else { return }
+        presentPersonal(GoldgramThemeSettingsScreen(), from: controller)
     }
 
     @objc(presentLayoutFromController:)

@@ -2316,3 +2316,121 @@ patch_260('  if (identifier == 36) {', '''  if (identifier == 37) {
   if (identifier == 36) {''', 'own messages route')
 mx_ui_path.write_text(mx_ui_source)
 print('Goldgram: own messages dashboard entry')
+
+
+# Theme Engine 1.0: one native semantic provider, runtime-only Mx consumer.
+# Scope: root dashboard and theme settings. Preserve Gold/host fallback.
+patch_260('@interface NSObject (GoldgramBrowserFactory)', '''@interface NSObject (GoldgramThemeRuntimeAPI)
++ (NSString *)currentThemeIdentifier;
++ (UIColor *)colorForRole:(NSString *)role;
+@end
+@interface NSObject (GoldgramBrowserFactory)''', 'theme runtime API')
+patch_260('@property(nonatomic, copy) NSDictionary *goldgramAppliedLayout;', '''@property(nonatomic, copy) NSDictionary *goldgramAppliedLayout;
+@property(nonatomic, copy) NSString *goldgramAppliedTheme;
+@property(nonatomic, assign) BOOL goldgramDarkApplied;
+@property(nonatomic, assign) UIUserInterfaceStyle goldgramPriorRootStyle;
+@property(nonatomic, strong) UIColor *goldgramPriorRootBackground;''', 'theme root state')
+theme_root_methods = r'''
+- (NSString *)goldgramCurrentTheme {
+  Class engine = NSClassFromString(@"GoldgramThemeEngine");
+  NSString *value = [engine respondsToSelector:@selector(currentThemeIdentifier)]
+      ? [engine currentThemeIdentifier] : nil;
+  return [value isEqualToString:@"gpt-dark"] ? @"gpt-dark" : @"gold";
+}
+
+- (UIColor *)goldgramThemeColorForRole:(NSString *)role fallback:(UIColor *)fallback {
+  Class engine = NSClassFromString(@"GoldgramThemeEngine");
+  UIColor *value = [engine respondsToSelector:@selector(colorForRole:)]
+      ? [engine colorForRole:role] : nil;
+  return [value isKindOfClass:UIColor.class] ? value : fallback;
+}
+
+- (void)goldgramApplyRootTheme {
+  if (self.goldgramSection) return;
+  NSString *theme = [self goldgramCurrentTheme];
+  if ([theme isEqualToString:@"gpt-dark"]) {
+    if (!self.goldgramDarkApplied) {
+      self.goldgramPriorRootStyle = self.overrideUserInterfaceStyle;
+      self.goldgramPriorRootBackground = self.tableView.backgroundColor;
+      self.goldgramDarkApplied = YES;
+    }
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.tableView.backgroundColor = [self goldgramThemeColorForRole:@"background"
+                                             fallback:UIColor.systemGroupedBackgroundColor];
+  } else if (self.goldgramDarkApplied) {
+    self.overrideUserInterfaceStyle = self.goldgramPriorRootStyle;
+    self.tableView.backgroundColor = self.goldgramPriorRootBackground;
+    self.goldgramPriorRootBackground = nil;
+    self.goldgramDarkApplied = NO;
+  }
+  self.goldgramAppliedTheme = theme;
+}
+
+'''
+patch_260('- (void)goldgramBuildDashboard {',
+          theme_root_methods + '- (void)goldgramBuildDashboard {\n  [self goldgramApplyRootTheme];',
+          'theme dashboard lifecycle')
+# Only these explicitly owned dashboard factories consume semantic roles.
+# No global color replacement, no recursive view walking, no appearance proxy.
+theme_roles = {
+    'UIColor.secondarySystemGroupedBackgroundColor': 'surface',
+    'UIColor.labelColor': 'text',
+    'UIColor.secondaryLabelColor': 'secondary',
+    'UIColor.tertiaryLabelColor': 'tertiary',
+    'UIColor.separatorColor': 'separator',
+}
+def goldgram_theme_factory(start, end):
+    global mx_ui_source
+    if mx_ui_source.count(start) != 1 or mx_ui_source.count(end) != 1:
+        raise SystemExit('Goldgram Theme Engine: factory boundary mismatch ' + start)
+    i = mx_ui_source.index(start)
+    j = mx_ui_source.index(end, i)
+    original = mx_ui_source[i:j]
+    themed = original
+    for fallback, role in theme_roles.items():
+        themed = themed.replace(fallback, '[self goldgramThemeColorForRole:@"' + role + '" fallback:' + fallback + ']')
+    if original == themed:
+        raise SystemExit('Goldgram Theme Engine: no semantic colors in ' + start)
+    mx_ui_source = mx_ui_source[:i] + themed + mx_ui_source[j:]
+
+goldgram_theme_factory('- (UIButton *)goldgramDashboardTile:', '- (UILabel *)goldgramDashboardHeading:')
+goldgram_theme_factory('- (UILabel *)goldgramDashboardHeading:', '- (UIStackView *)goldgramDashboardPair:')
+goldgram_theme_factory('- (UIButton *)goldgramDashboardLink:', '- (UIStackView *)goldgramDashboardSettingsList:')
+goldgram_theme_factory('- (UIStackView *)goldgramDashboardSettingsList:', '- (UIView *)goldgramDashboardTotalsCard:')
+goldgram_theme_factory('- (UIView *)goldgramDashboardTotalsCard:', '// Uses GoldgramArchiveReader.query(mode:totals)')
+patch_260('''      ? @[@"Сохранение истории", @"Исправление файлов", @"Язык", @"О Mx"]
+      : @[@"History settings", @"File repair", @"Language", @"About Mx"];
+  NSArray<NSString *> *symbols = @[@"archivebox", @"folder", @"globe", @"info.circle"];
+  NSArray<NSNumber *> *ids = @[@26, @3, @5, @6];''',
+    '''      ? @[@"Оформление Goldgram", @"Сохранение истории", @"Исправление файлов", @"Язык", @"О Mx"]
+      : @[@"Goldgram appearance", @"History settings", @"File repair", @"Language", @"About Mx"];
+  NSArray<NSString *> *symbols = @[@"paintpalette", @"archivebox", @"folder", @"globe", @"info.circle"];
+  NSArray<NSNumber *> *ids = @[@38, @26, @3, @5, @6];''', 'theme settings entry')
+patch_260('  if (identifier == 32) {', '''  if (identifier == 38) {
+    Class bridge = NSClassFromString(@"GoldgramAuthorSearchBridge");
+    SEL action = NSSelectorFromString(@"presentThemeFromController:");
+    if ([bridge respondsToSelector:action]) {
+      typedef void (*OpenTheme)(id, SEL, UIViewController *);
+      ((OpenTheme)[bridge methodForSelector:action])(bridge, action, self);
+    }
+    return;
+  }
+  if (identifier == 32) {''', 'theme settings route')
+patch_260('''    if (self.goldgramAppliedLayout != layout && ![self.goldgramAppliedLayout isEqual:layout]) {
+      [self goldgramBuildDashboard];
+      [self goldgramFitDashboard];
+    }
+    [self goldgramDashboardLoadCounts];''',
+    '''    BOOL layoutChanged = self.goldgramAppliedLayout != layout && ![self.goldgramAppliedLayout isEqual:layout];
+    BOOL themeChanged = ![self.goldgramAppliedTheme isEqualToString:[self goldgramCurrentTheme]];
+    if (layoutChanged || themeChanged) {
+      CGPoint offset = self.tableView.contentOffset;
+      [self goldgramBuildDashboard];
+      [self goldgramFitDashboard];
+      [self.tableView layoutIfNeeded];
+      if (!layoutChanged) [self.tableView setContentOffset:offset animated:NO];
+    }
+    [self goldgramApplyRootTheme];
+    [self goldgramDashboardLoadCounts];''', 'theme return refresh')
+mx_ui_path.write_text(mx_ui_source)
+print('Goldgram Theme Engine 1.0: runtime semantic provider, scoped dashboard, Gold fallback')

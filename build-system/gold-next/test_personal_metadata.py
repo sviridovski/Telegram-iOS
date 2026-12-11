@@ -323,3 +323,71 @@ assert "ownSelectAllButton.isEnabled = canSelect" in native
 assert "ownSelection = Set(order.prefix(GoldgramOwnBatchPolicy.selectionLimit)" in own
 assert "func clearOwnSelection()" in own
 print("Goldgram #402: scoped private retention, adaptive bounded catch-up and 5000 own-result bulk selection wiring OK")
+
+# Theme Engine: compile the actual Foundation model, not a duplicated palette.
+theme_model = native.split("// BEGIN GOLDGRAM_THEME_MODEL_V1\n", 1)[1].split("// END GOLDGRAM_THEME_MODEL_V1", 1)[0]
+theme_checks = r'''
+private func runThemeChecks() {
+    let suite = "GoldgramThemeTest-" + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    precondition(GoldgramThemePreference.load(defaults) == .gold)
+    precondition(defaults.object(forKey: GoldgramThemePreference.key) == nil)
+    precondition(!GoldgramThemePreference.gold.save(defaults))
+    precondition(GoldgramThemePreference.gptDark.save(defaults))
+    precondition(GoldgramThemePreference.load(UserDefaults(suiteName: suite)!) == .gptDark)
+    precondition(!GoldgramThemePreference.gptDark.save(defaults))
+    precondition(GoldgramThemePreference.gold.save(defaults))
+    precondition(GoldgramThemePreference.load(defaults) == .gold)
+    defaults.set("future-unknown", forKey: GoldgramThemePreference.key)
+    precondition(GoldgramThemePreference.load(defaults) == .gold)
+    precondition(defaults.string(forKey: GoldgramThemePreference.key) == "future-unknown")
+    defaults.set(Data([0,1]), forKey: GoldgramThemePreference.key)
+    precondition(GoldgramThemePreference.load(defaults) == .gold)
+    let roles = ["background", "surface", "text", "secondary", "tertiary", "separator", "accent", "danger", "success"]
+    precondition(roles.allSatisfy { GoldgramThemePalette.rgb($0, theme: .gold) == nil })
+    precondition(roles.allSatisfy { GoldgramThemePalette.rgb($0, theme: .gptDark) != nil })
+    precondition(GoldgramThemePalette.rgb("unknown", theme: .gptDark) == nil)
+    func luminance(_ rgb: UInt32) -> Double {
+        let shifts: [UInt32] = [16,8,0]
+        let components: [Double] = shifts.map { Double((rgb >> $0) & 255) / 255.0 }
+        let values: [Double] = components.map { value in
+            if value <= 0.04045 { return value / 12.92 }
+            return pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2]
+    }
+    for bg in ["background", "surface"] {
+        for fg in ["text", "secondary", "accent", "danger", "success"] {
+            let a = luminance(GoldgramThemePalette.rgb(bg, theme: .gptDark)!)
+            let b = luminance(GoldgramThemePalette.rgb(fg, theme: .gptDark)!)
+            precondition((max(a,b)+0.05)/(min(a,b)+0.05) >= 4.5, "contrast \(bg) \(fg)")
+        }
+    }
+    print("Goldgram Theme Engine: default, persistence, invalid fallback, all roles, text contrast OK")
+}
+runThemeChecks()
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp) / "main.swift"
+    source.write_text("import Foundation\n" + theme_model + theme_checks)
+    binary = Path(tmp) / "test"
+    subprocess.run(["swiftc", str(source), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+theme = native.split("@objc(GoldgramThemeEngine)", 1)[1].split("// BEGIN GOLDGRAM_LAYOUT_MODEL_V1", 1)[0]
+theme_mx = mx_source.split("# Theme Engine 1.0: one native semantic provider", 1)[1]
+assert native.count('static let key = "Goldgram.Theme.v1"') == 1
+assert "@objc(currentThemeIdentifier)" in theme and "@objc(colorForRole:)" in theme
+assert "GoldgramThemePalette.rgb(role, theme: GoldgramThemePreference.load())" in theme
+assert "guard Thread.isMainThread, theme.save()" in theme
+assert 'Notification.Name("GoldgramThemeChanged")' in theme
+assert "presentThemeFromController:" in native and "presentThemeFromController:" in theme_mx
+assert 'NSClassFromString(@"GoldgramThemeEngine")' in theme_mx
+assert "goldgramThemeColorForRole:" in theme_mx
+assert "self.goldgramPriorRootStyle" in theme_mx and "self.goldgramPriorRootBackground" in theme_mx
+assert "if (self.goldgramSection) return;" in theme_mx and "if (layoutChanged || themeChanged)" in theme_mx
+assert "identifier == 38" in theme_mx and "@[@38, @26, @3, @5, @6]" in theme_mx
+assert "Goldgram.Theme.v1" not in theme_mx and "0x212121" not in theme_mx
+assert "method_exchangeImplementations" not in theme and "UIAppearance.appearance" not in theme
+assert "DispatchSource" not in theme and "Timer(" not in theme
+print("Goldgram Theme Engine: one native provider, runtime fallback, local scope, existing layout preserved")
