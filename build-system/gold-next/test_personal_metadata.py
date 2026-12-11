@@ -288,3 +288,19 @@ assert "GoldgramJournalAgeHoursV1." in store_source
 assert "hours == 0 || ((12...120).contains(hours) && hours % 12 == 0)" in store_source
 assert "archiveIsOpen && archiveReadIsOpen && deferred.isEmpty" in store_source
 print("Goldgram age retention: existing clock, admission, account/settings recheck and journal-only notification OK")
+
+
+# 1.1: exact identity remembered atomically; skip replay before archive mutation.
+assert "try execute(schemaAgeExpiredKeys, on: db)" in store_source
+purge = store_source.split("    static func purgeAgedJournal(",1)[1].split("    fileprivate static var ageMaintenanceAvailable",1)[0]
+assert purge.index("archiveSQL(ageRetentionRememberSQL") < purge.index("archiveSQL(ageRetentionDeleteSQL") < purge.index('archiveSQL("COMMIT;"')
+assert 'archiveSQL("ROLLBACK;"' in purge
+native_replay = store_source.split("    static func nativeEvent(",1)[1].split('@_cdecl("goldgram_capture_event_v1")',1)[0]
+assert native_replay.index("try ageExpiredEvent(") < native_replay.index("let alreadyKnown = try originalIsKnown")
+assert "event == 2 || (event == 1 && edited > 0)" in native_replay
+assert "if event != 0 && !expiredReplay" in native_replay
+assert 'eventKind: 2, key: key' in store_source and 'eventKind: 1, key: key' in store_source
+assert store_source.count("try GoldgramHistoryStore.ageExpiredEvent(") == 2
+assert "postJournalPurge(" not in age and "GoldgramArchivePurged" not in age
+assert "Снимки Postbox и базовые оригиналы не очищаются." in cleanup
+print("Goldgram age retention 1.1: exact replay gate before native/bridge mutations; no unverified Postbox purge")

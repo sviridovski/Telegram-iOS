@@ -58,6 +58,7 @@ def aged(db, category, cutoff):
     event_kind = 1 if category == 1 else 2
     scopes = db.execute(block('ageRetentionSelectSQL'), (event_kind,cutoff)).fetchall()
     for scope in scopes:
+        db.execute(block('ageRetentionRememberSQL'), (*scope,event_kind))
         db.execute(block('ageRetentionDeleteSQL'), (*scope,event_kind))
         if category == 3: db.execute(block('ageRetentionFlagSQL'),scope)
         db.execute(block('ageRetentionRevisionSQL'),scope)
@@ -67,6 +68,7 @@ def age_fixture():
     db=sqlite3.connect(':memory:')
     db.execute('PRAGMA foreign_keys=ON')
     db.executescript(block('schemaV1')); db.executescript(block('schemaV2'))
+    db.executescript(block('schemaAgeExpiredKeys'))
     def add(kind,mid,events,revs=(10,20),deleted=0,known=1):
         db.execute('INSERT OR IGNORE INTO dialogs(peer_kind,peer_id) VALUES(?,81)',(kind,))
         db.execute('INSERT INTO messages(peer_kind,peer_id,message_id,first_seen_at,last_seen_at,original_observed,original_text,is_deleted) VALUES(?,?,?,1,2,?,?,?)',(kind,81,mid,known,'base' if known else None,deleted))
@@ -106,3 +108,58 @@ assert len(aged(a,1,100))==24
 assert len(aged(a,1,100))==12
 assert len(aged(a,1,100))==0
 print('Goldgram age retention: exact cutoff, private/ambiguous/mixed scopes, category overlap, baselines, rollback, account isolation and bounded batches OK')
+
+
+# 1.1: exact expired event identities, not broad timestamp or text filtering.
+a,add=age_fixture(); other,_=age_fixture()
+def remember_key(scope, key):
+    return a.execute(block('ageRetentionLookupSQL'), (*scope,key)).fetchone() is not None
+def sample(kind,mid,ev,src,server,key,ts=30):
+    a.execute('INSERT INTO events(peer_kind,peer_id,message_id,event_kind,source,server_time,event_key,observed_at) VALUES(?,?,?,?,?,?,?,?)',
+              (kind,81,mid,ev,src,server,key,ts))
+for kind,mid in [(2,200),(2,201),(3,200),(0,200)]:
+    add(kind,mid,[])
+s=(2,81,200,1); d=(2,81,200,2)
+sample(2,200,1,'goldgram_native_live_v2',100,'native.edit.2.81.200.old')
+sample(2,200,1,'goldgram_native_live_v2',None,'native.edit.2.81.200.unknown')
+sample(2,200,1,'telegram_edit_update',100,'goldgram.edit.2.81.200.1')
+sample(2,200,1,'goldgram_iphone8_bridge_v1',100,'iphone8.merge.v2.old')
+sample(2,200,2,'goldgram_native_retained_v1',None,'native.delete.2.81.200')
+sample(2,200,2,'goldgram_iphone8_bridge_v1',None,'iphone8.delete.v2.old')
+sample(2,201,1,'goldgram_native_live_v2',100,'native.edit.2.81.201.old',100)
+sample(3,200,1,'goldgram_native_live_v2',100,'native.edit.3.81.200.old',100)
+sample(0,200,1,'goldgram_native_live_v2',100,'native.edit.0.81.200.old')
+a.commit()
+a.execute('BEGIN IMMEDIATE')
+assert (2,81,200) in aged(a,1,100)
+assert remember_key(s,'native.edit.2.81.200.old')
+a.rollback()
+assert not remember_key(s,'native.edit.2.81.200.old')
+assert a.execute("SELECT COUNT(*) FROM events WHERE event_key='native.edit.2.81.200.old'").fetchone()[0]==1
+a.execute('BEGIN IMMEDIATE')
+assert (2,81,200) in aged(a,1,100)
+assert (2,81,200) in aged(a,3,100)
+a.commit()
+assert remember_key(s,'native.edit.2.81.200.old')
+assert remember_key(s,'iphone8.merge.v2.old')
+assert remember_key(d,'native.delete.2.81.200')
+assert remember_key(d,'iphone8.delete.v2.old')
+assert not remember_key(s,'native.edit.2.81.200.unknown')
+assert not remember_key(s,'goldgram.edit.2.81.200.1')
+assert not remember_key(s,'native.edit.2.81.200.new')
+assert not remember_key(d,'native.edit.2.81.200.old')
+assert not remember_key((3,81,200,1),'native.edit.2.81.200.old')
+assert not remember_key((2,81,201,1),'native.edit.2.81.200.old')
+assert not remember_key((0,81,200,1),'native.edit.0.81.200.old')
+assert not remember_key((2,81,201,1),'native.edit.2.81.201.old')
+assert other.execute(block('ageRetentionLookupSQL'),(*s,'native.edit.2.81.200.old')).fetchone() is None
+# The exact-identity lookup leaves new events, including new transitions
+# for a previously expired scope, eligible for the existing writer.
+sample(2,200,1,'goldgram_native_live_v2',200,'native.edit.2.81.200.new',200)
+assert not remember_key(s,'native.edit.2.81.200.new')
+assert a.execute("SELECT COUNT(*) FROM events WHERE event_key='native.edit.2.81.200.new'").fetchone()[0]==1
+a.execute('DELETE FROM messages WHERE peer_kind=2 AND peer_id=81 AND message_id=200')
+assert not remember_key(s,'native.edit.2.81.200.old')
+assert not remember_key(d,'native.delete.2.81.200')
+assert a.execute('PRAGMA foreign_key_check').fetchall()==[]
+print('Goldgram age retention 1.1: atomic exact expiry receipts, rollback, private/fresh/unknown/legacy exclusions, new event and account isolation, cascade OK')

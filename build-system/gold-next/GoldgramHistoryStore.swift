@@ -694,6 +694,8 @@ enum GoldgramHistoryStore {
         // Additive idempotent table, not a new database or user_version bump.
         // Capture and audit are committed in the SAME SQLite transaction.
         try execute(schemaOriginalEvidence, on: db)
+        // Additive account-local expiry identities; no schema version bump.
+        try execute(schemaAgeExpiredKeys, on: db)
         // #133: additive, backward-compatible: old #131 audits retain unknown
         // commit state/time. No user_version bump and no archive rebuild.
         try ensureOriginalEvidenceColumns(on: db)
@@ -1491,6 +1493,64 @@ fileprivate extension GoldgramHistoryStore {
         }
     }
 
+    private static let schemaAgeExpiredKeys = """
+    CREATE TABLE IF NOT EXISTS goldgram_age_expired_keys_v1 (
+        peer_kind INTEGER NOT NULL CHECK(peer_kind IN (1,2,3)),
+        peer_id INTEGER NOT NULL CHECK(peer_id>0),
+        message_id INTEGER NOT NULL CHECK(message_id>0),
+        event_kind INTEGER NOT NULL CHECK(event_kind IN (1,2)),
+        event_key TEXT NOT NULL,
+        PRIMARY KEY(peer_kind,peer_id,message_id,event_kind,event_key),
+        FOREIGN KEY(peer_kind,peer_id,message_id)
+            REFERENCES messages(peer_kind,peer_id,message_id) ON DELETE CASCADE
+    ) WITHOUT ROWID;
+    """
+    private static let ageRetentionRememberSQL = """
+    INSERT OR IGNORE INTO goldgram_age_expired_keys_v1
+        (peer_kind,peer_id,message_id,event_kind,event_key)
+    SELECT peer_kind,peer_id,message_id,event_kind,event_key FROM events
+    WHERE peer_kind=?1 AND peer_id=?2 AND message_id=?3 AND event_kind=?4
+      AND peer_kind IN (1,2,3) AND peer_id>0 AND message_id>0
+      AND ((event_kind=1 AND source='goldgram_native_live_v2' AND server_time>0 AND event_key GLOB 'native.edit.*')
+        OR (event_kind=2 AND source IN ('goldgram_native_v1','goldgram_native_retained_v1') AND event_key GLOB 'native.delete.*')
+        OR (source='goldgram_iphone8_bridge_v1' AND ((event_kind=1 AND server_time>0 AND event_key GLOB 'iphone8.merge.v2.*')
+          OR (event_kind=2 AND event_key GLOB 'iphone8.delete.v2.*'))));
+    """
+    private static let ageRetentionLookupSQL = """
+    SELECT 1 FROM goldgram_age_expired_keys_v1
+    WHERE peer_kind=?1 AND peer_id=?2 AND message_id=?3 AND event_kind=?4 AND event_key=?5 LIMIT 1;
+    """
+
+    // Exact identity only. No time-wide or message-wide suppression of edits.
+    // Unknown timestamps and index-based legacy edit keys are not recorded.
+    static func ageExpiredEvent(db: OpaquePointer, scope: [Int64],
+                                eventKind: Int64, key: String) throws -> Bool {
+        guard scope.count == 3, (1...3).contains(scope[0]),
+              scope[1] > 0, scope[2] > 0,
+              eventKind == 1 || eventKind == 2 else { return false }
+        var pointer: OpaquePointer?
+        let rc = sqlite3_prepare_v2(db, ageRetentionLookupSQL, -1, &pointer, nil)
+        guard rc == SQLITE_OK, let stmt = pointer else {
+            if let pointer { sqlite3_finalize(pointer) }
+            throw StorageError.sqlite(rc)
+        }
+        defer { sqlite3_finalize(stmt) }
+        for (i, value) in (scope + [eventKind]).enumerated() {
+            guard sqlite3_bind_int64(stmt, Int32(i + 1), value) == SQLITE_OK else {
+                throw StorageError.sqlite(SQLITE_ERROR)
+            }
+        }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        guard sqlite3_bind_text(stmt, 5, key, -1, transient) == SQLITE_OK else {
+            throw StorageError.sqlite(SQLITE_ERROR)
+        }
+        let step = sqlite3_step(stmt)
+        guard step == SQLITE_ROW || step == SQLITE_DONE else {
+            throw StorageError.sqlite(step)
+        }
+        return step == SQLITE_ROW
+    }
+
     private static let ageRetentionSelectSQL = """
     SELECT e.peer_kind,e.peer_id,e.message_id
     FROM events e JOIN messages m USING(peer_kind,peer_id,message_id)
@@ -1550,6 +1610,9 @@ fileprivate extension GoldgramHistoryStore {
             }
             for scope in scopes {
                 guard canContinue() else { throw StorageError.sqlite(SQLITE_INTERRUPT) }
+                // Remember only provably stable identities before deleting them.
+                // The receipt and journal removal share this transaction.
+                try archiveSQL(ageRetentionRememberSQL, db: db, ints: scope + [eventKind])
                 try archiveSQL(ageRetentionDeleteSQL, db: db, ints: scope + [eventKind])
                 if category == 3 {
                     try archiveSQL(ageRetentionFlagSQL, db: db, ints: scope)
@@ -3279,8 +3342,16 @@ fileprivate extension GoldgramHistoryStore {
         for byte in identity.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
         let enqueueState = lifecycleState()
         let key = event == 2 ? "native.delete.\(kind).\(peer).\(id)" : "native.edit.\(kind).\(peer).\(id).\(hash)"
+        var expiredReplay = false
         func apply(_ db: OpaquePointer) throws {
             let scope = [Int64(kind), peer, Int64(id)]
+            expiredReplay = false
+            // Check before touching original/revision data or the deletion flag.
+            if (1...3).contains(kind), event == 2 || (event == 1 && edited > 0),
+               try ageExpiredEvent(db: db, scope: scope, eventKind: Int64(event), key: key) {
+                expiredReplay = true
+                return
+            }
             let alreadyKnown = try originalIsKnown(db: db, scope: scope)
             try archiveSQL("INSERT OR IGNORE INTO dialogs(peer_kind,peer_id) VALUES(?,?);", db: db, ints: [Int64(kind),peer])
             let baseline = original ?? before ?? (event != 1 ? content : nil)
@@ -3329,7 +3400,7 @@ fileprivate extension GoldgramHistoryStore {
         }
         func didCommit(_ pendingFile: URL?) {
             if let pendingFile { try? FileManager.default.removeItem(at: pendingFile) }
-            if event != 0 { DispatchQueue.main.async { NotificationCenter.default.post(name: Notification.Name("GoldgramArchiveChanged"), object: NSNumber(value: account)) } }
+            if event != 0 && !expiredReplay { DispatchQueue.main.async { NotificationCenter.default.post(name: Notification.Name("GoldgramArchiveChanged"), object: NSNumber(value: account)) } }
         }
         func write(_ pendingFile: URL?) {
             do {
@@ -4087,6 +4158,9 @@ private enum GoldgramPhone8Bridge {
         let digest = SHA256.hash(data: Data(identity.utf8))
             .map { String(format: "%02x", $0) }.joined()
         let key = "iphone8.delete.v2.\(digest)"
+        if try GoldgramHistoryStore.ageExpiredEvent(db: db, scope: scope, eventKind: 2, key: key) {
+            return "duplicates"
+        }
         if let status = try receiptStatus(db: db, key: key),
            status == "applied" || status == "already_present" {
             try mergeTrustedBridgeMetadata(row, db: db, scope: scope, now: now, parse: parse)
@@ -4369,6 +4443,10 @@ private enum GoldgramPhone8Bridge {
                         let digest = SHA256.hash(data: Data(identity.utf8))
                             .map { String(format: "%02x", $0) }.joined()
                         let key = "iphone8.merge.v2.\(digest)"
+                        if edited != nil, try GoldgramHistoryStore.ageExpiredEvent(db: db, scope: scope, eventKind: 1, key: key) {
+                            counts["duplicates", default: 0] += 1
+                            continue
+                        }
                         let oldKey = "iphone8.edit.\(peerKind).\(peerId).\(id)"
                         let receipt = try receiptStatus(db: db, key: key)
                         if receipt == "applied" || receipt == "already_present" {
