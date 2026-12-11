@@ -2076,42 +2076,156 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         }
     }
 
-    // #233: the existing settings button opens a safe, per-category menu.
-    // Never is the independent archive on iPhone 8 cleaned from this screen.
+    private final class CleanupCenter: UITableViewController {
+        let account: NSNumber
+        init(account: NSNumber) {
+            self.account = account
+            super.init(style: .insetGrouped)
+            title = "Очистка архива"
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            tableView.backgroundColor = .systemGroupedBackground
+            tableView.tintColor = .systemOrange
+            tableView.rowHeight = UITableView.automaticDimension
+            tableView.estimatedRowHeight = 58
+        }
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            tableView.reloadData()
+        }
+        @objc func closeCenter() { dismiss(animated: true) }
+        private var accountOK: Bool {
+            GoldgramArchiveReader.activeAccountId()?.int64Value == account.int64Value
+        }
+        override func numberOfSections(in tableView: UITableView) -> Int { 4 }
+        override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+            section == 1 || section == 2 ? 2 : 1
+        }
+        override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+            ["Безопасность", "Ручная очистка", "Прежние таймеры", "Полная очистка"][section]
+        }
+        override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+            switch section {
+            case 0: return accountOK ? "Только локальный журнал Swiftgram. Collector iPhone 8 и сообщения Telegram не затрагиваются. Возрастная очистка 12–120 часов пока не доступна." : "Аккаунт изменён. Вернитесь назад и откройте раздел снова."
+            case 1: return "Удаляются все записи выбранной категории, включая свежие и личные. Требуется подтверждение."
+            case 2: return "Прежний режим: полная очистка категории по интервалу, а не по возрасту записи. Включать только осознанно."
+            default: return "Необратимое удаление всего локального архива текущего аккаунта."
+            }
+        }
+        override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+            let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
+            cell.textLabel?.font = .preferredFont(forTextStyle: .body)
+            cell.textLabel?.adjustsFontForContentSizeCategory = true
+            cell.textLabel?.numberOfLines = 0
+            cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
+            cell.backgroundColor = .secondarySystemGroupedBackground
+            let category = indexPath.row == 0 ? 1 : 3
+            let name = category == 1 ? "Изменённые" : "Удалённые"
+            let section = indexPath.section
+            let symbol: String
+            let color: UIColor
+            switch section {
+            case 0:
+                cell.textLabel?.text = accountOK ? "Локальный архив" : "Аккаунт изменён"
+                symbol = "shield.checkered"; color = .systemGreen
+            case 1:
+                cell.textLabel?.text = name
+                symbol = category == 1 ? "square.and.pencil" : "trash"; color = .systemRed
+            case 2:
+                cell.textLabel?.text = name
+                if accountOK {
+                    cell.detailTextLabel?.text = GoldgramArchiveScreen.retentionLabel(GoldgramArchiveReader.journalRetention(forAccount: account, category: category))
+                }
+                symbol = "clock"; color = .systemOrange
+            default:
+                cell.textLabel?.text = "Очистить весь архив"
+                symbol = "trash.slash"; color = .systemRed
+            }
+            cell.imageView?.image = UIImage(systemName: symbol)
+            cell.imageView?.tintColor = color
+            cell.textLabel?.textColor = section == 1 || section == 3 ? .systemRed : .label
+            let enabled = accountOK && section != 0
+            cell.selectionStyle = enabled ? .default : .none
+            cell.accessoryType = enabled ? .disclosureIndicator : .none
+            cell.isUserInteractionEnabled = enabled
+            return cell
+        }
+        override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+            tableView.deselectRow(at: indexPath, animated: true)
+            guard accountOK, presentedViewController == nil else { tableView.reloadData(); return }
+            let category = indexPath.row == 0 ? 1 : 3
+            switch indexPath.section {
+            case 1: GoldgramArchiveScreen.confirmClearJournal(from: self, account: account, category: category)
+            case 2: GoldgramArchiveScreen.presentRetentionPicker(from: self, account: account, category: category)
+            case 3: GoldgramArchiveScreen.presentClearAllHistory(from: self, account: account)
+            default: break
+            }
+        }
+    }
+
+    private final class LegacyTimerScreen: UITableViewController {
+        let account: NSNumber
+        let category: Int
+        private let hours = [0, 12, 24, 48, 72, 168]
+        init(account: NSNumber, category: Int) {
+            self.account = account; self.category = category
+            super.init(style: .insetGrouped)
+            title = category == 1 ? "Изменённые" : "Удалённые"
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            tableView.tintColor = .systemOrange
+        }
+        private var accountOK: Bool {
+            GoldgramArchiveReader.activeAccountId()?.int64Value == account.int64Value
+        }
+        override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { hours.count }
+        override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { "Прежний режим полной очистки" }
+        override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+            "По истечении интервала удаляются ВСЕ записи этой категории, включая свежие и личные. Очистка выполняется, когда Swiftgram может работать. Это не возрастная очистка."
+        }
+        override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+            let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+            let value = hours[indexPath.row]
+            cell.textLabel?.text = GoldgramArchiveScreen.retentionLabel(value)
+            cell.accessoryType = accountOK && GoldgramArchiveReader.journalRetention(forAccount: account, category: category) == value ? .checkmark : .none
+            cell.isUserInteractionEnabled = accountOK
+            return cell
+        }
+        override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+            tableView.deselectRow(at: indexPath, animated: true)
+            guard accountOK, presentedViewController == nil else { tableView.reloadData(); return }
+            let value = hours[indexPath.row]
+            guard value != GoldgramArchiveReader.journalRetention(forAccount: account, category: category) else { return }
+            if value == 0 { apply(value); return }
+            let alert = UIAlertController(title: "Включить полную очистку?", message: "Каждые \(GoldgramArchiveScreen.retentionLabel(value)) будут удаляться все записи выбранной категории, включая свежие и личные.", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+            alert.addAction(UIAlertAction(title: "Включить", style: .destructive) { [weak self] _ in self?.apply(value) })
+            present(alert, animated: true)
+        }
+        private func apply(_ value: Int) {
+            guard accountOK else { tableView.reloadData(); return }
+            GoldgramArchiveReader.setJournalRetention(forAccount: account, category: category, hours: value)
+            tableView.reloadData()
+        }
+    }
+
     @objc(presentClearHistoryFromController:)
     public static func presentClearHistory(from controller: UIViewController) {
-        guard let account = GoldgramArchiveReader.activeAccountId() else { return }
-        let sheet = UIAlertController(
-            title: "Очистка архива",
-            message: "Только локальный журнал Swiftgram. Коллектор iPhone 8 и сообщения Telegram не затрагиваются.",
-            preferredStyle: .actionSheet)
-        for category in [1, 3] {
-            let name = category == 1 ? "Изменённые" : "Удалённые"
-            sheet.addAction(UIAlertAction(
-                title: "Очистить «\(name)» полностью",
-                style: .destructive) { [weak controller] _ in
-                guard let controller else { return }
-                confirmClearJournal(from: controller, account: account, category: category)
-            })
-            let hours = GoldgramArchiveReader.journalRetention(
-                forAccount: account, category: category)
-            let current = retentionLabel(hours)
-            sheet.addAction(UIAlertAction(
-                title: "Полная очистка «\(name)» по таймеру: \(current)", style: .default) { [weak controller] _ in
-                guard let controller else { return }
-                presentRetentionPicker(from: controller, account: account, category: category)
-            })
+        guard let account = GoldgramArchiveReader.activeAccountId(),
+              controller.presentedViewController == nil else { return }
+        let screen = CleanupCenter(account: account)
+        if let navigation = controller.navigationController, navigation.topViewController === controller {
+            navigation.pushViewController(screen, animated: true)
+        } else {
+            screen.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: screen, action: #selector(CleanupCenter.closeCenter))
+            let navigation = UINavigationController(rootViewController: screen)
+            navigation.modalPresentationStyle = .fullScreen
+            controller.present(navigation, animated: true)
         }
-        sheet.addAction(UIAlertAction(title: "Полная очистка архива",
-                                       style: .destructive) { [weak controller] _ in
-            guard let controller else { return }
-            presentClearAllHistory(from: controller)
-        })
-        sheet.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-        sheet.popoverPresentationController?.sourceView = controller.view
-        sheet.popoverPresentationController?.sourceRect = CGRect(
-            x: controller.view.bounds.midX, y: controller.view.bounds.midY, width: 1, height: 1)
-        controller.present(sheet, animated: true)
     }
 
     private static func retentionLabel(_ hours: Int) -> String {
@@ -2127,23 +2241,10 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
 
     private static func presentRetentionPicker(from controller: UIViewController,
                                                account: NSNumber, category: Int) {
-        let name = category == 1 ? "Изменённые" : "Удалённые"
-        let picker = UIAlertController(
-            title: "Полная очистка по таймеру: \(name)",
-            message: "Это прежний режим: по истечении срока удаляются ВСЕ записи этой категории, включая свежие и личные. Очистка выполняется, когда Swiftgram открыт и может работать. По умолчанию — никогда.",
-            preferredStyle: .actionSheet)
-        for hours in [12, 24, 48, 72, 168, 0] {
-            picker.addAction(UIAlertAction(
-                title: retentionLabel(hours), style: .default) { _ in
-                GoldgramArchiveReader.setJournalRetention(
-                    forAccount: account, category: category, hours: hours)
-            })
-        }
-        picker.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-        picker.popoverPresentationController?.sourceView = controller.view
-        picker.popoverPresentationController?.sourceRect = CGRect(
-            x: controller.view.bounds.midX, y: controller.view.bounds.midY, width: 1, height: 1)
-        controller.present(picker, animated: true)
+        guard GoldgramArchiveReader.activeAccountId()?.int64Value == account.int64Value,
+              let navigation = controller.navigationController,
+              navigation.topViewController === controller else { return }
+        navigation.pushViewController(LegacyTimerScreen(account: account, category: category), animated: true)
     }
 
     private static func confirmClearJournal(from controller: UIViewController,
@@ -2172,8 +2273,8 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         controller.present(alert, animated: true)
     }
 
-    private static func presentClearAllHistory(from controller: UIViewController) {
-        guard let account = GoldgramArchiveReader.activeAccountId() else { return }
+    private static func presentClearAllHistory(from controller: UIViewController, account: NSNumber) {
+        guard GoldgramArchiveReader.activeAccountId()?.int64Value == account.int64Value else { return }
         let alert = UIAlertController(
             title: "Очистить логи?",
             message: "Удалить всю локальную историю Goldgram текущего аккаунта: сохранённые тексты, редакции и записи об удалениях? Сообщения в Telegram останутся. При включённой записи новые события продолжат сохраняться.",

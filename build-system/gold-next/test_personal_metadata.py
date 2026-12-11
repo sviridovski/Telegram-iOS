@@ -252,3 +252,24 @@ print("Goldgram Own Messages: scoped native search, revalidated author, explicit
 
 assert 'ownTimeout?.cancel()' in own and 'armOwnTimeout(token, serial: serial' in own
 assert 'if self.ownMessagesMode && !self.matchesOwnPeer(peer)' in native
+
+# Dedicated archive cleanup navigation; no age-based cleanup until the
+# bounded writer and native snapshot lifecycle are safe.
+cleanup = archive_source.split("    private final class CleanupCenter:", 1)[1].split("    private static func confirmClearJournal(", 1)[0]
+assert "super.init(style: .insetGrouped)" in cleanup
+assert "navigation.pushViewController(screen, animated: true)" in cleanup
+assert "navigation.pushViewController(LegacyTimerScreen(" in cleanup
+assert "navigation.modalPresentationStyle = .fullScreen" in cleanup
+assert ".actionSheet" not in cleanup
+assert cleanup.count("activeAccountId()?.int64Value == account.int64Value") == 3
+assert "private let hours = [0, 12, 24, 48, 72, 168]" in cleanup
+assert "if value == 0 { apply(value); return }" in cleanup
+assert 'title: "Включить", style: .destructive' in cleanup
+assert cleanup.count("setJournalRetention(") == 1
+assert "guard accountOK else { tableView.reloadData(); return }" in cleanup
+assert "presentClearAllHistory(from: self, account: account)" in cleanup
+assert "presentClearAllHistory(from controller: UIViewController, account: NSNumber)" in archive_source
+assert "Возрастная очистка 12–120 часов пока не доступна." in cleanup
+assert "clearHistory(forAccount: account)" in archive_source
+assert "clearJournal(forAccount: account, category: category)" in archive_source
+print("Goldgram cleanup center: native navigation, account pin, unchanged legacy intervals, explicit confirmation and age-retention unavailable")
