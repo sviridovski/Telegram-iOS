@@ -17,8 +17,9 @@ private var valueBoxStrictErrorHandling: Bool = false
 /// extension processes (the notification service): continuing past a failed BEGIN under
 /// cross-process lock contention produces non-atomic writes and a non-advancing account
 /// state that livelocks the difference polling loop, while a crash safely falls back to
-/// system push handling and self-heals on the next notification. Must be set before any
-/// database is opened; never enable in the main app.
+/// system push handling and self-heals on the next notification. The optional non-owning
+/// Postbox open may instead return unavailable before any transaction starts. Must be set
+/// before any database is opened; never enable in the main app.
 public func setValueBoxStrictErrorHandling(_ value: Bool) {
     valueBoxStrictErrorHandling = value
 }
@@ -629,7 +630,9 @@ public final class SqliteValueBox: ValueBox {
 
         postboxLog("Did set up checkpoint_fullfsync")
         
-        self.beginInternal(database: database)
+        guard self.beginInternal(database: database) else {
+            return nil
+        }
 
         postboxLog("Did begin transaction")
         
@@ -690,15 +693,23 @@ public final class SqliteValueBox: ValueBox {
         assert(resultCode)
     }
     
-    private func beginInternal(database: Database) {
+    private func beginInternal(database: Database) -> Bool {
         precondition(self.queue.isCurrent())
-        if self.isReadOnly {
-            let resultCode = database.execute("BEGIN DEFERRED")
-            checkTransactionResult(resultCode, database: database, operation: "BEGIN DEFERRED")
-        } else {
-            let resultCode = database.execute("BEGIN IMMEDIATE")
-            checkTransactionResult(resultCode, database: database, operation: "BEGIN IMMEDIATE")
+        let operation = self.isReadOnly ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE"
+        let resultCode = database.execute(operation)
+        // Only a non-owning, persistent, read-write extension open has the
+        // existing optional Postbox error path. Do not start schema work if
+        // its initial transaction failed and no transaction is active.
+        if !resultCode && valueBoxStrictErrorHandling && !self.isTemporary && !self.isReadOnly && !self.removeDatabaseOnError {
+            let code = sqlite3_extended_errcode(database.handle)
+            if isTransientSqliteResultCode(code) && sqlite3_get_autocommit(database.handle) != 0 {
+                postboxLog("SqliteValueBox: initial transaction unavailable (sqlite result \(code)); aborting open")
+                return false
+            }
         }
+        // Preserve the established strict/assert behavior in all other cases.
+        checkTransactionResult(resultCode, database: database, operation: operation)
+        return true
     }
 
     private func commitInternal(database: Database) {

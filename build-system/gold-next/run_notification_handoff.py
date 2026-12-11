@@ -79,3 +79,95 @@ assert nse_swift.index('extensionEarlyPostboxFound') < nse_swift.index('goldgram
 assert 'transaction.getMessage(messageId)' in nse_swift
 assert 'if !early.containsSecretMedia' in nse_swift
 print("Goldgram #128: production early Postbox NSE original before RPC OK")
+
+
+# Notification Extension Fix 1.0: symbolicated initial BEGIN failure. Exercise
+# the actual production method with two real SQLite connections, without touching
+# app data. The checkTransactionResult double records the pre-existing strict path.
+box = (root / 'submodules/Postbox/Sources/SqliteValueBox.swift').read_text()
+postbox = (root / 'submodules/Postbox/Sources/Postbox.swift').read_text()
+account = (root / 'submodules/TelegramCore/Sources/Account/Account.swift').read_text()
+begin = box[box.index("    private func beginInternal(database:"):box.index("    private func commitInternal(database:")].rstrip()
+transient = box[box.index("func isTransientSqliteResultCode("):box.index("/// Whether a failed `sqlite3_open_v2`")].rstrip()
+assert box.count("self.beginInternal(database: database)") == 1
+assert box.index("guard self.beginInternal(database: database) else {") < box.index("let result = self.getUserVersion(database)")
+assert "return nil\n        }\n\n        postboxLog(\"Did begin transaction\")" in box
+assert "private func checkTransactionResult(" in box and "preconditionFailure(\"SqliteValueBox:" in box
+assert 'setValueBoxStrictErrorHandling(true)' in nse_swift
+assert 'subscriber.putNext(.error)' in postbox
+standalone = account.split("public func standaloneStateManager(", 1)[1]
+open_call = standalone.split("let postbox = openPostbox(", 1)[1].split("Logger.shared.log", 1)[0]
+for guard in ('isMainProcess: false', 'isTemporary: false', 'isReadOnly: false', 'removeDatabaseOnError: false'):
+ assert guard in open_call
+assert 'case .error:' in standalone and 'return .single(nil)' in standalone
+assert 'guard let stateManager = stateManager else {' in nse_swift
+source = r'''
+import Foundation
+import SQLite3
+var valueBoxStrictErrorHandling = true
+var failures = 0
+var successfulChecks = 0
+var recoveryLogs = 0
+func postboxLog(_ message: String) { recoveryLogs += 1 }
+func checkTransactionResult(_ resultCode: Bool, database: Database, operation: String) {
+    if resultCode { successfulChecks += 1 } else { failures += 1 }
+}
+final class Queue { func isCurrent() -> Bool { true } }
+final class Database {
+    var handle: OpaquePointer?
+    init(_ path: String) { precondition(sqlite3_open(path, &handle) == SQLITE_OK); sqlite3_busy_timeout(handle, 0) }
+    deinit { precondition(sqlite3_close(handle) == SQLITE_OK) }
+    func execute(_ sql: String) -> Bool { sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK }
+    func count() -> Int32 {
+        var statement: OpaquePointer?
+        precondition(sqlite3_prepare_v2(handle, "SELECT count(*) FROM entries", -1, &statement, nil) == SQLITE_OK)
+        defer { sqlite3_finalize(statement) }
+        precondition(sqlite3_step(statement) == SQLITE_ROW)
+        return sqlite3_column_int(statement, 0)
+    }
+}
+''' + transient + r'''
+final class Box {
+    let queue = Queue()
+    let isReadOnly: Bool
+    let isTemporary: Bool
+    let removeDatabaseOnError: Bool
+    init(readOnly: Bool = false, temporary: Bool = false, owner: Bool = false) {
+        isReadOnly = readOnly; isTemporary = temporary; removeDatabaseOnError = owner
+    }
+    func attempt(_ database: Database) -> Bool { beginInternal(database: database) }
+''' + begin + r'''
+}
+let path = CommandLine.arguments[1]
+let first = Database(path), second = Database(path)
+precondition(first.execute("PRAGMA journal_mode=WAL"))
+precondition(first.execute("CREATE TABLE entries (id INTEGER PRIMARY KEY)"))
+precondition(first.execute("BEGIN IMMEDIATE"))
+precondition(first.execute("INSERT INTO entries VALUES (1)"))
+let extensionBox = Box()
+precondition(!extensionBox.attempt(second))
+precondition(sqlite3_get_autocommit(second.handle) != 0 && failures == 0 && recoveryLogs == 1)
+precondition(sqlite3_errcode(second.handle) == SQLITE_BUSY)
+precondition(second.count() == 0)
+// Other callers retain their original checkTransactionResult path.
+precondition(Box(temporary: true).attempt(second) && failures == 1)
+precondition(Box(owner: true).attempt(second) && failures == 2)
+valueBoxStrictErrorHandling = false
+precondition(extensionBox.attempt(second) && failures == 3)
+valueBoxStrictErrorHandling = true
+precondition(first.execute("COMMIT"))
+precondition(extensionBox.attempt(second) && successfulChecks == 1)
+precondition(sqlite3_get_autocommit(second.handle) == 0 && second.count() == 1)
+// Nested BEGIN is not transient and must keep strict handling.
+precondition(extensionBox.attempt(second) && failures == 4 && recoveryLogs == 1)
+precondition(second.execute("ROLLBACK"))
+precondition(Box(readOnly: true).attempt(second) && successfulChecks == 2)
+precondition(second.execute("COMMIT") && first.count() == 1)
+precondition(isTransientSqliteResultCode(SQLITE_BUSY | (1 << 8)))
+precondition(!isTransientSqliteResultCode(SQLITE_CORRUPT))
+print("Notification Postbox open: real WAL lock, no transaction on abort, prior strict paths, reopen and data integrity passed")
+'''
+with tempfile.TemporaryDirectory(prefix='goldgram-notification-open-') as tmp:
+ p=Path(tmp); (p/'main.swift').write_text(source)
+ subprocess.run(['swiftc',str(p/'main.swift'),'-lsqlite3','-o',str(p/'test')],check=True)
+ subprocess.run([str(p/'test'),str(p/'fixture.sqlite')],check=True)
