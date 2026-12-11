@@ -2082,7 +2082,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
     public static func presentClearHistory(from controller: UIViewController) {
         guard let account = GoldgramArchiveReader.activeAccountId() else { return }
         let sheet = UIAlertController(
-            title: "Очистка Goldgram",
+            title: "Очистка архива",
             message: "Только локальный журнал Swiftgram. Коллектор iPhone 8 и сообщения Telegram не затрагиваются.",
             preferredStyle: .actionSheet)
         for category in [1, 3] {
@@ -2097,12 +2097,12 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
                 forAccount: account, category: category)
             let current = retentionLabel(hours)
             sheet.addAction(UIAlertAction(
-                title: "Автоочистка «\(name)»: \(current)", style: .default) { [weak controller] _ in
+                title: "Полная очистка «\(name)» по таймеру: \(current)", style: .default) { [weak controller] _ in
                 guard let controller else { return }
                 presentRetentionPicker(from: controller, account: account, category: category)
             })
         }
-        sheet.addAction(UIAlertAction(title: "Очистить всё (старый режим)",
+        sheet.addAction(UIAlertAction(title: "Полная очистка архива",
                                        style: .destructive) { [weak controller] _ in
             guard let controller else { return }
             presentClearAllHistory(from: controller)
@@ -2129,8 +2129,8 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
                                                account: NSNumber, category: Int) {
         let name = category == 1 ? "Изменённые" : "Удалённые"
         let picker = UIAlertController(
-            title: "Автоочистка: \(name)",
-            message: "По истечении выбранного срока журнал очищается полностью, когда Swiftgram открыт и может работать. По умолчанию — никогда.",
+            title: "Полная очистка по таймеру: \(name)",
+            message: "Это прежний режим: по истечении срока удаляются ВСЕ записи этой категории, включая свежие и личные. Очистка выполняется, когда Swiftgram открыт и может работать. По умолчанию — никогда.",
             preferredStyle: .actionSheet)
         for hours in [12, 24, 48, 72, 168, 0] {
             picker.addAction(UIAlertAction(

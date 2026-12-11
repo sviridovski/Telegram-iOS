@@ -59,19 +59,23 @@ let suite = "GoldgramLayoutTest-" + UUID().uuidString
 let defaults = UserDefaults(suiteName: suite)!
 defer { defaults.removePersistentDomain(forName: suite) }
 var layout = GoldgramLayoutPreferences.load(defaults)
-precondition(!layout.customDashboard && layout.visibleDashboard.count == 16 && layout.visibleMenu == [100])
+precondition(!layout.customDashboard && layout.visibleDashboard.count == 17 && layout.visibleMenu == [100])
 var oldLayout = layout
-oldLayout.dashboardOrder.removeAll { $0 == 33 || $0 == 34 || $0 == 35 }
+oldLayout.dashboardOrder.removeAll { $0 == 33 || $0 == 34 || $0 == 35 || $0 == 36 }
 oldLayout.normalize()
 precondition(!oldLayout.customDashboard && oldLayout.dashboardOrder[3] == 33 && oldLayout.dashboardOrder[4] == 34)
 var v266 = layout
-v266.dashboardOrder.removeAll { $0 == 34 || $0 == 35 }
+v266.dashboardOrder.removeAll { $0 == 34 || $0 == 35 || $0 == 36 }
 v266.normalize()
 precondition(!v266.customDashboard && v266.dashboardOrder[4] == 34)
 var v305 = layout
-v305.dashboardOrder.removeAll { $0 == 35 }
+v305.dashboardOrder.removeAll { $0 == 35 || $0 == 36 }
 v305.normalize()
 precondition(!v305.customDashboard && v305.dashboardOrder[5] == 35)
+var v396 = layout
+v396.dashboardOrder.removeAll { $0 == 36 }
+v396.normalize()
+precondition(!v396.customDashboard && v396.dashboardOrder[6] == 36)
 layout.dashboardOrder = [31, 31, 999, 29]
 layout.dashboardHidden = [20, 999, 20]
 layout.dashboardPinned = [31, 20, 999]
@@ -79,14 +83,14 @@ layout.menuOrder = [103, 100, 100, 888]
 layout.menuHidden = [101, 102]
 layout.save(defaults)
 let loaded = GoldgramLayoutPreferences.load(defaults)
-precondition(loaded.dashboardOrder.count == 16 && loaded.dashboardOrder.prefix(2).elementsEqual([31,29]))
+precondition(loaded.dashboardOrder.count == 17 && loaded.dashboardOrder.prefix(2).elementsEqual([31,29]))
 precondition(loaded.dashboardHidden == [20] && loaded.dashboardPinned == [31])
 precondition(!loaded.visibleDashboard.contains(20) && loaded.visibleMenu == [103,100])
 precondition(loaded.customDashboard)
 GoldgramLayoutPreferences().save(defaults)
 precondition(!GoldgramLayoutPreferences.load(defaults).customDashboard)
 defaults.set(Data("broken".utf8), forKey: GoldgramLayoutPreferences.key)
-precondition(GoldgramLayoutPreferences.load(defaults).visibleDashboard.count == 16)
+precondition(GoldgramLayoutPreferences.load(defaults).visibleDashboard.count == 17)
 print("Goldgram #260 dashboard and menu preferences: defaults, ordering, hide/pin, roundtrip, corruption fallback OK")
 }
 runLayoutChecks()
@@ -188,3 +192,13 @@ assert "found = found.filter" in media_screen and "expiryWork?.cancel()" in medi
 assert "guard !current.nativeOnly else { return }" in media_screen
 assert "guard accountOK, !row.nativeOnly, let resource" in media_screen
 print("Goldgram #266 group TTL native-only, expiry, deletion and export gates OK")
+
+# The cleanup tile must route only to the existing native local archive action.
+mx_source = (Path(__file__).parent / "prepare_mx.py").read_text()
+archive_source = (Path(__file__).parent / "GoldgramArchiveScreen.swift").read_text()
+assert 'identifier:36 compact:NO' in mx_source
+assert 'if (identifier == 36)' in mx_source
+assert 'remove old root cleanup row' in mx_source
+assert '36: "Очистка архива"' in native
+assert 'включая свежие и личные' in archive_source
+print("Goldgram cleanup tile: stable layout ID, legacy full-clear warning and routing guards OK")

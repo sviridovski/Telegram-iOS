@@ -2264,3 +2264,31 @@ patch_260('  if (identifier == 34) {', '''  if (identifier == 35) {
   if (identifier == 34) {''', 'intelligence route')
 mx_ui_path.write_text(mx_ui_source)
 print('Goldgram: Channel Intelligence 2.0 dashboard entry')
+
+
+# Goldgram archive cleanup center: move the existing account-scoped action
+# to a dedicated configurable dashboard tile. Retention SQL and timers
+# intentionally remain unchanged in this presentation-only increment.
+patch_260('NSArray *known = @[@29,@30,@31,@33,@34,@35,@0,@20,@24,@27,@28,@25,@21,@22,@4,@23];',
+    'NSArray *known = @[@29,@30,@31,@33,@34,@35,@36,@0,@20,@24,@27,@28,@25,@21,@22,@4,@23];', 'cleanup layout ids')
+patch_260('[@[@29, @33, @34, @35, @0, @25] containsObject:identifier]',
+    '[@[@29, @33, @34, @35, @36, @0, @25] containsObject:identifier]', 'cleanup wide tile')
+patch_260(media_tile_anchor_261, '''  [stack addArrangedSubview:[self goldgramDashboardTile:
+    russian ? @"Очистка архива" : @"Archive cleanup"
+    subtitle:russian ? @"Ручная очистка и таймеры" : @"Manual cleanup and timers"
+    symbol:@"trash" tint:UIColor.systemOrangeColor identifier:36 compact:NO]];
+''' + media_tile_anchor_261, 'cleanup tile')
+patch_260('  if (identifier == 35) {', '''  if (identifier == 36) {
+    Class browser = NSClassFromString(@"GoldgramArchiveScreen");
+    if ([browser respondsToSelector:@selector(presentClearHistoryFromController:)]) {
+      [browser presentClearHistoryFromController:self];
+    }
+    return;
+  }
+  if (identifier == 35) {''', 'cleanup tile route')
+# The old root table row is redundant. Keep its original handler unreachable
+# from that table rather than changing the indices of any non-root settings.
+patch_260('  if (!self.goldgramSection) return 1;',
+          '  if (!self.goldgramSection) return 0;', 'remove old root cleanup row')
+mx_ui_path.write_text(mx_ui_source)
+print('Goldgram: dedicated archive cleanup dashboard entry')
