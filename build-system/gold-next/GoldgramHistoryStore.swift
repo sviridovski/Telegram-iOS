@@ -3,6 +3,9 @@
 // occurs until a future, independently tested atom calls prepare(accountId:).
 // Never infer an account ID from a message ID or a chat peer ID.
 import Foundation
+#if canImport(Synchronization)
+import Synchronization
+#endif
 import SQLite3
 import CryptoKit
 import Security
@@ -349,6 +352,62 @@ enum GoldgramIdleSQLiteMemory {
     }
 }
 
+// BEGIN GOLDGRAM_ENERGY_WRITER_V1
+enum GoldgramEnergyWriterMetric: Int, CaseIterable {
+    case beginOK, beginFailed, commitOK, commitFailed, rollbackOK, rollbackFailed, busy, locked, interrupted
+    case event0Attempt, event1Attempt, event2Attempt, knownAttempt, expiredAttempt, duplicateEditAttempt, revisionInsertedAttempt
+    case committed0, committed1, committed2, groupAttempt, groupItems, groupCommitted, groupRetry, groupDeferred, groupUncertain
+    case singleAttempt, nativeRetry, fenceOK, fenceFailed, pendingQueued, eligibleQueued, unresolvedAttempt
+}
+#if canImport(Synchronization)
+@available(iOS 18.0, macOS 15.0, *)
+final class GoldgramEnergyWriterProbe: @unchecked Sendable {
+    typealias Metric = GoldgramEnergyWriterMetric
+    private let gate = Synchronization.Atomic<UInt64>(0)
+    private let queue: DispatchQueue
+    private let key = DispatchSpecificKey<UInt8>()
+    private var generation: UInt64 = 0
+    private var values: [UInt64] = []
+    private var overflow = false
+    init(queue: DispatchQueue) {
+        self.queue = queue
+        queue.setSpecific(key: key, value: 1)
+    }
+    // Main-side lifecycle control. Same generation may pause/resume; zero clears admission.
+    func configure(_ g: UInt64, active: Bool) -> Bool {
+        guard g <= UInt64.max >> 1, g != 0 || !active else { return false }
+        gate.store((g << 1) | (active ? 1 : 0), ordering: .releasing)
+        return true
+    }
+    // Only the writer queue may mutate buckets. No clock, lock, dispatch or allocation while off.
+    func record(_ metric: Metric, units: UInt64 = 1) {
+        let state = gate.load(ordering: .acquiring)
+        guard state & 1 != 0, DispatchQueue.getSpecific(key: key) != nil else { return }
+        let g = state >> 1
+        if generation != g {
+            generation = g; values = Array(repeating: 0, count: Metric.allCases.count); overflow = false
+        }
+        let (sum, o) = values[metric.rawValue].addingReportingOverflow(units)
+        values[metric.rawValue] = o ? .max : sum; overflow = overflow || o
+    }
+    // Request only after disabling admission for this generation. The callback runs on
+    // the existing queue and may return nil if superseded. No sync or DB access.
+    func snapshot(_ g: UInt64, reply: @escaping @Sendable ([UInt64]?, Bool) -> Void) {
+        queue.async {
+            let state = self.gate.load(ordering: .acquiring)
+            guard g != 0, state == g << 1 else { reply(nil, false); return }
+            // No writer work was observed: zero is meaningful only for these fixed probes.
+            let result = self.generation == g ? self.values : Array(repeating: 0, count: Metric.allCases.count)
+            let lost = self.generation == g && self.overflow
+            self.values.removeAll(keepingCapacity: false); self.generation = 0; self.overflow = false
+            _ = self.gate.compareExchange(expected: state, desired: 0, ordering: .acquiringAndReleasing)
+            reply(result, lost)
+        }
+    }
+}
+#endif
+// END GOLDGRAM_ENERGY_WRITER_V1
+
 enum GoldgramHistoryStore {
     enum StorageError: Error {
         case invalidAccount
@@ -362,6 +421,17 @@ enum GoldgramHistoryStore {
         label: "goldgram.history.sqlite.setup",
         qos: .userInitiated
     )
+    #if canImport(Synchronization)
+    @available(iOS 18.0, macOS 15.0, *)
+    static let energyWriterProbe = GoldgramEnergyWriterProbe(queue: storageQueue)
+    #endif
+
+    static func energyRecord(_ metric: GoldgramEnergyWriterMetric, units: UInt64 = 1) {
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, macOS 15.0, *) { energyWriterProbe.record(metric, units: units) }
+        #endif
+    }
+
     // Closing admission never waits for SQLite. Only the serial queue owns
     // the FIFO and runs its work. A later close invalidates a queued reopen.
     private static let admissionLock = NSLock()
@@ -484,9 +554,10 @@ enum GoldgramHistoryStore {
     }
 
     fileprivate static func captureFenceResult() -> Int32 {
-        guard archiveIsOpen,deferred.isEmpty else { return 0 }
+        guard archiveIsOpen,deferred.isEmpty else { energyRecord(.fenceFailed); return 0 }
         let failed = nativeWriteFailed
         nativeWriteFailed = false
+        energyRecord(failed ? .fenceFailed : .fenceOK)
         return failed ? 0 : 1
     }
 
@@ -505,6 +576,8 @@ enum GoldgramHistoryStore {
                 }
             }
             if group.count >= 2 {
+                energyRecord(.groupAttempt)
+                energyRecord(.groupItems, units: UInt64(group.count))
                 let jobs = Array(deferred.prefix(group.count))
                 deferred.removeFirst(group.count)
                 var outcome = GoldgramBoundedTransaction.Outcome.deferred
@@ -526,7 +599,13 @@ enum GoldgramHistoryStore {
                         }
                     } catch { outcome = allowed() ? .retrySingles : .deferred }
                 }
-                if ran && outcome == .committed { continue }
+                if ran && outcome == .committed { energyRecord(.groupCommitted); continue }
+                switch outcome {
+                case .committed: energyRecord(.groupUncertain)
+                case .retrySingles: energyRecord(.groupRetry)
+                case .deferred: energyRecord(.groupDeferred)
+                case .uncertain: energyRecord(.groupUncertain)
+                }
                 // Retry only as original single transactions, in FIFO order.
                 // A failed/ambiguous commit never acknowledges the handoff.
                 // Stop this drain on ambiguity; existing fence remains false.
@@ -536,8 +615,9 @@ enum GoldgramHistoryStore {
                 continue
             }
             let work = deferred.removeFirst()
+            energyRecord(.singleAttempt)
             if !runWriter(work.single) { deferred.insert(work,at:0); break }
-            if nativeRetryRequested { nativeRetryRequested = false; break }
+            if nativeRetryRequested { energyRecord(.nativeRetry); nativeRetryRequested = false; break }
         }
     }
 
@@ -1083,7 +1163,22 @@ fileprivate extension GoldgramHistoryStore {
         if diagnosticLease?.diagnosticSample == true && diagnosticKind.transactionControl {
             GoldgramStabilityDiagnostics.emit(.sqlBegin, op: diagnosticLease?.diagnosticID ?? 0, detail: diagnosticKind.rawValue)
         }
-        defer { diagnosticLease?.diagnosticSQL(diagnosticKind, started: diagnosticStart, code: diagnosticCode) }
+        defer {
+            diagnosticLease?.diagnosticSQL(diagnosticKind, started: diagnosticStart, code: diagnosticCode)
+            let done = diagnosticCode == SQLITE_DONE
+            switch diagnosticKind {
+            case .begin: energyRecord(done ? .beginOK : .beginFailed)
+            case .commit: energyRecord(done ? .commitOK : .commitFailed)
+            case .rollback: energyRecord(done ? .rollbackOK : .rollbackFailed)
+            default: break
+            }
+            switch diagnosticCode & 0xff {
+            case SQLITE_BUSY: energyRecord(.busy)
+            case SQLITE_LOCKED: energyRecord(.locked)
+            case SQLITE_INTERRUPT: energyRecord(.interrupted)
+            default: break
+            }
+        }
         let rollback = sql == "ROLLBACK;"
         if GoldgramSQLiteLease.current?.cancelled == true && !rollback { throw StorageError.sqlite(SQLITE_INTERRUPT) }
         if rollback { sqlite3_progress_handler(db,0,nil,nil) }
@@ -3339,6 +3434,7 @@ fileprivate extension GoldgramHistoryStore {
             ?? Int64(Date().timeIntervalSince1970 * 1000)
         if kind == -1 && peer == 0 && event == 2 {
             func writeUnresolved() {
+                energyRecord(.unresolvedAttempt)
                 do {
                     let db = try archiveConnection(for: account)
                     try archiveSQL("INSERT OR IGNORE INTO unresolved_deletions(message_id, observed_at, update_key) VALUES(?, ?, ?);", db: db, ints: [Int64(id), now], text: "native.global")
@@ -3379,15 +3475,18 @@ fileprivate extension GoldgramHistoryStore {
         let key = event == 2 ? "native.delete.\(kind).\(peer).\(id)" : "native.edit.\(kind).\(peer).\(id).\(hash)"
         var expiredReplay = false
         func apply(_ db: OpaquePointer) throws {
+            energyRecord(event == 0 ? .event0Attempt : event == 1 ? .event1Attempt : .event2Attempt)
             let scope = [Int64(kind), peer, Int64(id)]
             expiredReplay = false
             // Check before touching original/revision data or the deletion flag.
             if (0...3).contains(kind), event == 2 || (event == 1 && edited > 0),
                try ageExpiredEvent(db: db, scope: scope, eventKind: Int64(event), key: key) {
                 expiredReplay = true
+                energyRecord(.expiredAttempt)
                 return
             }
             let alreadyKnown = try originalIsKnown(db: db, scope: scope)
+            if alreadyKnown { energyRecord(.knownAttempt) }
             try archiveSQL("INSERT OR IGNORE INTO dialogs(peer_kind,peer_id) VALUES(?,?);", db: db, ints: [Int64(kind),peer])
             let baseline = original ?? before ?? (event != 1 ? content : nil)
             try archiveSQL("INSERT OR IGNORE INTO messages(peer_kind,peer_id,message_id,first_seen_at,last_seen_at,original_observed,original_text) VALUES(?,?,?,?,?,?,?);", db: db, ints: scope + [now,now,known ? 1 : 0], text: known ? baseline : nil)
@@ -3418,6 +3517,7 @@ fileprivate extension GoldgramHistoryStore {
             if event != 0 {
                 try archiveSQL("INSERT OR IGNORE INTO events(peer_kind,peer_id,message_id,event_kind,source,server_time,observed_at,event_key) VALUES(?,?,?,?, '\(source)',NULLIF(?,0),?,?);", db: db, ints: scope + [Int64(event),edited,now], text: key)
                 duplicateEdit = event == 1 && sqlite3_changes(db) == 0
+                if duplicateEdit { energyRecord(.duplicateEditAttempt) }
             }
             let last = try lastSavedRevision(db: db, peerId: peer, messageId: id, peerKind: kind)
             // A delete receipt with no native body must never replace
@@ -3426,6 +3526,7 @@ fileprivate extension GoldgramHistoryStore {
             if hasContent && last?.text != content {
                 guard last?.index != Int64.max else { throw StorageError.sqlite(SQLITE_TOOBIG) }
                 try archiveSQL("INSERT INTO revisions(peer_kind,peer_id,message_id,version_index,observed_at,server_edit_at,revision_provenance,content) VALUES(?,?,?,?,?,NULLIF(?,0),3,?);", db: db, ints: scope + [(last?.index ?? -1)+1,now,edited], text: content)
+                energyRecord(.revisionInsertedAttempt)
             }
             if event == 0 && known && baseline != nil {
                 try recordAttempt(db: db, token: payload["evidenceAttempt"] as? String,
@@ -3434,6 +3535,7 @@ fileprivate extension GoldgramHistoryStore {
             }
         }
         func didCommit(_ pendingFile: URL?) {
+            energyRecord(event == 0 ? .committed0 : event == 1 ? .committed1 : .committed2)
             if let pendingFile { try? FileManager.default.removeItem(at: pendingFile) }
             if event != 0 && !expiredReplay { DispatchQueue.main.async { NotificationCenter.default.post(name: Notification.Name("GoldgramArchiveChanged"), object: NSNumber(value: account)) } }
         }
@@ -3480,6 +3582,7 @@ fileprivate extension GoldgramHistoryStore {
             storageQueue.async {
                 let wait = GoldgramStabilityDiagnostics.ms(queued)
                 if wait >= 100 { GoldgramStabilityDiagnostics.emit(.queueWait, ms: wait, important: true) }
+                if group != nil { energyRecord(.eligibleQueued) }
                 if archiveIsOpen {
                     deferred.append(ArchiveWork({ write(nil) },group:group))
                     drainDeferredWork()
@@ -3491,15 +3594,47 @@ fileprivate extension GoldgramHistoryStore {
                             Result { try stageOriginal(payload,key:"\(account)_\(kind)_\(peer)_\(id)",observed:now) }
                         })?.get() {
                             deferred.append(ArchiveWork({ write(file) }))
+                            energyRecord(.pendingQueued)
                             return
                         }
                     } catch { nativeWriteFailed = true }
                 }
                 deferred.append(ArchiveWork({ write(nil) },group:group))
+                energyRecord(.pendingQueued)
             }
         }
         return true // enqueued, not a synchronous claim of SQLite commit
     }
+}
+
+// Optional numeric-only diagnostics ABI. The buffer is borrowed for the callback
+// and must be copied before it returns. No message/account identifiers cross it.
+public typealias GoldgramEnergyWriterReplyV1 = @convention(c) (UInt64, UnsafePointer<UInt64>?, Int32, Int32) -> Void
+
+@_cdecl("goldgram_energy_writer_configure_v1")
+public func goldgramEnergyWriterConfigureV1(_ generation: UInt64, _ active: Int32) -> Int32 {
+    #if canImport(Synchronization)
+    if #available(iOS 18.0, macOS 15.0, *), active == 0 || active == 1 {
+        return GoldgramHistoryStore.energyWriterProbe.configure(generation, active: active == 1) ? 1 : 0
+    }
+    #endif
+    return 0
+}
+
+@_cdecl("goldgram_energy_writer_snapshot_v1")
+public func goldgramEnergyWriterSnapshotV1(_ generation: UInt64, _ reply: GoldgramEnergyWriterReplyV1?) -> Int32 {
+    #if canImport(Synchronization)
+    if #available(iOS 18.0, macOS 15.0, *), generation != 0, let reply {
+        GoldgramHistoryStore.energyWriterProbe.snapshot(generation) { values, overflow in
+            guard let values else { reply(generation, nil, 0, 0); return }
+            values.withUnsafeBufferPointer { buffer in
+                reply(generation, buffer.baseAddress, Int32(buffer.count), overflow ? 1 : 0)
+            }
+        }
+        return 1
+    }
+    #endif
+    return 0
 }
 
 @_cdecl("goldgram_capture_event_v1")
