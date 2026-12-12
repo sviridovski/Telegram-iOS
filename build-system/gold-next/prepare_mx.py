@@ -2434,3 +2434,41 @@ patch_260('''    if (self.goldgramAppliedLayout != layout && ![self.goldgramAppl
     [self goldgramDashboardLoadCounts];''', 'theme return refresh')
 mx_ui_path.write_text(mx_ui_source)
 print('Goldgram Theme Engine 1.0: runtime semantic provider, scoped dashboard, Gold fallback')
+
+
+# EN-02: one owned runtime snapshot, not count/fill across class registration.
+FILE_PICKER_BEFORE = (
+    '\t\tint numClasses = objc_getClassList(NULL, 0);\n'
+    '\t\tClass *classes = (__unsafe_unretained Class *)malloc(sizeof(Class) * numClasses);\n'
+    '\t\tnumClasses = objc_getClassList(classes, numClasses);\n'
+    '\t\t\n'
+    '\t\tClass DocumentPickerViewController = Nil;\n'
+    '\t\tClass LegacyICloudFileController = Nil;\n'
+    '\t\t\n'
+    '\t\tfor (int i = 0; i < numClasses; i++) {\n'
+    '\t\t\tClass cls = classes[i];\n'
+    '\t\t\tNSString *className = NSStringFromClass(cls);'
+)
+FILE_PICKER_AFTER = (
+    '\t\tunsigned int numClasses = 0;\n'
+    '\t\t__unsafe_unretained Class *classes = objc_copyClassList(&numClasses);\n'
+    '\t\tif (classes == NULL) return;\n'
+    '\t\t\n'
+    '\t\tClass DocumentPickerViewController = Nil;\n'
+    '\t\tClass LegacyICloudFileController = Nil;\n'
+    '\t\t\n'
+    '\t\tfor (unsigned int i = 0; i < numClasses; i++) {\n'
+    '\t\t\tClass cls = classes[i];\n'
+    '\t\t\tif (cls == Nil) continue;\n'
+    '\t\t\tNSString *className = NSStringFromClass(cls);'
+)
+
+
+def patch_file_picker(source):
+    if source.count(FILE_PICKER_BEFORE) != 1:
+        raise SystemExit('Goldgram EN-02 FilePickerFix snapshot anchor mismatch')
+    return source.replace(FILE_PICKER_BEFORE, FILE_PICKER_AFTER, 1)
+
+file_picker_path = root / 'Sources/tgapi/FilePickerFix.xm'
+file_picker_path.write_text(patch_file_picker(file_picker_path.read_text()))
+print('Goldgram EN-02: bounded Objective-C runtime class snapshot')
