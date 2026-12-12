@@ -62,11 +62,14 @@ final class GoldgramEnergyPanel: UITableViewController {
         case .running: return "Измерение идёт"
         case .paused: return "Пауза"
         case .collecting: return "Получение сводки"
-        case .ready: return "Сводка готова"
+        case .ready: return session.summary != nil ? "Сводка готова" : "Сводка недоступна"
         }
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        section == 0 ? "Пока измеряется ручной интервал, включая переходы через настройки. Источники с неполным покрытием отмечены в отчёте. Это CPU-время, а не джоули." : "Нет автоматического экспорта. При серьёзном нагреве остановите тест. Сводка хранится в памяти до удаления или нового запуска."
+        if section == 1 && session.state == .ready && session.summary == nil {
+            return "Не удалось сформировать JSON в пределах лимита 256 КиБ. Начните новый короткий замер. Неполный файл не экспортируется."
+        }
+        return section == 0 ? "Пока измеряется ручной интервал, включая переходы через настройки. Источники с неполным покрытием отмечены в отчёте. Это CPU-время, а не джоули." : "Нет автоматического экспорта. При серьёзном нагреве остановите тест. Сводка хранится в памяти до удаления или нового запуска."
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)

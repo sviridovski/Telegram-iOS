@@ -100,6 +100,11 @@ import Foundation
         let full = try report()
         precondition(full["registrationLoss"] as? Bool == true && full["receivedOwners"] as? Int == 16)
         precondition(unknown(full, "nativeOwnerSnapshots") && unknown(full, "sqliteTransactionBoundaries"))
+        let fullOwners = full["owners"] as! [[String: Any]]
+        precondition(fullOwners.allSatisfy { ($0["metrics"] as! [[String: Any]]).count == 39 })
+        for field in ["badgeReset", "badgeCacheHitMiss", "liveBridge", "metricKit", "stateReporting", "physicalEnergy"] {
+            precondition(unknown(full, field))
+        }
         precondition(((full["ledger"] as! [String: Any])["segments"] as! [Any]).count == 32)
         precondition(((full["ledger"] as! [String: Any])["omitted"] as! NSNumber).intValue > 0)
 
