@@ -247,7 +247,16 @@ public final class GGEnergySession {
         let trackerCoverage: [GGEnergyMetric] = [.viewsCandidate, .viewsSuppressed, .reactionsCandidate, .reactionsSuppressed]
         let sqliteCoverage: [GGEnergyMetric] = [.sqliteBeginDeferred, .sqliteBeginImmediate, .sqliteCommit, .sqliteCheckpointPassive,
             .sqliteBeginFailed, .sqliteCommitFailed, .sqliteCheckpointFailed, .sqliteLockContention]
-        let sqliteObserved = report?.owners.contains { $0.kind == .sqliteValueBox } ?? false
+        let observedKinds = Set(report?.owners.map { $0.kind } ?? [])
+        let sqliteObserved = observedKinds.contains(.sqliteValueBox)
+        let nativeIncomplete = report?.incomplete ?? true
+        var missing = ["rpcWire", "uiFramesAndCoverage", "mediaAndOtherSurfaces", "badgeReset", "liveBridge", "metricKit", "stateReporting", "physicalEnergy", "sqliteStatementSteps", "sqliteRollback", "sqliteCheckpointPages", "sqliteAutoCheckpoint", "postboxTransactionReason"]
+        if nativeIncomplete { missing.append("nativeOwnerSnapshots") }
+        if !observedKinds.contains(.postbox) { missing.append("postboxCounters") }
+        if !observedKinds.contains(.main) { missing.append("mainUICounters") }
+        if !observedKinds.contains(.accountViewTracker) { missing.append("viewTrackerCounters") }
+        if !sqliteObserved { missing.append("sqliteTransactionBoundaries") }
+        else if nativeIncomplete { missing.append("sqliteTransactionBoundariesPartial") }
         let owners = (report?.owners ?? []).map { row in
             let metrics = row.kind == .postbox ? covered : (row.kind == .accountViewTracker ? trackerCoverage : (row.kind == .main ? uiCoverage : (row.kind == .sqliteValueBox ? sqliteCoverage : [])))
             return Owner(kind: row.kind.rawValue, metrics: metrics.map {
@@ -265,11 +274,9 @@ public final class GGEnergySession {
             ledger: a.ledger, hadUnmeasuredPause: a.hadPause,
             expectedOwners: report?.expectedOwners ?? 0, owners: owners,
             registrationLoss: report?.registrationLoss ?? false,
-            unmeasured: (writerStatus == .observed ? [] : ["mxWriter"]) + ["rpcWire", "uiFramesAndCoverage", "mediaAndOtherSurfaces", "metricKit", "physicalEnergy", "sqliteStatementSteps", "sqliteRollback", "sqliteCheckpointPages", "sqliteAutoCheckpoint", "postboxTransactionReason"] + (sqliteObserved ? [] : ["sqliteTransactionBoundaries"]) + (buildSHA == nil ? ["buildSHA"] : []),
+            unmeasured: (writerStatus == .observed ? [] : ["mxWriter"]) + missing + (buildSHA == nil ? ["buildSHA"] : []),
             mxWriterStatus: writerStatus, mxWriter: writerSnapshot, receivedOwners: owners.count)
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let bytes = try? encoder.encode(value), bytes.count <= 256 * 1024 { summary = bytes }
-        else { summary = nil }
+        summary = ggEnergyEncodeSummary(value)
         active = nil; state = .ready
     }
     public func discard() -> Bool {
