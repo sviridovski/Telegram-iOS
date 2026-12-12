@@ -131,6 +131,7 @@ jobs:
             energy_runtime=submodules/Postbox/Sources/GoldgramEnergyRuntime.swift
             energy_session=submodules/Postbox/Sources/GoldgramEnergySession.swift
             energy_report=submodules/Postbox/Sources/GoldgramEnergyReportCodec.swift
+            energy_media=submodules/Postbox/Sources/GoldgramEnergyMediaCounts.swift
             energy_writer_bridge=submodules/Postbox/Sources/GoldgramEnergyWriterBridge.swift
             energy_ui=submodules/Postbox/Sources/GoldgramEnergyUIProbe.swift
             swiftc -O -swift-version 5 -warnings-as-errors "$energy_core" build-system/gold-next/test_energy_monitor_core.swift -o "$RUNNER_TEMP/gg-energy-core"
@@ -142,7 +143,7 @@ jobs:
             swiftc -O -swift-version 5 -warnings-as-errors "$energy_core" "$energy_runtime" "$energy_session" "$energy_writer_bridge" "$energy_report" "$energy_ui" build-system/gold-next/test_energy_report.swift -o "$RUNNER_TEMP/gg-energy-report"
             "$RUNNER_TEMP/gg-energy-report"
             energy_views=submodules/Postbox/Sources/GoldgramEnergyViewProbe.swift
-            swiftc -O -swift-version 5 -warnings-as-errors "$energy_core" "$energy_runtime" "$energy_session" "$energy_writer_bridge" "$energy_report" "$energy_views" "$energy_ui" build-system/gold-next/test_energy_view_probe.swift -o "$RUNNER_TEMP/gg-energy-views"
+            swiftc -O -swift-version 5 -warnings-as-errors "$energy_core" "$energy_runtime" "$energy_session" "$energy_writer_bridge" "$energy_report" "$energy_views" "$energy_media" "$energy_ui" build-system/gold-next/test_energy_view_probe.swift -o "$RUNNER_TEMP/gg-energy-views"
             "$RUNNER_TEMP/gg-energy-views"
             swiftc -O -swift-version 5 -warnings-as-errors "$energy_core" "$energy_runtime" "$energy_session" "$energy_writer_bridge" "$energy_report" "$energy_ui" build-system/gold-next/test_energy_writer_bridge.swift -o "$RUNNER_TEMP/gg-energy-writer-bridge"
             "$RUNNER_TEMP/gg-energy-writer-bridge"
@@ -157,9 +158,12 @@ jobs:
             swiftc -frontend -parse submodules/Postbox/Sources/SqliteValueBox.swift
             swiftc -O -swift-version 5 -warnings-as-errors submodules/Postbox/Sources/GoldgramEnergyPostboxReason.swift build-system/gold-next/test_energy_postbox_reason.swift -o "$RUNNER_TEMP/gg-energy-postbox-reason"
             "$RUNNER_TEMP/gg-energy-postbox-reason"
+            swiftc -O -swift-version 5 -warnings-as-errors "$energy_media" build-system/gold-next/test_energy_media_counts.swift -o "$RUNNER_TEMP/gg-energy-media-counts"
+            "$RUNNER_TEMP/gg-energy-media-counts"
+            swiftc -frontend -parse submodules/Postbox/Sources/MediaBoxFileManager.swift submodules/Postbox/Sources/MediaBoxFileContextV2Impl.swift submodules/TelegramCore/Sources/State/GoldgramNativeHistory.swift
             swiftc -frontend -parse submodules/Postbox/Sources/Postbox.swift
             swiftc -frontend -parse submodules/TelegramCore/Sources/State/AccountViewTracker.swift
-            xcrun swiftc -swift-version 5 -warnings-as-errors -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios15.0 "$energy_core" "$energy_runtime" "$energy_session" "$energy_writer_bridge" "$energy_report" "$energy_views" "$energy_ui" submodules/Postbox/Sources/GoldgramEnergyExport.swift
+            xcrun swiftc -swift-version 5 -warnings-as-errors -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios15.0 "$energy_core" "$energy_runtime" "$energy_session" "$energy_writer_bridge" "$energy_report" "$energy_views" "$energy_media" "$energy_ui" submodules/Postbox/Sources/GoldgramEnergyExport.swift
             swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramEnergyPanel.swift
             python3 build-system/gold-next/run_retention_guard.py
             python3 build-system/gold-next/run_notification_handoff.py

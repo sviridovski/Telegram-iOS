@@ -493,6 +493,7 @@ public final class MediaBoxFileContextV2Impl: MediaBoxFileContext {
         /// what that means (a fetch fails, a local store is merely logged).
         private func processWrite(resourceOffset: Int64, data: Data, dataRange: Range<Int64>) -> Bool {
             guard let destinationFile = self.destinationFile else {
+                self.manager.goldgramEnergyRecordWrite(requested: dataRange.count, succeeded: false)
                 postboxLog("MediaBoxFileContextV2Impl: no destination file for \(self.partialPath)")
                 return false
             }
@@ -522,6 +523,7 @@ public final class MediaBoxFileContextV2Impl: MediaBoxFileContext {
             }
             
             if let failure = failure {
+                self.manager.goldgramEnergyRecordWrite(requested: dataRange.count, succeeded: false)
                 postboxLog("MediaBoxFileContextV2Impl: \(failure) at \(self.partialPath)")
                 return false
             } else {
@@ -530,6 +532,7 @@ public final class MediaBoxFileContextV2Impl: MediaBoxFileContext {
                 self.fileMap.serialize(manager: self.manager, to: self.metaPath)
                 
                 self.storageBox?.update(id: self.resourceId, size: self.fileMap.sum)
+                self.manager.goldgramEnergyRecordWrite(requested: dataRange.count, succeeded: true)
                 return true
             }
         }

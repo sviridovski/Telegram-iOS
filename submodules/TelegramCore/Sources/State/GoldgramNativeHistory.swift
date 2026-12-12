@@ -1025,6 +1025,8 @@ private enum GoldgramInlineArchiveReconciler {
         guard !ids.isEmpty else { return }
         let _ = (account.postbox.transaction { transaction -> Void in
             guard goldgramNativeHistoryEnabled() else { return }
+            transaction.goldgramEnergyCount(.inlineReconcileTransactions)
+            transaction.goldgramEnergyCount(.inlineReconcileItems, units: UInt64(ids.count))
             for id in ids {
                 goldgramApplyVerifiedInlineHistory(
                     accountPeerId: account.peerId, transaction: transaction, id: id)

@@ -16,6 +16,7 @@ import Foundation
             GGEnergyRuntimeOwner(coordinator: c, kind: kind, enqueue: { jobs.append($0) })
         }
         let sqlite = owner(.sqliteValueBox)
+        let media = owner(.mediaFileManager)
         func drain() {
             let q = jobs; jobs = []; q.forEach { $0() }
             var done = false; DispatchQueue.main.async { done = true }
@@ -74,6 +75,17 @@ import Foundation
         precondition(!unknown(sampled, "sqliteTransactionBoundaries") && !unknown(sampled, "sqliteTransactionBoundariesPartial"))
         precondition(!metrics.contains { $0["index"] as? Int == GGEnergyMetric.mediaBytes.rawValue })
         precondition(!String(decoding: s.summary!, as: UTF8.self).contains("987654321"))
+
+        precondition(s.begin(scenario: .media, mode: .counters, thermal: 0) && media.enter())
+        media.count(.mediaWriteCalls, units: 2); media.count(.mediaWriteRequestedBytes, units: 4096)
+        media.count(.mediaBytes, units: 2048); media.count(.mediaWriteFailures)
+        precondition(s.stop(completion: {})); withExtendedLifetime(media) { drain() }
+        let mediaReport = try report()
+        let mediaRow = (mediaReport["owners"] as! [[String: Any]])[0]
+        let mediaMetrics = mediaRow["metrics"] as! [[String: Any]]
+        let mediaValues = Dictionary(uniqueKeysWithValues: mediaMetrics.map { ($0["name"] as! String, ($0["bucket"] as! [String: Any])["total"] as! Int) })
+        precondition(mediaValues == ["mediaWriteCalls":2,"mediaWriteRequestedBytes":4096,"mediaBytes":2048,"mediaWriteFailures":1])
+        precondition(!unknown(mediaReport, "mediaWriteReturns") && unknown(mediaReport, "mediaOtherIO"))
 
         // Max registration count, overflow counters, bounded 32-segment ledger.
         precondition(s.begin(scenario: .list, mode: .counters, thermal: 0))

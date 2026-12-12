@@ -17,6 +17,27 @@ public struct GGEnergyReplyFields<Peer: Equatable>: Equatable {
 // Storage belongs to the existing AccountViewTracker serial queue. No per-event
 // dispatch, registry lock after registration, or dependency on TelegramCore.
 public enum GGEnergyViewProbe {
+    public static func recordExtendedMedia(_ storage: inout AnyObject?, candidates: Int, admitted: Int,
+                                           enqueue: @escaping (@escaping () -> Void) -> Void) {
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, macOS 15.0, *) {
+            let coordinator = GGEnergyRuntime.coordinator
+            guard coordinator.generation != 0,
+                  let counts = GGEnergyExtendedMediaCounts(candidates: candidates, admitted: admitted) else { return }
+            let owner: GGEnergyRuntimeOwner
+            if let existing = storage as? GGEnergyRuntimeOwner { owner = existing }
+            else {
+                owner = GGEnergyRuntimeOwner(coordinator: coordinator, kind: .accountViewTracker, enqueue: enqueue)
+                storage = owner
+            }
+            guard owner.enter() else { return }
+            owner.count(.extendedMediaScans)
+            owner.count(.extendedMediaCandidate, units: counts.candidates)
+            owner.count(.extendedMediaSuppressed, units: counts.suppressed)
+        }
+        #endif
+    }
+
     public static func record(_ storage: inout AnyObject?, reactions: Bool, candidates: Int, admitted: Int,
                               enqueue: @escaping (@escaping () -> Void) -> Void) {
         #if canImport(Synchronization)

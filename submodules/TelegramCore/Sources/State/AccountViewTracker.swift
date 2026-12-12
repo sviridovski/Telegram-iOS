@@ -1063,6 +1063,9 @@ public final class AccountViewTracker {
                     addedMessageIds.append(messageId)
                 }
             }
+            let energyQueue = self.queue
+            GGEnergyViewProbe.recordExtendedMedia(&self.goldgramEnergyViewProbe, candidates: messageIds.count, admitted: addedMessageIds.count,
+                enqueue: { action in energyQueue.async { action() } })
             
             if !addedMessageIds.isEmpty {
                 for (peerId, messageIds) in messagesIdsGroupedByPeerId(Set(addedMessageIds)) {

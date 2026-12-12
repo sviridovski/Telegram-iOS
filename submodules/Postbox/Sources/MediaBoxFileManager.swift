@@ -128,12 +128,37 @@ public final class MediaBoxFileManager {
     private var contexts: [Int: ItemContext] = [:]
     private var nextItemId: Int = 0
     private let maxOpenFiles: Int
+    private var goldgramEnergyMediaOwner: AnyObject?
     
     public init(queue: Queue?) {
         self.queue = queue
         self.maxOpenFiles = 16
     }
     
+    // Observe existing processWrite returns on the shared data queue, not one
+    // owner per resource. These are logical requested/full-write bytes, not disk IO.
+    func goldgramEnergyRecordWrite(requested: Int, succeeded: Bool) {
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, macOS 15.0, *) {
+            let coordinator = GGEnergyRuntime.coordinator
+            guard coordinator.generation != 0, let queue = self.queue, queue.isCurrent(),
+                  let counts = GGEnergyMediaWriteCounts(requested: requested, succeeded: succeeded) else { return }
+            let owner: GGEnergyRuntimeOwner
+            if let existing = self.goldgramEnergyMediaOwner as? GGEnergyRuntimeOwner { owner = existing }
+            else {
+                owner = GGEnergyRuntimeOwner(coordinator: coordinator, kind: .mediaFileManager,
+                    enqueue: { action in queue.async { action() } })
+                self.goldgramEnergyMediaOwner = owner
+            }
+            guard owner.enter() else { return }
+            owner.count(.mediaWriteCalls)
+            owner.count(.mediaWriteRequestedBytes, units: counts.requested)
+            owner.count(.mediaBytes, units: counts.accepted)
+            owner.count(.mediaWriteFailures, units: counts.failed)
+        }
+        #endif
+    }
+
     func open(path: String, mode: Mode) -> Item? {
         if let queue = self.queue {
             assert(queue.isCurrent())

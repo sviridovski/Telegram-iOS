@@ -21,12 +21,16 @@ import Foundation
         func record(_ reactions: Bool, _ c: Int, _ a: Int) {
             GGEnergyViewProbe.record(&storage, reactions: reactions, candidates: c, admitted: a, enqueue: { jobs.append($0) })
         }
+        func extended(_ c: Int, _ a: Int) {
+            GGEnergyViewProbe.recordExtendedMedia(&storage, candidates: c, admitted: a, enqueue: { jobs.append($0) })
+        }
         let c = GGEnergyRuntime.coordinator
-        record(false, 10, 4); precondition(storage == nil && jobs.isEmpty)
+        record(false, 10, 4); extended(10, 4); precondition(storage == nil && jobs.isEmpty)
         let session = GGEnergySession(coordinator: c, clock: { 100 }, cpu: { 1 })
         precondition(session.begin(scenario: .channel, mode: .counters, thermal: 0))
         record(false, 10, 4); record(false, 2, 0); record(true, 5, 2); record(true, 1, 2)
-        session.pause(); record(false, 999, 0); session.resume(thermal: 0)
+        extended(10, 4); extended(0, 0); extended(1, 2)
+        session.pause(); record(false, 999, 0); extended(999, 0); session.resume(thermal: 0)
         record(true, 1, 1)
         var done = false; precondition(session.stop { done = true })
         precondition(jobs.count == 1 && !done)
@@ -41,7 +45,7 @@ import Foundation
         precondition(owners.count == 1 && owners[0]["kind"] as? Int == 4)
         let metrics = owners[0]["metrics"] as! [[String: Any]]
         let values = Dictionary(uniqueKeysWithValues: metrics.map { ($0["name"] as! String, ($0["bucket"] as! [String: Any])["total"] as! Int) })
-        precondition(values == ["viewsCandidate":12,"viewsSuppressed":8,"reactionsCandidate":6,"reactionsSuppressed":3])
+        precondition(values == ["viewsCandidate":12,"viewsSuppressed":8,"reactionsCandidate":6,"reactionsSuppressed":3,"extendedMediaScans":2,"extendedMediaCandidate":10,"extendedMediaSuppressed":6])
         precondition(session.discard()); record(false, 9, 0); precondition(jobs.isEmpty)
         print("EN-04 view fixture PASS: normalized reply fields, off/pause, candidate/suppression, owner coverage")
     }

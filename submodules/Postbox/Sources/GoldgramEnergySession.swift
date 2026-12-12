@@ -243,25 +243,33 @@ public final class GGEnergySession {
             .writerAccepted, .writerRejected, .eventUnknown, .viewsRPC, .viewsRPCMessageIDs, .viewsEqual, .viewsChanged,
             .reactionsRPC, .reactionsRPCMessageIDs, .reactionsEqual, .reactionsChanged,
             .postboxReasonOrdinary, .postboxReasonInteractive, .postboxReasonSignal, .postboxReasonInteractiveSignal,
-            .postboxReasonViewsPrepare, .postboxReasonViewsApply, .postboxReasonReactionsPrepare, .postboxReasonReactionsApply]
+            .postboxReasonViewsPrepare, .postboxReasonViewsApply, .postboxReasonReactionsPrepare, .postboxReasonReactionsApply,
+            .inlineReconcileTransactions, .inlineReconcileItems]
         let uiCoverage: [GGEnergyMetric] = [.historyTransition, .historyAllUpdated, .displayedRange, .displayedRangeEmpty,
             .coreListTransaction, .coreListInsert, .coreListUpdate, .coreListDelete, .coreListNoItemChanges, .chatListFilterApply, .apply]
-        let trackerCoverage: [GGEnergyMetric] = [.viewsCandidate, .viewsSuppressed, .reactionsCandidate, .reactionsSuppressed]
+        let trackerCoverage: [GGEnergyMetric] = [.viewsCandidate, .viewsSuppressed, .reactionsCandidate, .reactionsSuppressed,
+            .extendedMediaScans, .extendedMediaCandidate, .extendedMediaSuppressed]
+        let mediaCoverage: [GGEnergyMetric] = [.mediaWriteCalls, .mediaWriteRequestedBytes, .mediaBytes, .mediaWriteFailures]
         let sqliteCoverage: [GGEnergyMetric] = [.sqliteBeginDeferred, .sqliteBeginImmediate, .sqliteCommit, .sqliteCheckpointPassive,
             .sqliteBeginFailed, .sqliteCommitFailed, .sqliteCheckpointFailed, .sqliteLockContention]
         let observedKinds = Set(report?.owners.map { $0.kind } ?? [])
         let sqliteObserved = observedKinds.contains(.sqliteValueBox)
         let nativeIncomplete = report?.incomplete ?? true
-        var missing = ["rpcWire", "uiFramesAndCoverage", "mediaAndOtherSurfaces", "badgeReset", "liveBridge", "metricKit", "stateReporting", "physicalEnergy", "sqliteStatementSteps", "sqliteRollback", "sqliteCheckpointPages", "sqliteAutoCheckpoint", "postboxOtherSemanticReasons"]
+        var missing = ["rpcWire", "uiFramesAndCoverage", "mediaAndOtherSurfaces", "mediaOtherIO", "extendedMediaRPC", "badgeReset", "badgeCacheHitMiss", "liveBridge", "metricKit", "stateReporting", "physicalEnergy", "sqliteStatementSteps", "sqliteRollback", "sqliteCheckpointPages", "sqliteAutoCheckpoint", "postboxOtherSemanticReasons"]
         if nativeIncomplete { missing.append("nativeOwnerSnapshots") }
         if !observedKinds.contains(.postbox) { missing.append("postboxCounters"); missing.append("postboxTransactionReason") }
         else if nativeIncomplete { missing.append("postboxTransactionReasonPartial") }
         if !observedKinds.contains(.main) { missing.append("mainUICounters") }
-        if !observedKinds.contains(.accountViewTracker) { missing.append("viewTrackerCounters") }
+        if !observedKinds.contains(.accountViewTracker) { missing.append("viewTrackerCounters"); missing.append("extendedMediaScans") }
+        else if nativeIncomplete { missing.append("extendedMediaScansPartial") }
+        if !observedKinds.contains(.mediaFileManager) { missing.append("mediaWriteReturns") }
+        else if nativeIncomplete { missing.append("mediaWriteReturnsPartial") }
+        if !observedKinds.contains(.postbox) { missing.append("inlineReconcile") }
+        else if nativeIncomplete { missing.append("inlineReconcilePartial") }
         if !sqliteObserved { missing.append("sqliteTransactionBoundaries") }
         else if nativeIncomplete { missing.append("sqliteTransactionBoundariesPartial") }
         let owners = (report?.owners ?? []).map { row in
-            let metrics = row.kind == .postbox ? covered : (row.kind == .accountViewTracker ? trackerCoverage : (row.kind == .main ? uiCoverage : (row.kind == .sqliteValueBox ? sqliteCoverage : [])))
+            let metrics = row.kind == .postbox ? covered : (row.kind == .accountViewTracker ? trackerCoverage : (row.kind == .main ? uiCoverage : (row.kind == .sqliteValueBox ? sqliteCoverage : (row.kind == .mediaFileManager ? mediaCoverage : []))))
             return Owner(kind: row.kind.rawValue, metrics: metrics.map {
                 Metric(index: $0.rawValue, name: String(describing: $0), bucket: row.snapshot.buckets[$0.rawValue])
             }, late: row.snapshot.late, lateOverflow: row.snapshot.lateOverflow)
