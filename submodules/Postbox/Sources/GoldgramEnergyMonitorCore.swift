@@ -4,10 +4,12 @@ import Foundation
 // The coordinator must gate generations before requesting owner snapshots.
 // No global mutable state, timer, I/O, network, or locking here.
 enum GGEnergyMode: Int, Codable { case off, counters, sampled }
-enum GGEnergyMetric: Int, CaseIterable, Codable {
+public enum GGEnergyMetric: Int, CaseIterable, Codable {
     case viewsCandidate, viewsRPC, viewsEqual, viewsChanged, reactionsCandidate, reactionsRPC, reactionsEqual, reactionsChanged
     case preprocess, captureAllowed, snapshotNew, snapshotEqual, snapshotChanged, serializedBytes
     case event0, event1, event2, commit, rollback, busy, pending, apply, badgeReset, mediaBytes
+    case postboxTransaction, postboxUpdate, postboxSkip, postboxCommitReturned
+    case snapshotObjectBytes, snapshotEviction, pendingEviction, writerAttempt, writerAccepted, writerRejected, eventUnknown
 }
 struct GGEnergyBucket: Codable, Equatable {
     private(set) var total: UInt64 = 0

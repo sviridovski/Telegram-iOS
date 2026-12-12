@@ -22,6 +22,9 @@ public protocol StoreOrUpdateMessageAction: AnyObject {
 public final class Transaction {
     private let queue: Queue
     private weak var postbox: PostboxImpl?
+    // Non-nil only in a transaction admitted to an explicitly enabled generation.
+    private var goldgramEnergyOwner: AnyObject?
+    private var goldgramEnergyTransactionSpan: GGEnergyToken?
     var disposed = false
     
     fileprivate init(queue: Queue, postbox: PostboxImpl) {
@@ -29,6 +32,46 @@ public final class Transaction {
 
         self.queue = queue
         self.postbox = postbox
+        self.goldgramEnergyOwner = postbox.goldgramEnergyOwnerForTransaction()
+        self.goldgramEnergyTransactionSpan = self.goldgramEnergyStart(.postboxTransaction)
+    }
+
+    public var goldgramEnergyEnabled: Bool { self.goldgramEnergyOwner != nil }
+
+    public func goldgramEnergyCount(_ metric: GGEnergyMetric, units: UInt64 = 1) {
+        guard let raw = self.goldgramEnergyOwner else { return }
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, macOS 15.0, *), let owner = raw as? GGEnergyRuntimeOwner {
+            owner.count(metric, units: units)
+        }
+        #endif
+    }
+
+    private func goldgramEnergyStart(_ metric: GGEnergyMetric) -> GGEnergyToken? {
+        guard let raw = self.goldgramEnergyOwner else { return nil }
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, macOS 15.0, *), let owner = raw as? GGEnergyRuntimeOwner {
+            return owner.start(metric)
+        }
+        #endif
+        return nil
+    }
+
+    private func goldgramEnergyFinish(_ token: inout GGEnergyToken?) {
+        guard token != nil, let raw = self.goldgramEnergyOwner else { return }
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, macOS 15.0, *), let owner = raw as? GGEnergyRuntimeOwner {
+            owner.finish(&token)
+        }
+        #endif
+    }
+
+    fileprivate func goldgramEnergyAfterCommit() {
+        self.goldgramEnergyCount(.postboxCommitReturned)
+        var span = self.goldgramEnergyTransactionSpan
+        self.goldgramEnergyTransactionSpan = nil
+        self.goldgramEnergyFinish(&span)
+        self.goldgramEnergyOwner = nil
     }
 
     /// Runs `f` on the Postbox queue once this transaction has committed, after everything it wrote can be read
@@ -658,8 +701,12 @@ public final class Transaction {
         assert(!self.disposed)
         self.postbox?.updateMessage(transaction: self, id: id, update: { current in
             switch update(current) {
-            case let .update(message): return .update(preprocess ? self.prepareStoreMessage(message) : message)
-            case .skip: return .skip
+            case let .update(message):
+                self.goldgramEnergyCount(.postboxUpdate)
+                return .update(preprocess ? self.prepareStoreMessage(message) : message)
+            case .skip:
+                self.goldgramEnergyCount(.postboxSkip)
+                return .skip
             }
         })
     }
@@ -668,7 +715,11 @@ public final class Transaction {
     private func prepareStoreMessage(_ message: StoreMessage) -> StoreMessage {
         guard !self.preparingStoreMessage, let prepare = self.postbox?.storeMessagePreprocessor else { return message }
         self.preparingStoreMessage = true
-        defer { self.preparingStoreMessage = false }
+        var energySpan = self.goldgramEnergyStart(.preprocess)
+        defer {
+            self.goldgramEnergyFinish(&energySpan)
+            self.preparingStoreMessage = false
+        }
         return prepare(self, message)
     }
     
@@ -1732,6 +1783,30 @@ public func openPostbox(basePath: String, seedConfiguration: SeedConfiguration, 
 
 final class PostboxImpl {
     public let queue: Queue
+    // Owner storage is confined to this existing Postbox queue.
+    // AnyObject keeps the old deployment target independent of Synchronization.
+    private var goldgramEnergyOwnerStorage: AnyObject?
+
+    fileprivate func goldgramEnergyOwnerForTransaction() -> AnyObject? {
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, macOS 15.0, *) {
+            let coordinator = GGEnergyRuntime.coordinator
+            guard coordinator.generation != 0 else { return nil }
+            let owner: GGEnergyRuntimeOwner
+            if let existing = self.goldgramEnergyOwnerStorage as? GGEnergyRuntimeOwner {
+                owner = existing
+            } else {
+                let queue = self.queue
+                owner = GGEnergyRuntimeOwner(coordinator: coordinator, kind: .postbox, enqueue: { action in
+                    queue.async { action() }
+                })
+                self.goldgramEnergyOwnerStorage = owner
+            }
+            return owner.enter() ? owner : nil
+        }
+        #endif
+        return nil
+    }
     public let seedConfiguration: SeedConfiguration
     private let basePath: String
     let valueBox: SqliteValueBox
@@ -3454,6 +3529,7 @@ final class PostboxImpl {
         let (updatedTransactionState, updatedMasterClientId) = self.beforeCommit(currentTransaction: transaction)
         transaction.disposed = true
         self.valueBox.commit()
+        transaction.goldgramEnergyAfterCommit()
         
         let endTime = CFAbsoluteTimeGetCurrent()
         let transactionDuration = endTime - startTime

@@ -128,10 +128,15 @@ func goldgramSaveSnapshot(transaction: Transaction, message: StoreMessage) -> Bo
     let authorId = message.authorId ?? previousAuthor?.id
     let authorName = authorId.flatMap { transaction.getPeer($0) }.flatMap(goldgramPeerDisplayName) ?? previousAuthor?.name
     guard let snapshot = GoldgramSnapshot(message, authorId: authorId, authorName: authorName), let entry = CodableEntry(snapshot) else { return false }
+    if transaction.goldgramEnergyEnabled {
+        transaction.goldgramEnergyCount(.snapshotObjectBytes, units: UInt64(snapshot.objects.count))
+    }
     let archived = message.localTags.contains(goldgramDeletedMessageTag) || message.attributes.contains(where: { $0 is GoldgramMessageHistoryAttribute })
     let key = goldgramSnapshotKey(id, archived: archived)
     if archived {
-        let changed = transaction.retrieveItemCacheEntry(id: key) != entry
+        let existing = transaction.retrieveItemCacheEntry(id: key)
+        let changed = existing != entry
+        transaction.goldgramEnergyCount(existing == nil ? .snapshotNew : (changed ? .snapshotChanged : .snapshotEqual))
         if changed { transaction.putItemCacheEntry(id: key, entry: entry) }
         if id.peerId.namespace != Namespaces.Peer.CloudChannel, let slot = CodableEntry(GoldgramSnapshotSlot(id: id)) {
             transaction.putItemCacheEntry(id: goldgramGlobalKey(id.id), entry: slot)
@@ -139,12 +144,17 @@ func goldgramSaveSnapshot(transaction: Transaction, message: StoreMessage) -> Bo
         return changed
     }
     let existing = transaction.retrieveItemCacheEntry(id: key)
-    if existing == entry { return false }
+    if existing == entry {
+        transaction.goldgramEnergyCount(.snapshotEqual)
+        return false
+    }
+    transaction.goldgramEnergyCount(existing == nil ? .snapshotNew : .snapshotChanged)
     if existing == nil {
         let cursorKey = goldgramSlotKey(-1)
         let next = transaction.retrieveItemCacheEntry(id: cursorKey)?.get(GoldgramSnapshotCursor.self)?.next ?? 0
         let slotKey = goldgramSlotKey(next)
         if let old = transaction.retrieveItemCacheEntry(id: slotKey)?.get(GoldgramSnapshotSlot.self)?.id {
+            transaction.goldgramEnergyCount(.snapshotEviction)
             transaction.removeItemCacheEntry(id: goldgramSnapshotKey(old))
             if old.peerId.namespace != Namespaces.Peer.CloudChannel,
                transaction.retrieveItemCacheEntry(id: goldgramSnapshotKey(old, archived: true)) == nil {

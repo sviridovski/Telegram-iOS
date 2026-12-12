@@ -1331,7 +1331,21 @@ private func goldgramArchiveText(_ text: String, _ media: [Media]) -> String {
 private func goldgramWrite(_ payload: [String: Any], transaction: Transaction? = nil) -> Bool {
     guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), data.count <= 300000,
           let json = String(data: data, encoding: .utf8) else { return false }
-    if let writer = goldgramNativeWriter() { return json.withCString { writer($0) == 1 } }
+    if let transaction, transaction.goldgramEnergyEnabled {
+        transaction.goldgramEnergyCount(.serializedBytes, units: UInt64(data.count))
+        switch (payload["eventKind"] as? NSNumber)?.int32Value {
+        case 0: transaction.goldgramEnergyCount(.event0)
+        case 1: transaction.goldgramEnergyCount(.event1)
+        case 2: transaction.goldgramEnergyCount(.event2)
+        default: transaction.goldgramEnergyCount(.eventUnknown)
+        }
+    }
+    if let writer = goldgramNativeWriter() {
+        transaction?.goldgramEnergyCount(.writerAttempt)
+        let accepted = json.withCString { writer($0) == 1 }
+        transaction?.goldgramEnergyCount(accepted ? .writerAccepted : .writerRejected)
+        return accepted
+    }
     guard let transaction, payload["text"] as? String != "[Содержимое не было получено]" else { return false }
     var items = transaction.retrieveItemCacheEntry(id: goldgramPendingKey)?.get(GoldgramPendingEvents.self)?.items ?? []
     items.append(GoldgramPendingEvent(data: data, kind: (payload["eventKind"] as? NSNumber)?.int32Value ?? 0))
@@ -1339,9 +1353,11 @@ private func goldgramWrite(_ payload: [String: Any], transaction: Transaction? =
     while items.count > 512 || bytes > 4 * 1024 * 1024 {
         let index = items.firstIndex(where: { $0.kind == 0 }) ?? 0
         bytes -= items[index].data.count; items.remove(at: index)
+        transaction.goldgramEnergyCount(.pendingEviction)
     }
     guard let entry = CodableEntry(GoldgramPendingEvents(items: items)) else { return false }
     transaction.putItemCacheEntry(id: goldgramPendingKey, entry: entry)
+    transaction.goldgramEnergyCount(.pending)
     return true
 }
 
@@ -1619,6 +1635,7 @@ func goldgramPrepareIncoming(accountPeerId: PeerId, transaction: Transaction, me
         return goldgramAcceptLateOriginal(accountPeerId: accountPeerId, transaction: transaction, id: id, incoming: message, current: stored)
     }
     guard goldgramCaptureEnabled(accountPeerId: accountPeerId, transaction: transaction) else { return message }
+    transaction.goldgramEnergyCount(.captureAllowed)
     goldgramDiagnosticRecord(accountPeerId: accountPeerId, stage: "postboxCaptureEnabled")
     goldgramTraceMessage(accountPeerId: accountPeerId, id: id, stage: "postboxCaptureEnabled")
     let snapshot = goldgramSnapshot(transaction: transaction, id: id)
