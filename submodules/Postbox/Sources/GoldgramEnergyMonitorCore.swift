@@ -11,6 +11,8 @@ public enum GGEnergyMetric: Int, CaseIterable, Codable {
     case postboxTransaction, postboxUpdate, postboxSkip, postboxCommitReturned
     case snapshotObjectBytes, snapshotEviction, pendingEviction, writerAttempt, writerAccepted, writerRejected, eventUnknown
     case viewsSuppressed, reactionsSuppressed, viewsRPCMessageIDs, reactionsRPCMessageIDs
+    case historyTransition, historyAllUpdated, displayedRange, displayedRangeEmpty
+    case coreListTransaction, coreListInsert, coreListUpdate, coreListDelete, coreListNoItemChanges, chatListFilterApply
 }
 struct GGEnergyBucket: Codable, Equatable {
     private(set) var total: UInt64 = 0
@@ -101,7 +103,7 @@ struct GGEnergyOwner {
         return snapshot
     }
 }
-enum GGEnergySurface: Int, Codable { case list, channel, thread, media, search, ai, other, unknown }
+public enum GGEnergySurface: Int, Codable { case list, channel, thread, media, search, ai, other, unknown, conversation }
 enum GGEnergyActivity: Int, Codable { case foreground, background, unknown }
 enum GGEnergyThermal: Int, Codable { case nominal, fair, serious, critical, unknown }
 struct GGEnergySegment: Codable, Equatable {

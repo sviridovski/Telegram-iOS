@@ -2595,6 +2595,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     if strongSelf.appliedScrollToMessageId != scrollToMessageId {
                         strongSelf.appliedScrollToMessageId = scrollToMessageId
                     }
+                    if !isSavedMusic || forceUpdateAll { GGEnergyUIProbe.count(.historyAllUpdated) }
                     strongSelf.enqueueHistoryViewTransition(mappedTransition)
                 }
             }
@@ -3120,6 +3121,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     }
     
     private func processDisplayedItemRangeChanged(displayedRange: ListViewDisplayedItemRange, transactionState: ChatHistoryTransactionOpaqueState) {
+        GGEnergyUIProbe.count(.displayedRange)
+        if displayedRange.visibleRange == nil { GGEnergyUIProbe.count(.displayedRangeEmpty) }
         let historyView = transactionState.historyView
         var isTopReplyThreadMessageShownValue = false
         var topVisibleMessageRange: ChatTopVisibleMessageRange?
@@ -4142,6 +4145,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     }
     
     private func enqueueHistoryViewTransition(_ transition: ChatHistoryListViewTransition) {
+        GGEnergyUIProbe.count(.historyTransition)
         var transition = transition
         // While the post is held (CoreList), the hold already keeps it in place: no scroll.
         if let anchor = transition.keepInPlaceAnchor, !self.listView.isHoldingScrollTarget, transition.scrollToItem == nil, let listIndex = chatHistoryListIndex(ofMessageId: anchor.id, in: transition.historyView) {

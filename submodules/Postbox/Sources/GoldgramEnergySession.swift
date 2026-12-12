@@ -37,6 +37,7 @@ public final class GGEnergySession {
     public private(set) var summary: Data?
     private var active: Active?
     private var ticket: UInt64 = 0
+    private let surfaceTracker = GGEnergySurfaceTracker()
     private enum WriterStatus: String, Encodable { case baseline, unavailable, pending, observed, invalid, delayed }
     private final class Collection {
         let active: Active
@@ -115,7 +116,7 @@ public final class GGEnergySession {
             guard let next = coordinator.begin(mode == .counters ? .counters : .sampled) else { return false }
             g = next
         }
-        ticket += 1; summary = nil
+        ticket += 1; summary = nil; surfaceTracker.reset()
         var value = Active(scenario: scenario, mode: mode)
         value.generation = g
         if g != 0, let source = writerFactory() {
@@ -128,6 +129,22 @@ public final class GGEnergySession {
         value.ledger.transition(surface: .unknown, activity: .foreground, thermal: value.thermal, now: now)
         active = value; state = .running
         return true
+    }
+    public func surfaceAppeared(_ owner: AnyObject, surface: GGEnergySurface) {
+        precondition(Thread.isMainThread)
+        guard state == .running, let a = active else { return }
+        surfaceTracker.appear(owner)
+        transition(surface: surface.rawValue, thermal: a.thermal.rawValue)
+    }
+    public func surfaceDisappeared(_ owner: AnyObject) {
+        precondition(Thread.isMainThread)
+        guard state == .running, let a = active, surfaceTracker.disappear(owner) else { return }
+        transition(surface: GGEnergySurface.unknown.rawValue, thermal: a.thermal.rawValue)
+    }
+    public func thermalChanged(_ thermal: Int) {
+        precondition(Thread.isMainThread)
+        guard state == .running, let a = active else { return }
+        transition(surface: a.surface.rawValue, thermal: thermal)
     }
     public func transition(surface: Int, thermal: Int) {
         precondition(Thread.isMainThread)
@@ -146,6 +163,7 @@ public final class GGEnergySession {
         }
         let now = clock(); a.endForeground(now: now, cpu: cpu()); a.hadPause = true
         a.ledger.transition(surface: .unknown, activity: .unknown, thermal: .unknown, now: now)
+        surfaceTracker.reset()
         active = a; state = .paused
     }
     public func resume(thermal: Int) {
@@ -204,7 +222,7 @@ public final class GGEnergySession {
     }
     private func finishIfReady(_ t: UInt64) {
         guard let p = collection, p.ticket == t, p.nativeReady, p.writerStatus != .pending else { return }
-        collection = nil
+        collection = nil; surfaceTracker.reset()
         finish(p.active, report: p.native, writerStatus: p.writerStatus, writerSnapshot: p.writerSnapshot, ticket: t)
         p.completion()
     }
@@ -215,9 +233,11 @@ public final class GGEnergySession {
             .postboxCommitReturned, .snapshotObjectBytes, .snapshotEviction, .pendingEviction, .writerAttempt,
             .writerAccepted, .writerRejected, .eventUnknown, .viewsRPC, .viewsRPCMessageIDs, .viewsEqual, .viewsChanged,
             .reactionsRPC, .reactionsRPCMessageIDs, .reactionsEqual, .reactionsChanged]
+        let uiCoverage: [GGEnergyMetric] = [.historyTransition, .historyAllUpdated, .displayedRange, .displayedRangeEmpty,
+            .coreListTransaction, .coreListInsert, .coreListUpdate, .coreListDelete, .coreListNoItemChanges, .chatListFilterApply, .apply]
         let trackerCoverage: [GGEnergyMetric] = [.viewsCandidate, .viewsSuppressed, .reactionsCandidate, .reactionsSuppressed]
         let owners = (report?.owners ?? []).map { row in
-            let metrics = row.kind == .postbox ? covered : (row.kind == .accountViewTracker ? trackerCoverage : [])
+            let metrics = row.kind == .postbox ? covered : (row.kind == .accountViewTracker ? trackerCoverage : (row.kind == .main ? uiCoverage : []))
             return Owner(kind: row.kind.rawValue, metrics: metrics.map {
                 Metric(index: $0.rawValue, name: String(describing: $0), bucket: row.snapshot.buckets[$0.rawValue])
             }, late: row.snapshot.late, lateOverflow: row.snapshot.lateOverflow)
@@ -232,7 +252,7 @@ public final class GGEnergySession {
             ledger: a.ledger, hadUnmeasuredPause: a.hadPause,
             expectedOwners: report?.expectedOwners ?? 0, owners: owners,
             registrationLoss: report?.registrationLoss ?? false,
-            unmeasured: (writerStatus == .observed ? [] : ["mxWriter"]) + ["rpcWire", "uiApply", "metricKit", "physicalEnergy", "buildSHA"],
+            unmeasured: (writerStatus == .observed ? [] : ["mxWriter"]) + ["rpcWire", "uiFramesAndCoverage", "mediaAndOtherSurfaces", "metricKit", "physicalEnergy", "buildSHA"],
             mxWriterStatus: writerStatus, mxWriter: writerSnapshot, receivedOwners: owners.count)
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let bytes = try? encoder.encode(value), bytes.count <= 256 * 1024 { summary = bytes }
@@ -255,8 +275,26 @@ public final class GGEnergySession {
         if let p = collection { p.active.writer?.cancel(p.active.generation) }
         collection = nil
         coordinator.discardPending()
+        surfaceTracker.reset()
         active = nil; summary = nil; state = .idle
         return true
     }
 }
 #endif
+
+public extension GGEnergyUIProbe {
+    static func appeared(_ owner: AnyObject, surface: GGEnergySurface) {
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, macOS 15.0, *), Thread.isMainThread {
+            GGEnergySession.shared.surfaceAppeared(owner, surface: surface)
+        }
+        #endif
+    }
+    static func disappeared(_ owner: AnyObject) {
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, macOS 15.0, *), Thread.isMainThread {
+            GGEnergySession.shared.surfaceDisappeared(owner)
+        }
+        #endif
+    }
+}

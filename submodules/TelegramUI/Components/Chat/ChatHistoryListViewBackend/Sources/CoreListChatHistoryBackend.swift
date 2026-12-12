@@ -941,6 +941,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         updateOpaqueState: Any?,
         completion: @escaping (ListViewDisplayedItemRange) -> Void
     ) {
+        goldgramEnergyCoreListTransaction(inserts: insertIndicesAndItems.count, updates: updateIndicesAndItems.count, deletes: deleteIndices.count)
         if let updateOpaqueState = updateOpaqueState {
             self.opaqueTransactionState = updateOpaqueState
         }

@@ -27,8 +27,7 @@ private final class GoldgramEnergyLifecycle: NSObject {
     }
     private func recordThermal() {
         guard observing else { return }
-        // Surface is not inferred from the chosen scenario. Actual hooks follow EN-04.
-        GGEnergySession.shared.transition(surface: 7, thermal: Self.thermal)
+        GGEnergySession.shared.thermalChanged(Self.thermal)
     }
 }
 
@@ -44,6 +43,14 @@ final class GoldgramEnergyPanel: UITableViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() { super.viewDidLoad(); title = "Energy Monitor" }
     override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); tableView.reloadData() }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        GGEnergyUIProbe.appeared(self, surface: .other)
+    }
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        GGEnergyUIProbe.disappeared(self)
+    }
     private var configurable: Bool { session.state == .idle || session.state == .ready }
     private var measuring: Bool { session.state == .running || session.state == .paused }
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
@@ -106,6 +113,7 @@ final class GoldgramEnergyPanel: UITableViewController {
         case 0:
             guard configurable, !Self.sharing, UIApplication.shared.applicationState == .active else { return }
             guard session.begin(scenario: scenario, mode: mode, thermal: GoldgramEnergyLifecycle.thermal) else { notice("Не удалось начать. Повторите вручную."); return }
+            GGEnergyUIProbe.appeared(self, surface: .other)
             GoldgramEnergyLifecycle.shared.install()
         case 1:
             if session.state == .collecting {

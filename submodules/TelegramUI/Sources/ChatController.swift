@@ -8287,6 +8287,19 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
 
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        let energySurface: GGEnergySurface
+        if case .replyThread = self.chatLocation {
+            energySurface = .thread
+        } else if let peer = self.presentationInterfaceState.renderedPeer?.chatMainPeer {
+            if let channel = peer as? TelegramChannel, case .broadcast = channel.info {
+                energySurface = .channel
+            } else {
+                energySurface = .conversation
+            }
+        } else {
+            energySurface = .unknown
+        }
+        GGEnergyUIProbe.appeared(self, surface: energySurface)
         self.goldgramAIVisible = true
         self.goldgramAIEnabled = GoldgramAIButtonGroup.isEnabled(account: String(self.context.account.peerId.id._internalGetInt64Value()))
         self.goldgramAIButton?.cancel()
@@ -8761,6 +8774,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        GGEnergyUIProbe.disappeared(self)
         let lifecycle = self.goldgramAIIdentity() != nil ? self.goldgramLifecyclePeer : nil
         self.goldgramLifecyclePeer = nil
         GoldgramPluginLifecycle.cancel()

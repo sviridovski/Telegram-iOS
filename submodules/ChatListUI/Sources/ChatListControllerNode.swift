@@ -150,6 +150,7 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
     private var isSettingUpContentOffset = false
     
     private func applyItemNodeAsCurrent(id: ChatListFilterTabEntryId, itemNode: ChatListContainerItemNode) {
+        goldgramEnergyChatListFilterApply()
         if let previousItemNode = self.currentItemNodeValue {
             previousItemNode.listNode.activateSearch = nil
             previousItemNode.listNode.presentAlert = nil

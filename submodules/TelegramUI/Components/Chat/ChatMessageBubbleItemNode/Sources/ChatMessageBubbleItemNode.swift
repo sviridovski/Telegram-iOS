@@ -4486,6 +4486,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             return
         }
         
+        var energyApply = GGEnergyUIProbe.beginApply()
+        defer { GGEnergyUIProbe.finishApply(&energyApply) }
         // Native retained messages keep their actual Telegram IDs and media.
         // Always reset alpha/badge for recycled ordinary bubbles.
         let bubbleMessages = item.content.map { $0.0 }
