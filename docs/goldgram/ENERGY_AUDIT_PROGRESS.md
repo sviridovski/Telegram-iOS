@@ -1,5 +1,9 @@
 # Goldgram Energy Optimization · журнал передачи
 
+## I2 reconciliation · 12.12.2026
+
+Параллельная сессия подготовила изолированный EN-02 64c86eeaa7a6138b2e9ed0d04483d206410557a9 (goldgram-energy-en02-candidate) от EN-01a; синтетическая Python fixture прошла, точные якоря pinned M проверены, тестовый blob 436b6355a6d376ebb45432d73b31d981818581d8. При контрольной сверке найден уже опубликованный основной EN-02 c3f9cedb0e175c7b96dd4c172f183c8e6b1a1030 (#405), с более полной C++/SDK fixture и документацией I2. Изолированный вариант считать superseded, НЕ сливать и не запускать отдельный CI; использовать только рабочую ветку и gates I2. Прежняя попытка обновления docs остановлена при изменении HEAD, существующие записи не перезаписаны.
+
 ## I2 · 12.12.2026 · EN-02 — отдельный кандидат исправления запуска
 
 - Предыдущий docs HEAD `c5c640998942a4dc3b969b547d814eeaabbaf7c5`. EN-01a code `8bab1d2e937a63853e64f196adea753599ff4ac9` [CI #404](https://github.com/sviridovski/Telegram-iOS/actions/runs/48915207898) in_progress. Full EN-01 remains incomplete: repo public, no additional dSYM publication.
