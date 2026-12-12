@@ -1,5 +1,13 @@
 # Goldgram Energy Optimization · журнал передачи
 
+## I1 · 12.12.2026 · EN-01a — обязательная проверка UUID конечной IPA
+
+- Входной docs HEAD `7553ab85e900bc048327db46d3fe841e0fc05af9`; код #403 `ffb526c6c8108ac76f84e973ee5d6bb6bd952cfa` CI #403 success, diff от G ровно 3 файла Theme Engine. Проверка темы на iPhone не подтверждена. Архивы диагностики не открывались повторно.
+- Опубликован код `8bab1d2e937a63853e64f196adea753599ff4ac9` на gold-next-243-author-search с проверкой ожидаемого HEAD. Изменены только collect_dsyms.py, test_collect_dsyms.py, .github/workflows/build.yml. Финальная проверка использует общий verify_final: ровно один DWARF-кандидат на обязательный образ, точное множество UUID/arch всех slices, отсутствие повторов в manifest. Старый обязательный набор main/Postbox/TelegramCore сохранён.
+- Локальная синтетическая Python fixture (mock dwarfdump/ditto) прошла: 4 UUID/arch пары на 3 образа, неверный UUID, неоднозначность, отсутствующий dSYM, дублирующий manifest, восстановление валидного набора, отсутствие подходящего исходного dSYM. Git blob hashes локально испытанных файлов совпадают с GitHub: collect 463994676325378836afdc3d403e4e1e1cf9d640, test 1a7996fd941ce04c38dd6634157d128d87a3a50a. Workflow blob 17f4ac323537f1ef090f870ee949fb60bf3782df. Реальные Mach-O/dwarfdump/atos, CI, устройство не проверены. При первой проверке push run ещё не отображался; сверить по точному SHA.
+- Репозиторий GitHub API visibility=public. EN-01 требует ограниченного доступа к дополнительным символам. Не расширять публикацию: отчёт CI явно отмечает INCOMPLETE (TelegramUIFramework, Mx, Notification Service Extension). Никаких дополнительных dSYM, секретов и диагностических архивов не опубликовано. Полный EN-01 открыт: private artifact access, получение debug info и символов до strip, Mx cache hit/miss, manifest provenance/hash/expiry, atos fixture.
+- Следующая точка: проверить CI EN-01a по SHA; EN-02 независимый P0 fix в pinned Mx FilePickerFix.xm через проверяемый шаблон prepare_mx.py, собственный commit и T0/T10, не смешивать с измерительной парой. EN-03/04 только по плану, off по умолчанию. Устройство не изменялось, выигрыш энергии не заявляется. Не повторять E1–E6.
+
 ## E1 · 12.12.2026 · диагностика, соответствие сборок и трассировка кода
 
 Входной docs HEAD d5d5be11752b56b497e168f9762e38553d1fd809. Файла прогресса на этом дереве не было. Только документация. Дальнейшие точки добавлять сверху или ниже по порядку, SHA предыдущей записи фиксировать в следующей. Для SHA самой свежей записи использовать историю этого файла.
