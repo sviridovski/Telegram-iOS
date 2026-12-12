@@ -676,30 +676,8 @@ jobs:
           apps=(verify-sideload/Payload/*.app)
           mkdir -p "$RUNNER_TEMP/goldgram-dsym-check"
           ditto -x -k "$RUNNER_TEMP/goldgram-native/Swiftgram-dSYMs.zip" "$RUNNER_TEMP/goldgram-dsym-check"
-          python3 - "${apps[0]}" "$RUNNER_TEMP/goldgram-dsym-check/dSYMs" <<'PY'
-          import pathlib
-          import plistlib
-          import sys
-          sys.path.insert(0, "build-system/gold-next")
-          from collect_dsyms import uuids
-
-          app, symbols = map(pathlib.Path, sys.argv[1:])
-          bundles = [app] + [app / "Frameworks" / (name + ".framework")
-                             for name in ("PostboxFramework", "TelegramCoreFramework")]
-          manifest = set()
-          for bundle in bundles:
-              with (bundle / "Info.plist").open("rb") as f:
-                  executable = bundle / plistlib.load(f)["CFBundleExecutable"]
-              expected = uuids(executable)
-              matches = [p for p in symbols.glob("*.dSYM/Contents/Resources/DWARF/*")
-                         if p.name == executable.name and uuids(p) == expected]
-              if len(matches) != 1:
-                  raise SystemExit(f"Missing or ambiguous patched IPA symbols: {executable.name}")
-              manifest.update(f"{executable.name} {arch} {uuid}" for uuid, arch in expected)
-          if manifest != set((symbols / "UUIDs.txt").read_text().splitlines()):
-              raise SystemExit("Patched IPA UUID manifest differs")
-          print("All staged dSYMs match the FINAL patched IPA")
-          PY
+          python3 build-system/gold-next/collect_dsyms.py verify-final "${apps[0]}" \
+            "$RUNNER_TEMP/goldgram-dsym-check/dSYMs" | tee -a "$GITHUB_STEP_SUMMARY"
           cp "$RUNNER_TEMP/goldgram-native/Swiftgram-dSYMs.zip" "$RUNNER_TEMP/Swiftgram-dSYMs.zip"
 
       # Retry an unsuccessful early cache save only after final Mx/ABI verification.

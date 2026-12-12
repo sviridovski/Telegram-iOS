@@ -53,5 +53,30 @@ def collect(app, bazel_out, output):
         subprocess.run(["ditto", "-c", "-k", "--keepParent", target, output], check=True)
 
 
+def verify_final(app, symbols):
+    """Fail closed for the original mandatory set; report EN-01 gaps separately."""
+    bundles = [app] + [app / "Frameworks" / (name + ".framework")
+                       for name in ("PostboxFramework", "TelegramCoreFramework")]
+    manifest = set()
+    for bundle in bundles:
+        with (bundle / "Info.plist").open("rb") as stream:
+            executable = bundle / plistlib.load(stream)["CFBundleExecutable"]
+        expected = uuids(executable)
+        candidates = [p for p in symbols.glob("*.dSYM/Contents/Resources/DWARF/*")
+                      if p.name == executable.name]
+        if len(candidates) != 1 or uuids(candidates[0]) != expected:
+            raise SystemExit(f"Missing, ambiguous or mismatched final IPA symbols: {executable.name}")
+        manifest.update(f"{executable.name} {arch} {uuid}" for uuid, arch in expected)
+    actual = (symbols / "UUIDs.txt").read_text().splitlines()
+    if len(actual) != len(manifest) or set(actual) != manifest:
+        raise SystemExit("Final IPA UUID manifest differs")
+    return len(manifest)
+
+
 if __name__ == "__main__":
-    collect(*(Path(arg).resolve() for arg in sys.argv[1:]))
+    if len(sys.argv) == 4 and sys.argv[1] == "verify-final":
+        count = verify_final(*(Path(arg).resolve() for arg in sys.argv[2:]))
+        print(f"Mandatory final IPA UUID pairs verified: {count}")
+        print("EN-01 additional coverage: INCOMPLETE (TelegramUIFramework, Mx, Notification Service Extension)")
+    else:
+        collect(*(Path(arg).resolve() for arg in sys.argv[1:]))
