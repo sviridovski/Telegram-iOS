@@ -1689,3 +1689,8 @@ Approved sequence: Personal AI 4.3 curated memory → 4.4 dialogue management + 
 ## I2 reconciliation · 12.12.2026
 
 Параллельная сессия подготовила изолированный EN-02 64c86eeaa7a6138b2e9ed0d04483d206410557a9 (goldgram-energy-en02-candidate) от EN-01a; синтетическая Python fixture прошла, точные якоря pinned M проверены, тестовый blob 436b6355a6d376ebb45432d73b31d981818581d8. При контрольной сверке найден уже опубликованный основной EN-02 c3f9cedb0e175c7b96dd4c172f183c8e6b1a1030 (#405), с более полной C++/SDK fixture и документацией I2. Изолированный вариант считать superseded, НЕ сливать и не запускать отдельный CI; использовать только рабочую ветку и gates I2. Прежняя попытка обновления docs остановлена при изменении HEAD, существующие записи не перезаписаны.
+
+## I2 accepted · 12.12.2026 · #405
+
+- #404 (`8bab1d2e937a63853e64f196adea753599ff4ac9`, run 48915207898) and #405 (`c3f9cedb0e175c7b96dd4c172f183c8e6b1a1030`, run 48915591335) CI SUCCESS confirmed. #405 preflight, cache restore, Mx validation and final IPA symbol verification success; IPA artifact 16591104706, dSYM 16592376577. User: «405 проверил. Двигаемся дальше». Accepted as general device feedback, individual T10 subcases (both file-fix positions, exact theme and repeat launch) not separately evidenced; no repeat of successful general test. Historical SIGSEGV cause not proven; monitor development can proceed. #405 is new functional baseline. Full EN-01 remains open (public repo, additional symbol access). No energy measurements yet. Next EN-03 portable local fixture, then one combined EN-03/04 Release candidate off by default, T0/T1. No new features or changes to device/system settings. Previous docs HEAD `34951d59825c06dd6b3fefeb93535516bb6e5524`.
+
