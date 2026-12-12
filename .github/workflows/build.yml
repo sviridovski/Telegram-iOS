@@ -146,6 +146,7 @@ jobs:
             swiftc -O -swift-version 5 -warnings-as-errors "$energy_core" "$energy_runtime" "$energy_ui" build-system/gold-next/test_energy_ui.swift -o "$RUNNER_TEMP/gg-energy-ui"
             "$RUNNER_TEMP/gg-energy-ui"
             python3 build-system/gold-next/test_energy_writer.py
+            python3 build-system/gold-next/verify_energy_writer_abi.py --self-test
             swiftc -frontend -parse submodules/TelegramCore/Sources/State/AccountViewTracker.swift
             xcrun swiftc -swift-version 5 -warnings-as-errors -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios15.0 "$energy_core" "$energy_runtime" "$energy_session" "$energy_writer_bridge" "$energy_views" "$energy_ui" submodules/Postbox/Sources/GoldgramEnergyExport.swift
             swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramEnergyPanel.swift
@@ -457,7 +458,8 @@ jobs:
         shell: bash
         run: |
           if [[ -s mx-output/Mx.dylib && -s mx-output/Mx.bundle/langs.json && -s mx-output/Mx.bundle/ru.lproj/Localizable.strings ]] &&
-             (cd mx-output && shasum -a 256 -c SHA256SUMS >/dev/null && lipo -verify_arch arm64 Mx.dylib); then
+             (cd mx-output && shasum -a 256 -c SHA256SUMS >/dev/null && lipo -verify_arch arm64 Mx.dylib) &&
+             python3 build-system/gold-next/verify_energy_writer_abi.py mx-output/Mx.dylib; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -526,6 +528,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd mx-output && shasum -a 256 -c SHA256SUMS && lipo -verify_arch arm64 Mx.dylib)
+          python3 build-system/gold-next/verify_energy_writer_abi.py mx-output/Mx.dylib
           tar -cf "$RUNNER_TEMP/goldgram-mx.tar" mx-output
       - name: Upload staged Mx
         uses: actions/upload-artifact@v4
@@ -689,6 +692,7 @@ jobs:
           APP="$(find verify-sideload/Payload -maxdepth 1 -type d -name '*.app' | head -n 1)"
           test -n "$APP"
           python3 build-system/gold-next/verify_mx.py "$APP"
+          python3 build-system/gold-next/verify_energy_writer_abi.py "$APP/Frameworks/Mx.dylib"
           cd "$RUNNER_TEMP/goldgram-native"
           shasum -a 256 Swiftgram.ipa > SHA256.txt
 
