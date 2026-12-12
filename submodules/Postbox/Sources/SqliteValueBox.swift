@@ -355,6 +355,8 @@ public final class SqliteValueBox: ValueBox {
     private var pageSize: Int?
     
     private let checkpoints = MetaDisposable()
+    // Lazily allocated only during an admitted diagnostic session, on this queue.
+    private var goldgramEnergySQLiteOwner: AnyObject?
     
     private let queue: Queue
     
@@ -664,6 +666,52 @@ public final class SqliteValueBox: ValueBox {
         return database
     }
     
+    // Only existing transaction/explicit checkpoint calls. No statement text, path,
+    // error string, extra SQL, retries, or changes to the caller's error handling.
+    private func energyExecute(_ database: Database, _ sql: String, _ operation: GGEnergySQLiteOperation) -> Bool {
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, macOS 15.0, *) {
+            let coordinator = GGEnergyRuntime.coordinator
+            if coordinator.generation != 0 {
+                let owner: GGEnergyRuntimeOwner
+                if let existing = self.goldgramEnergySQLiteOwner as? GGEnergyRuntimeOwner {
+                    owner = existing
+                } else {
+                    let queue = self.queue
+                    owner = GGEnergyRuntimeOwner(coordinator: coordinator, kind: .sqliteValueBox, enqueue: { action in
+                        queue.async { action() }
+                    })
+                    self.goldgramEnergySQLiteOwner = owner
+                }
+                if owner.enter() {
+                    return operation.measure(start: { kind in
+                        switch kind {
+                        case .beginDeferred: return owner.start(.sqliteBeginDeferred)
+                        case .beginImmediate: return owner.start(.sqliteBeginImmediate)
+                        case .commit: return owner.start(.sqliteCommit)
+                        case .checkpointPassive: return owner.start(.sqliteCheckpointPassive)
+                        }
+                    }, finish: { sample in
+                        var token = sample
+                        owner.finish(&token)
+                    }, failed: { kind, locked in
+                        switch kind {
+                        case .beginDeferred, .beginImmediate: owner.count(.sqliteBeginFailed)
+                        case .commit: owner.count(.sqliteCommitFailed)
+                        case .checkpointPassive: owner.count(.sqliteCheckpointFailed)
+                        }
+                        if locked { owner.count(.sqliteLockContention) }
+                    }, execute: { database.execute(sql) }, isLockContention: {
+                        let code = sqlite3_extended_errcode(database.handle) & 0xff
+                        return code == SQLITE_BUSY || code == SQLITE_LOCKED
+                    })
+                }
+            }
+        }
+        #endif
+        return database.execute(sql)
+    }
+
     public func beginStats() {
     }
     
@@ -673,30 +721,30 @@ public final class SqliteValueBox: ValueBox {
     public func begin() {
         precondition(self.queue.isCurrent())
         if self.isReadOnly {
-            let resultCode = self.database.execute("BEGIN DEFERRED")
+            let resultCode = self.energyExecute(self.database, "BEGIN DEFERRED", .beginDeferred)
             checkTransactionResult(resultCode, database: self.database, operation: "BEGIN DEFERRED")
         } else {
-            let resultCode = self.database.execute("BEGIN IMMEDIATE")
+            let resultCode = self.energyExecute(self.database, "BEGIN IMMEDIATE", .beginImmediate)
             checkTransactionResult(resultCode, database: self.database, operation: "BEGIN IMMEDIATE")
         }
     }
 
     public func commit() {
         precondition(self.queue.isCurrent())
-        let resultCode = self.database.execute("COMMIT")
+        let resultCode = self.energyExecute(self.database, "COMMIT", .commit)
         checkTransactionResult(resultCode, database: self.database, operation: "COMMIT")
     }
     
     public func checkpoint() {
         precondition(self.queue.isCurrent())
-        let resultCode = self.database.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        let resultCode = self.energyExecute(self.database, "PRAGMA wal_checkpoint(PASSIVE)", .checkpointPassive)
         assert(resultCode)
     }
     
     private func beginInternal(database: Database) -> Bool {
         precondition(self.queue.isCurrent())
         let operation = self.isReadOnly ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE"
-        let resultCode = database.execute(operation)
+        let resultCode = self.energyExecute(database, operation, self.isReadOnly ? .beginDeferred : .beginImmediate)
         // Only a non-owning, persistent, read-write extension open has the
         // existing optional Postbox error path. Do not start schema work if
         // its initial transaction failed and no transaction is active.
@@ -714,7 +762,7 @@ public final class SqliteValueBox: ValueBox {
 
     private func commitInternal(database: Database) {
         precondition(self.queue.isCurrent())
-        let resultCode = database.execute("COMMIT")
+        let resultCode = self.energyExecute(database, "COMMIT", .commit)
         checkTransactionResult(resultCode, database: database, operation: "COMMIT")
     }
     

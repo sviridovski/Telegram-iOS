@@ -148,6 +148,10 @@ jobs:
             python3 build-system/gold-next/test_energy_writer.py
             python3 build-system/gold-next/verify_energy_writer_abi.py --self-test
             python3 build-system/gold-next/test_stamp_energy_build.py
+            energy_sqlite=submodules/Postbox/Sources/GoldgramEnergySQLiteProbe.swift
+            swiftc -O -swift-version 5 -warnings-as-errors "$energy_sqlite" build-system/gold-next/test_energy_sqlite_probe.swift -o "$RUNNER_TEMP/gg-energy-sqlite"
+            "$RUNNER_TEMP/gg-energy-sqlite"
+            swiftc -frontend -parse submodules/Postbox/Sources/SqliteValueBox.swift
             swiftc -frontend -parse submodules/TelegramCore/Sources/State/AccountViewTracker.swift
             xcrun swiftc -swift-version 5 -warnings-as-errors -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios15.0 "$energy_core" "$energy_runtime" "$energy_session" "$energy_writer_bridge" "$energy_views" "$energy_ui" submodules/Postbox/Sources/GoldgramEnergyExport.swift
             swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramEnergyPanel.swift

@@ -6,7 +6,7 @@ import Synchronization
 // Lifecycle methods are main-thread only; registration is nonblocking on owners.
 @available(iOS 18.0, macOS 15.0, *)
 final class GGEnergyCoordinator: @unchecked Sendable {
-    enum Kind: Int, Codable { case postbox, main, mxWriter, other, accountViewTracker }
+    enum Kind: Int, Codable { case postbox, main, mxWriter, other, accountViewTracker, sqliteValueBox }
     struct Result: Codable {
         let kind: Kind
         let snapshot: GGEnergyOwnerSnapshot

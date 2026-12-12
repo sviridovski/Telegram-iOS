@@ -245,8 +245,11 @@ public final class GGEnergySession {
         let uiCoverage: [GGEnergyMetric] = [.historyTransition, .historyAllUpdated, .displayedRange, .displayedRangeEmpty,
             .coreListTransaction, .coreListInsert, .coreListUpdate, .coreListDelete, .coreListNoItemChanges, .chatListFilterApply, .apply]
         let trackerCoverage: [GGEnergyMetric] = [.viewsCandidate, .viewsSuppressed, .reactionsCandidate, .reactionsSuppressed]
+        let sqliteCoverage: [GGEnergyMetric] = [.sqliteBeginDeferred, .sqliteBeginImmediate, .sqliteCommit, .sqliteCheckpointPassive,
+            .sqliteBeginFailed, .sqliteCommitFailed, .sqliteCheckpointFailed, .sqliteLockContention]
+        let sqliteObserved = report?.owners.contains { $0.kind == .sqliteValueBox } ?? false
         let owners = (report?.owners ?? []).map { row in
-            let metrics = row.kind == .postbox ? covered : (row.kind == .accountViewTracker ? trackerCoverage : (row.kind == .main ? uiCoverage : []))
+            let metrics = row.kind == .postbox ? covered : (row.kind == .accountViewTracker ? trackerCoverage : (row.kind == .main ? uiCoverage : (row.kind == .sqliteValueBox ? sqliteCoverage : [])))
             return Owner(kind: row.kind.rawValue, metrics: metrics.map {
                 Metric(index: $0.rawValue, name: String(describing: $0), bucket: row.snapshot.buckets[$0.rawValue])
             }, late: row.snapshot.late, lateOverflow: row.snapshot.lateOverflow)
@@ -262,7 +265,7 @@ public final class GGEnergySession {
             ledger: a.ledger, hadUnmeasuredPause: a.hadPause,
             expectedOwners: report?.expectedOwners ?? 0, owners: owners,
             registrationLoss: report?.registrationLoss ?? false,
-            unmeasured: (writerStatus == .observed ? [] : ["mxWriter"]) + ["rpcWire", "uiFramesAndCoverage", "mediaAndOtherSurfaces", "metricKit", "physicalEnergy"] + (buildSHA == nil ? ["buildSHA"] : []),
+            unmeasured: (writerStatus == .observed ? [] : ["mxWriter"]) + ["rpcWire", "uiFramesAndCoverage", "mediaAndOtherSurfaces", "metricKit", "physicalEnergy", "sqliteStatementSteps", "sqliteRollback", "sqliteCheckpointPages", "sqliteAutoCheckpoint", "postboxTransactionReason"] + (sqliteObserved ? [] : ["sqliteTransactionBoundaries"]) + (buildSHA == nil ? ["buildSHA"] : []),
             mxWriterStatus: writerStatus, mxWriter: writerSnapshot, receivedOwners: owners.count)
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let bytes = try? encoder.encode(value), bytes.count <= 256 * 1024 { summary = bytes }
