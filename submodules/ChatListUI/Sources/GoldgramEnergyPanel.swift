@@ -1,5 +1,5 @@
 import UIKit
-import Postbox
+import TelegramCore
 #if canImport(Synchronization)
 @available(iOS 18.0, *)
 private final class GoldgramEnergyLifecycle: NSObject {
@@ -19,23 +19,23 @@ private final class GoldgramEnergyLifecycle: NSObject {
         observing = false
         NotificationCenter.default.removeObserver(self)
     }
-    @objc private func pause(_ notification: Notification) { GGEnergySession.shared.pause() }
-    @objc private func resume(_ notification: Notification) { GGEnergySession.shared.resume(thermal: Self.thermal) }
+    @objc private func pause(_ notification: Notification) { GoldgramEnergyMonitor.pause() }
+    @objc private func resume(_ notification: Notification) { GoldgramEnergyMonitor.resume(thermal: Self.thermal) }
     @objc private func thermalChanged(_ notification: Notification) {
         if Thread.isMainThread { recordThermal() }
         else { DispatchQueue.main.async { [weak self] in self?.recordThermal() } }
     }
     private func recordThermal() {
         guard observing else { return }
-        GGEnergySession.shared.thermalChanged(Self.thermal)
+        GoldgramEnergyMonitor.thermalChanged(Self.thermal)
     }
 }
 
 @available(iOS 18.0, *)
 final class GoldgramEnergyPanel: UITableViewController {
-    private let session = GGEnergySession.shared
-    private var scenario: GGEnergyScenario = .list
-    private var mode: GGEnergySessionMode = .counters
+    private let session = GoldgramEnergyMonitor.self
+    private var scenario: GoldgramEnergyMonitor.Scenario = .list
+    private var mode: GoldgramEnergyMonitor.Mode = .counters
     private static var sharing = false
     private let scenarios = ["Список чатов", "Канал", "Комментарии", "Текст", "Медиа", "Поиск", "Фон / возврат"]
     private let modes = ["Контроль (без счётчиков)", "Счётчики", "Выборка 1/64"]
@@ -45,11 +45,11 @@ final class GoldgramEnergyPanel: UITableViewController {
     override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); tableView.reloadData() }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        GGEnergyUIProbe.appeared(self, surface: .other)
+        GoldgramEnergyMonitor.panelAppeared(self)
     }
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        GGEnergyUIProbe.disappeared(self)
+        GoldgramEnergyMonitor.panelDisappeared(self)
     }
     private var configurable: Bool { session.state == .idle || session.state == .ready }
     private var measuring: Bool { session.state == .running || session.state == .paused }
@@ -102,8 +102,8 @@ final class GoldgramEnergyPanel: UITableViewController {
             for (index, name) in (chooseScenario ? scenarios : modes).enumerated() {
                 sheet.addAction(UIAlertAction(title: name, style: .default) { [weak self] _ in
                     guard let self, self.configurable else { return }
-                    if chooseScenario { self.scenario = GGEnergyScenario(rawValue: index) ?? .list }
-                    else { self.mode = GGEnergySessionMode(rawValue: index) ?? .counters }
+                    if chooseScenario { self.scenario = GoldgramEnergyMonitor.Scenario(rawValue: index) ?? .list }
+                    else { self.mode = GoldgramEnergyMonitor.Mode(rawValue: index) ?? .counters }
                     self.tableView.reloadData()
                 })
             }
@@ -116,7 +116,7 @@ final class GoldgramEnergyPanel: UITableViewController {
         case 0:
             guard configurable, !Self.sharing, UIApplication.shared.applicationState == .active else { return }
             guard session.begin(scenario: scenario, mode: mode, thermal: GoldgramEnergyLifecycle.thermal) else { notice("Не удалось начать. Повторите вручную."); return }
-            GGEnergyUIProbe.appeared(self, surface: .other)
+            GoldgramEnergyMonitor.panelAppeared(self)
             GoldgramEnergyLifecycle.shared.install()
         case 1:
             if session.state == .collecting {
@@ -132,21 +132,21 @@ final class GoldgramEnergyPanel: UITableViewController {
             view.text = text; page.view = view; navigationController?.pushViewController(page, animated: true)
         case 3:
             guard !Self.sharing, let data = session.summary else { return }
-            guard let url = GGEnergyExport.write(data) else { notice("Защищённый экспорт недоступен."); return }
+            guard let url = GoldgramEnergyMonitor.export(data) else { notice("Защищённый экспорт недоступен."); return }
             Self.sharing = true
             let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             share.popoverPresentationController?.sourceView = tableView
             share.popoverPresentationController?.sourceRect = tableView.rectForRow(at: indexPath)
             share.completionWithItemsHandler = { [weak self] _, _, _, _ in
                 DispatchQueue.main.async {
-                    GGEnergyExport.clear(); Self.sharing = false; self?.tableView.reloadData()
+                    GoldgramEnergyMonitor.clearExport(); Self.sharing = false; self?.tableView.reloadData()
                 }
             }
             present(share, animated: true)
         default:
             guard !Self.sharing else { return }
             guard session.discard() else { notice("Не удалось удалить. Повторите вручную."); return }
-            GoldgramEnergyLifecycle.shared.remove(); GGEnergyExport.clear()
+            GoldgramEnergyLifecycle.shared.remove(); GoldgramEnergyMonitor.clearExport()
         }
         tableView.reloadData()
     }
