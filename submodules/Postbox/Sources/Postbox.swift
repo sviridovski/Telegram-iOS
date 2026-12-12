@@ -737,11 +737,9 @@ public final class Transaction {
     private func prepareStoreMessage(_ message: StoreMessage) -> StoreMessage {
         guard !self.preparingStoreMessage, let prepare = self.postbox?.storeMessagePreprocessor else { return message }
         self.preparingStoreMessage = true
+        defer { self.preparingStoreMessage = false }
         var energySpan = self.goldgramEnergyStart(.preprocess)
-        defer {
-            self.goldgramEnergyFinish(&energySpan)
-            self.preparingStoreMessage = false
-        }
+        defer { self.goldgramEnergyFinish(&energySpan) }
         return prepare(self, message)
     }
     

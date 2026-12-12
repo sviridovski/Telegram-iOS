@@ -22,6 +22,12 @@ struct CodableEntry {
 }
 final class Transaction {
  var cache: [ItemCacheEntryId: CodableEntry] = [:]
+ var goldgramEnergyEnabled = false
+ var energyCounts: [GGEnergyMetric: UInt64] = [:]
+ func goldgramEnergyCount(_ metric: GGEnergyMetric, units: UInt64 = 1) {
+  guard goldgramEnergyEnabled else { return }
+  energyCounts[metric, default: 0] += units
+ }
  func retrieveItemCacheEntry(id: ItemCacheEntryId) -> CodableEntry? { cache[id] }
  func putItemCacheEntry(id: ItemCacheEntryId, entry: CodableEntry) { cache[id]=entry }
 }
@@ -64,11 +70,23 @@ host=true; consent=false
 precondition(!goldgramCaptureEnabled(accountPeerId:a,transaction:db))
 host=false
 precondition(!goldgramCaptureEnabled(accountPeerId:a,transaction:db), "extension follows explicit OFF from host")
-print("Goldgram #91: production notification consent, account isolation, Codable handoff and bounded event retention passed")
+precondition(db.energyCounts.isEmpty, "disabled diagnostic does not record")
+let observed = Transaction()
+observed.goldgramEnergyEnabled = true
+host = true
+precondition(goldgramWrite(["eventKind": 0], transaction: observed))
+precondition(observed.energyCounts[.event0] == 1 && observed.energyCounts[.writerAttempt] == 1 && observed.energyCounts[.writerAccepted] == 1)
+host = false
+precondition(goldgramWrite(["eventKind": 2], transaction: observed))
+precondition(observed.energyCounts[.event2] == 1 && observed.energyCounts[.pending] == 1)
+precondition(observed.energyCounts[.serializedBytes, default: 0] > 0)
+print("Goldgram #91: production notification consent, account isolation, Codable handoff, bounded event retention and energy observations passed")
 '''
+energy_root = root / 'submodules/Postbox/Sources'
+energy_core = energy_root / 'GoldgramEnergyMonitorCore.swift'
 with tempfile.TemporaryDirectory(prefix='goldgram-push-') as tmp:
  p=Path(tmp);(p/'main.swift').write_text(source)
- subprocess.run(['swiftc',str(p/'main.swift'),'-o',str(p/'test')],check=True)
+ subprocess.run(['swiftc',str(energy_core),str(p/'main.swift'),'-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)
 
 # #128: production source, not the fixture stored in 'source' above.
@@ -88,6 +106,7 @@ box = (root / 'submodules/Postbox/Sources/SqliteValueBox.swift').read_text()
 postbox = (root / 'submodules/Postbox/Sources/Postbox.swift').read_text()
 account = (root / 'submodules/TelegramCore/Sources/Account/Account.swift').read_text()
 begin = box[box.index("    private func beginInternal(database:"):box.index("    private func commitInternal(database:")].rstrip()
+energy_execute = box[box.index("    private func energyExecute("):box.index("    public func beginStats()")].rstrip()
 transient = box[box.index("func isTransientSqliteResultCode("):box.index("/// Whether a failed `sqlite3_open_v2`")].rstrip()
 assert box.count("self.beginInternal(database: database)") == 1
 assert box.index("guard self.beginInternal(database: database) else {") < box.index("let result = self.getUserVersion(database)")
@@ -112,7 +131,10 @@ func postboxLog(_ message: String) { recoveryLogs += 1 }
 func checkTransactionResult(_ resultCode: Bool, database: Database, operation: String) {
     if resultCode { successfulChecks += 1 } else { failures += 1 }
 }
-final class Queue { func isCurrent() -> Bool { true } }
+final class Queue {
+    func isCurrent() -> Bool { true }
+    func async(_ action: @escaping () -> Void) { action() }
+}
 final class Database {
     var handle: OpaquePointer?
     init(_ path: String) { precondition(sqlite3_open(path, &handle) == SQLITE_OK); sqlite3_busy_timeout(handle, 0) }
@@ -129,6 +151,7 @@ final class Database {
 ''' + transient + r'''
 final class Box {
     let queue = Queue()
+    private var goldgramEnergySQLiteOwner: AnyObject?
     let isReadOnly: Bool
     let isTemporary: Bool
     let removeDatabaseOnError: Bool
@@ -136,7 +159,7 @@ final class Box {
         isReadOnly = readOnly; isTemporary = temporary; removeDatabaseOnError = owner
     }
     func attempt(_ database: Database) -> Bool { beginInternal(database: database) }
-''' + begin + r'''
+''' + energy_execute + '\n' + begin + r'''
 }
 let path = CommandLine.arguments[1]
 let first = Database(path), second = Database(path)
@@ -169,5 +192,8 @@ print("Notification Postbox open: real WAL lock, no transaction on abort, prior 
 '''
 with tempfile.TemporaryDirectory(prefix='goldgram-notification-open-') as tmp:
  p=Path(tmp); (p/'main.swift').write_text(source)
- subprocess.run(['swiftc',str(p/'main.swift'),'-lsqlite3','-o',str(p/'test')],check=True)
+ subprocess.run(['swiftc',str(energy_core),
+                 str(energy_root / 'GoldgramEnergyRuntime.swift'),
+                 str(energy_root / 'GoldgramEnergySQLiteProbe.swift'),
+                 str(p/'main.swift'),'-lsqlite3','-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test'),str(p/'fixture.sqlite')],check=True)
