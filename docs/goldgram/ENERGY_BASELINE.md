@@ -27,7 +27,7 @@
 
 ## B2 · Пять смежных интервалов Powerlog
 
-Файл logs/powerlogs/powerlog_2026-12-11_23-53_062C7BA0.PLSQL. Таблица PLCoalitionAgent_EventInterval_CoalitionInterval. BundleId = ph.telegra.Telegraph, LaunchdCoalitionId = 7463. timestamp и timestampEnd в Unix s. Полуоткрытое окно [1797018428.1660872, 1797020128.8987632), 1700.732676 s. Интервальные приращения убывают и возвращаются к нулю, соседние границы совпадают, отдельная часовая агрегация согласуется с суммой. Столбца PID здесь нет. Участники resource coalition могут меняться.
+Файл logs/powerlogs/powerlog_2026-12-11_23-53_062C7BA0.PLSQL. Таблица PLCoalitionAgent_EventInterval_CoalitionInterval. BundleId = ph.telegra.Telegraph, LaunchdCoalitionId = 7463. timestamp и timestampEnd в Unix s. Полуоткрытое окно [1797018428.1660872, 1797020128.8987632), 1700.732676 s. В ряду есть уменьшения значений и нулевые интервалы, соседние границы совпадают, отдельная часовая агрегация согласуется с суммой. Столбца PID здесь нет. Участники resource coalition могут меняться.
 
 |ID|Начало–конец с точностью до секунды вниз|byteswritten B|logical_deferred_writes B|logical_metadata_writes B|interrupt_wakeups|platform_idle_wakeups|cpu_time s|
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -37,6 +37,8 @@
 |296636|23:05:21–23:10:23|465309696|346305249|11145216|48669|627|96.240|
 |296664|23:10:23–23:15:28|193650688|134571152|4374528|34916|454|43.496|
 |Сумма|28:20.733|2060599296|1506566701|53178368|154522|2010|423.805|
+
+Сумма cpu_time до округления строк равна 423.8047560416667 s. Сумма отображаемых строк отличается от округлённого итога на 0.001 s.
 
 logical_immediate_writes и logical_invalidated_writes равны 0 во всех пяти строках. Опубликованные 1.56 GB воспроизводятся как deferred + immediate + metadata = 1559745069 B. Это явно выбранная сумма компонент, не гарантированный контракт Apple для taskinfo или MetricKit. При ненулевых invalidated хранить отдельно. bytesread = 1229590528 B, cpu_ptime ≈ 210.30 s. Средние 1.212 MB/s written, 0.917 MB/s по сумме компонент, 90.86 interrupt/s, 1.18 idle/s, 24.92% одного ядра. В строке 296636 около 161 interrupt/s. За 1701 s один 10-секундный таймер обеспечивает лишь порядка 170 прямых тиков. Масштаб вторичной работы измерить отдельно.
 
