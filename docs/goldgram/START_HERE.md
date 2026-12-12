@@ -2,11 +2,11 @@
 
 **Актуализировано: 12.12.2026.** Это короткий оперативный паспорт. Язык общения — русский, прямо и по делу.
 
-## Energy Optimization · E3c · 12.12.2026
+## Energy Optimization · E3d · 12.12.2026
 
 [Журнал и точка продолжения](./ENERGY_AUDIT_PROGRESS.md) · [База измерений](./ENERGY_BASELINE.md) · [Аудит](./ENERGY_AUDIT.md)
 
-Статический аудит и диагностическая база готовы. Продолжить с E4, плана для SOL. Реализация отдельно. [Оперативные записи до аудита](https://github.com/sviridovski/Telegram-iOS/blob/d5d5be11752b56b497e168f9762e38553d1fd809/docs/goldgram/START_HERE.md).
+Сначала прочитать раздел I аудита. Далее E4, план для SOL. Реализация отдельно. [Оперативные записи до аудита](https://github.com/sviridovski/Telegram-iOS/blob/d5d5be11752b56b497e168f9762e38553d1fd809/docs/goldgram/START_HERE.md).
 
 **История прежней точки входа:** [START_HERE_HISTORY_2026-12-07.md](./START_HERE_HISTORY_2026-12-07.md). Не читать автоматически.
 
