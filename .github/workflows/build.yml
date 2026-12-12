@@ -155,6 +155,9 @@ jobs:
             swiftc -O -swift-version 5 -warnings-as-errors "$energy_sqlite" build-system/gold-next/test_energy_sqlite_probe.swift -o "$RUNNER_TEMP/gg-energy-sqlite"
             "$RUNNER_TEMP/gg-energy-sqlite"
             swiftc -frontend -parse submodules/Postbox/Sources/SqliteValueBox.swift
+            swiftc -O -swift-version 5 -warnings-as-errors submodules/Postbox/Sources/GoldgramEnergyPostboxReason.swift build-system/gold-next/test_energy_postbox_reason.swift -o "$RUNNER_TEMP/gg-energy-postbox-reason"
+            "$RUNNER_TEMP/gg-energy-postbox-reason"
+            swiftc -frontend -parse submodules/Postbox/Sources/Postbox.swift
             swiftc -frontend -parse submodules/TelegramCore/Sources/State/AccountViewTracker.swift
             xcrun swiftc -swift-version 5 -warnings-as-errors -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios15.0 "$energy_core" "$energy_runtime" "$energy_session" "$energy_writer_bridge" "$energy_report" "$energy_views" "$energy_ui" submodules/Postbox/Sources/GoldgramEnergyExport.swift
             swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramEnergyPanel.swift

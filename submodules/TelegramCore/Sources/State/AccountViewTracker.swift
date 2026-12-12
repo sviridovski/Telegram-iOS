@@ -741,6 +741,7 @@ public final class AccountViewTracker {
                     if let account = self.account {
                         let accountPeerId = account.peerId
                         let signal: Signal<[MessageId: ViewCountContextState], NoError> = (account.postbox.transaction { transaction -> Signal<[MessageId: ViewCountContextState], NoError> in
+                            transaction.goldgramEnergySetReason(.viewsPrepare)
                             guard let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) else {
                                 return .complete()
                             }
@@ -758,6 +759,7 @@ public final class AccountViewTracker {
                                 let (viewCounts, chats, users) = (messageViewsData.views, messageViewsData.chats, messageViewsData.users)
 
                                 return account.postbox.transaction { transaction -> [MessageId: ViewCountContextState] in
+                                    transaction.goldgramEnergySetReason(.viewsApply)
                                     var resultStates: [MessageId: ViewCountContextState] = [:]
                                     
                                     let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
@@ -902,6 +904,7 @@ public final class AccountViewTracker {
                     
                     if let account = self.account {
                         let signal = (account.postbox.transaction { transaction -> Signal<Void, NoError> in
+                            transaction.goldgramEnergySetReason(.reactionsPrepare)
                             if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
                                 transaction.goldgramEnergyCount(.reactionsRPC)
                                 transaction.goldgramEnergyCount(.reactionsRPCMessageIDs, units: UInt64(messageIds.count))
@@ -915,6 +918,7 @@ public final class AccountViewTracker {
                                         return .complete()
                                     }
                                     return account.postbox.transaction { transaction -> Void in
+                                        transaction.goldgramEnergySetReason(.reactionsApply)
                                         // The users and chats carry the top paid reactors: a sender who reached the
                                         // leaderboard after the message was stored is known only from here.
                                         let parsedPeers = AccumulatedPeers(transaction: transaction, chats: apiUpdatesGroups(updates), users: updates.users)

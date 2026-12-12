@@ -15,6 +15,8 @@ public enum GGEnergyMetric: Int, CaseIterable, Codable {
     case coreListTransaction, coreListInsert, coreListUpdate, coreListDelete, coreListNoItemChanges, chatListFilterApply
     case sqliteBeginDeferred, sqliteBeginImmediate, sqliteCommit, sqliteCheckpointPassive
     case sqliteBeginFailed, sqliteCommitFailed, sqliteCheckpointFailed, sqliteLockContention
+    case postboxReasonOrdinary, postboxReasonInteractive, postboxReasonSignal, postboxReasonInteractiveSignal
+    case postboxReasonViewsPrepare, postboxReasonViewsApply, postboxReasonReactionsPrepare, postboxReasonReactionsApply
 }
 struct GGEnergyBucket: Codable, Equatable {
     private(set) var total: UInt64 = 0

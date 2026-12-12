@@ -47,6 +47,7 @@ import Foundation
         precondition(owner.enter()); owner.count(.event0, units: 7)
         s.pause(); precondition(!owner.enter() && c.generation == 0 && jobs.isEmpty)
         s.resume(thermal: 1); precondition(owner.enter()); owner.count(.event0, units: 2)
+        owner.count(.postboxReasonViewsApply); owner.count(.postboxCommitReturned)
         var done = false
         precondition(s.stop { done = true }); precondition(s.state == .collecting && !done && !owner.enter())
         withExtendedLifetime(owner) { drain() }
@@ -54,10 +55,14 @@ import Foundation
         let counters = try report()
         let owners = counters["owners"] as! [[String: Any]]
         let metrics = owners[0]["metrics"] as! [[String: Any]]
-        precondition(metrics.count == 29)
+        precondition(metrics.count == 37)
         let event = metrics.first { $0["index"] as? Int == GGEnergyMetric.event0.rawValue }!
         precondition((event["bucket"] as? [String: Any])?["total"] as? Int == 9)
         precondition(!metrics.contains { $0["index"] as? Int == GGEnergyMetric.commit.rawValue })
+        let reason = metrics.first { $0["index"] as? Int == GGEnergyMetric.postboxReasonViewsApply.rawValue }!
+        precondition((reason["bucket"] as? [String: Any])?["total"] as? Int == 1)
+        precondition(!(counters["unmeasured"] as! [String]).contains("postboxTransactionReason"))
+        precondition((counters["unmeasured"] as! [String]).contains("postboxOtherSemanticReasons"))
         precondition(counters["partialCoverage"] as? Bool == true)
         precondition(Set(counters.keys).isSubset(of: Set(["schema", "scenario", "mode", "build", "buildSHA", "activeNanos", "cpuSeconds", "ledger", "hadUnmeasuredPause", "expectedOwners", "owners", "registrationLoss", "partialCoverage", "boundaryIncludesAdmittedWork", "unmeasured", "mxWriterStatus", "mxWriter", "receivedOwners"])))
         precondition(s.summary!.count <= 256 * 1024)

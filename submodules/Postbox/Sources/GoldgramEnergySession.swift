@@ -241,7 +241,9 @@ public final class GGEnergySession {
             .serializedBytes, .event0, .event1, .event2, .pending, .postboxTransaction, .postboxUpdate, .postboxSkip,
             .postboxCommitReturned, .snapshotObjectBytes, .snapshotEviction, .pendingEviction, .writerAttempt,
             .writerAccepted, .writerRejected, .eventUnknown, .viewsRPC, .viewsRPCMessageIDs, .viewsEqual, .viewsChanged,
-            .reactionsRPC, .reactionsRPCMessageIDs, .reactionsEqual, .reactionsChanged]
+            .reactionsRPC, .reactionsRPCMessageIDs, .reactionsEqual, .reactionsChanged,
+            .postboxReasonOrdinary, .postboxReasonInteractive, .postboxReasonSignal, .postboxReasonInteractiveSignal,
+            .postboxReasonViewsPrepare, .postboxReasonViewsApply, .postboxReasonReactionsPrepare, .postboxReasonReactionsApply]
         let uiCoverage: [GGEnergyMetric] = [.historyTransition, .historyAllUpdated, .displayedRange, .displayedRangeEmpty,
             .coreListTransaction, .coreListInsert, .coreListUpdate, .coreListDelete, .coreListNoItemChanges, .chatListFilterApply, .apply]
         let trackerCoverage: [GGEnergyMetric] = [.viewsCandidate, .viewsSuppressed, .reactionsCandidate, .reactionsSuppressed]
@@ -250,9 +252,10 @@ public final class GGEnergySession {
         let observedKinds = Set(report?.owners.map { $0.kind } ?? [])
         let sqliteObserved = observedKinds.contains(.sqliteValueBox)
         let nativeIncomplete = report?.incomplete ?? true
-        var missing = ["rpcWire", "uiFramesAndCoverage", "mediaAndOtherSurfaces", "badgeReset", "liveBridge", "metricKit", "stateReporting", "physicalEnergy", "sqliteStatementSteps", "sqliteRollback", "sqliteCheckpointPages", "sqliteAutoCheckpoint", "postboxTransactionReason"]
+        var missing = ["rpcWire", "uiFramesAndCoverage", "mediaAndOtherSurfaces", "badgeReset", "liveBridge", "metricKit", "stateReporting", "physicalEnergy", "sqliteStatementSteps", "sqliteRollback", "sqliteCheckpointPages", "sqliteAutoCheckpoint", "postboxOtherSemanticReasons"]
         if nativeIncomplete { missing.append("nativeOwnerSnapshots") }
-        if !observedKinds.contains(.postbox) { missing.append("postboxCounters") }
+        if !observedKinds.contains(.postbox) { missing.append("postboxCounters"); missing.append("postboxTransactionReason") }
+        else if nativeIncomplete { missing.append("postboxTransactionReasonPartial") }
         if !observedKinds.contains(.main) { missing.append("mainUICounters") }
         if !observedKinds.contains(.accountViewTracker) { missing.append("viewTrackerCounters") }
         if !sqliteObserved { missing.append("sqliteTransactionBoundaries") }

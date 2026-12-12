@@ -25,13 +25,15 @@ public final class Transaction {
     // Non-nil only in a transaction admitted to an explicitly enabled generation.
     private var goldgramEnergyOwner: AnyObject?
     private var goldgramEnergyTransactionSpan: GGEnergyToken?
+    private var goldgramEnergyReason: GGEnergyPostboxReason
     var disposed = false
     
-    fileprivate init(queue: Queue, postbox: PostboxImpl) {
+    fileprivate init(queue: Queue, postbox: PostboxImpl, energyReason: GGEnergyPostboxReason) {
         assert(queue.isCurrent())
 
         self.queue = queue
         self.postbox = postbox
+        self.goldgramEnergyReason = energyReason
         self.goldgramEnergyOwner = postbox.goldgramEnergyOwnerForTransaction()
         self.goldgramEnergyTransactionSpan = self.goldgramEnergyStart(.postboxTransaction)
     }
@@ -66,7 +68,27 @@ public final class Transaction {
         #endif
     }
 
+    // Only explicit, fixed-purpose labels; never retain source paths, IDs or content.
+    public func goldgramEnergySetReason(_ reason: GGEnergyPostboxReason) {
+        guard self.goldgramEnergyOwner != nil, !self.disposed else { return }
+        self.goldgramEnergyReason = self.goldgramEnergyReason.resolved(with: reason)
+    }
+
     fileprivate func goldgramEnergyAfterCommit() {
+        if self.goldgramEnergyOwner != nil {
+            let metric: GGEnergyMetric
+            switch self.goldgramEnergyReason {
+            case .ordinary: metric = .postboxReasonOrdinary
+            case .interactive: metric = .postboxReasonInteractive
+            case .signal: metric = .postboxReasonSignal
+            case .interactiveSignal: metric = .postboxReasonInteractiveSignal
+            case .viewsPrepare: metric = .postboxReasonViewsPrepare
+            case .viewsApply: metric = .postboxReasonViewsApply
+            case .reactionsPrepare: metric = .postboxReasonReactionsPrepare
+            case .reactionsApply: metric = .postboxReasonReactionsApply
+            }
+            self.goldgramEnergyCount(metric)
+        }
         self.goldgramEnergyCount(.postboxCommitReturned)
         var span = self.goldgramEnergyTransactionSpan
         self.goldgramEnergyTransactionSpan = nil
@@ -3517,13 +3539,13 @@ final class PostboxImpl {
     
     let isInTransaction: Atomic<Bool>
     
-    private func internalTransaction<T>(_ f: (Transaction) -> T, file: String = #file, line: Int = #line) -> (result: T, updatedTransactionStateVersion: Int64?, updatedMasterClientId: Int64?) {
+    private func internalTransaction<T>(_ f: (Transaction) -> T, energyReason: GGEnergyPostboxReason, file: String = #file, line: Int = #line) -> (result: T, updatedTransactionStateVersion: Int64?, updatedMasterClientId: Int64?) {
         let _ = self.isInTransaction.swap(true)
         
         let startTime = CFAbsoluteTimeGetCurrent()
         
         self.valueBox.begin()
-        let transaction = Transaction(queue: self.queue, postbox: self)
+        let transaction = Transaction(queue: self.queue, postbox: self, energyReason: energyReason)
         self.afterBegin(transaction: transaction)
         let result = f(transaction)
         let (updatedTransactionState, updatedMasterClientId) = self.beforeCommit(currentTransaction: transaction)
@@ -3564,7 +3586,7 @@ final class PostboxImpl {
                 self.beginInternalTransaction {
                     let (_, updatedTransactionState, updatedMasterClientId) = self.internalTransaction({ transaction in
                         disposable.set(f(subscriber, transaction))
-                    }, file: file, line: line)
+                    }, energyReason: .entry(signal: true, userInteractive: userInteractive), file: file, line: line)
                     
                     if updatedTransactionState != nil || updatedMasterClientId != nil {
                         //self.pipeNotifier.notify()
@@ -3592,7 +3614,7 @@ final class PostboxImpl {
                 self.beginInternalTransaction(ignoreDisabled: ignoreDisabled, {
                     let (result, updatedTransactionState, updatedMasterClientId) = self.internalTransaction({ transaction in
                         return f(transaction)
-                    }, file: file, line: line)
+                    }, energyReason: .entry(signal: false, userInteractive: userInteractive), file: file, line: line)
                     
                     if updatedTransactionState != nil || updatedMasterClientId != nil {
                         //self.pipeNotifier.notify()
