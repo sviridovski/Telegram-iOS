@@ -2434,3 +2434,24 @@ patch_260('''    if (self.goldgramAppliedLayout != layout && ![self.goldgramAppl
     [self goldgramDashboardLoadCounts];''', 'theme return refresh')
 mx_ui_path.write_text(mx_ui_source)
 print('Goldgram Theme Engine 1.0: runtime semantic provider, scoped dashboard, Gold fallback')
+
+# EN-02: use a single runtime-owned class snapshot and its matching count.
+# Keep the existing flag, launch scheduling, filtering, and Logos installation.
+def goldgram_patch_file_picker_snapshot(text):
+    pairs = (
+        ("\t\tint numClasses = objc_getClassList(NULL, 0);\n\t\tClass *classes = (__unsafe_unretained Class *)malloc(sizeof(Class) * numClasses);\n\t\tnumClasses = objc_getClassList(classes, numClasses);",
+         "\t\tunsigned int numClasses = 0;\n\t\t__unsafe_unretained Class *classes = objc_copyClassList(&numClasses);\n\t\tif (classes == NULL) {\n\t\t\tcustomLog2(@\"Failed to find required classes.\");\n\t\t\treturn;\n\t\t}"),
+        ("\t\tfor (int i = 0; i < numClasses; i++) {\n\t\t\tClass cls = classes[i];\n\t\t\tNSString *className = NSStringFromClass(cls);",
+         "\t\tfor (unsigned int i = 0; i < numClasses; i++) {\n\t\t\tClass cls = classes[i];\n\t\t\tif (cls == Nil) continue;\n\t\t\tNSString *className = NSStringFromClass(cls);"),
+    )
+    for before, after in pairs:
+        if text.count(before) != 1:
+            raise SystemExit("Goldgram EN-02: unexpected FilePickerFix source anchor")
+        text = text.replace(before, after, 1)
+    if text.count("free(classes);") != 1 or text.count("%init(") != 1 or "objc_getClassList(" in text:
+        raise SystemExit("Goldgram EN-02: unexpected snapshot ownership or installation")
+    return text
+
+file_picker_path = root / "Sources/tgapi/FilePickerFix.xm"
+file_picker_path.write_text(goldgram_patch_file_picker_snapshot(file_picker_path.read_text()))
+print("Goldgram EN-02: checked class snapshot replacement")
