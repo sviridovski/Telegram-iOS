@@ -10,6 +10,14 @@ public enum GGEnergyScenario: Int, CaseIterable, Codable { case list, channel, t
 public enum GGEnergySessionMode: Int, CaseIterable, Codable { case baseline, counters, sampled }
 public enum GGEnergySessionState: Int { case idle, running, paused, collecting, ready }
 
+// Only a CI-stamped full lowercase source SHA is reportable; local placeholder is unknown.
+func ggEnergyValidatedBuildSHA(_ raw: Any?) -> String? {
+    guard let value = raw as? String, value.utf8.count == 40,
+          value.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+          value.utf8.contains(where: { $0 != 48 }) else { return nil }
+    return value
+}
+
 // Only process CPU at explicit foreground boundaries; no per-event system call.
 func ggEnergyProcessCPU() -> Double? {
     var usage = rusage()
@@ -91,6 +99,7 @@ public final class GGEnergySession {
         let scenario: GGEnergyScenario
         let mode: GGEnergySessionMode
         let build: String?
+        let buildSHA: String?
         let activeNanos: UInt64?
         let cpuSeconds: Double?
         let ledger: GGEnergyLedger
@@ -246,13 +255,14 @@ public final class GGEnergySession {
         let build = rawBuild.flatMap { value in
             value.utf8.count <= 32 && !value.isEmpty && value.utf8.allSatisfy { (48...57).contains($0) || $0 == 46 } ? value : nil
         }
-        let value = Report(scenario: a.scenario, mode: a.mode, build: build,
+        let buildSHA = ggEnergyValidatedBuildSHA(Bundle.main.object(forInfoDictionaryKey: "GoldgramBuildSHA"))
+        let value = Report(scenario: a.scenario, mode: a.mode, build: build, buildSHA: buildSHA,
             activeNanos: a.validClock ? a.activeNanos : nil,
             cpuSeconds: a.validCPU && a.cpuSeconds.isFinite ? a.cpuSeconds : nil,
             ledger: a.ledger, hadUnmeasuredPause: a.hadPause,
             expectedOwners: report?.expectedOwners ?? 0, owners: owners,
             registrationLoss: report?.registrationLoss ?? false,
-            unmeasured: (writerStatus == .observed ? [] : ["mxWriter"]) + ["rpcWire", "uiFramesAndCoverage", "mediaAndOtherSurfaces", "metricKit", "physicalEnergy", "buildSHA"],
+            unmeasured: (writerStatus == .observed ? [] : ["mxWriter"]) + ["rpcWire", "uiFramesAndCoverage", "mediaAndOtherSurfaces", "metricKit", "physicalEnergy"] + (buildSHA == nil ? ["buildSHA"] : []),
             mxWriterStatus: writerStatus, mxWriter: writerSnapshot, receivedOwners: owners.count)
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let bytes = try? encoder.encode(value), bytes.count <= 256 * 1024 { summary = bytes }

@@ -7,6 +7,11 @@ import Foundation
     }
     @available(iOS 18.0, macOS 15.0, *)
     static func run() throws {
+        let validSHA = String(repeating: "0123456789abcdef", count: 2) + "01234567"
+        precondition(ggEnergyValidatedBuildSHA(validSHA) == validSHA)
+        for invalid: Any? in [nil, 42, "", String(repeating: "0", count: 40), validSHA.uppercased(), validSHA + "\n", String(validSHA.dropLast()), "private/path"] {
+            precondition(ggEnergyValidatedBuildSHA(invalid) == nil)
+        }
         let c = GGEnergyCoordinator()
         var now: UInt64 = 10
         var cpu: Double? = 1
@@ -54,8 +59,11 @@ import Foundation
         precondition((event["bucket"] as? [String: Any])?["total"] as? Int == 9)
         precondition(!metrics.contains { $0["index"] as? Int == GGEnergyMetric.commit.rawValue })
         precondition(counters["partialCoverage"] as? Bool == true)
-        precondition(Set(counters.keys).isSubset(of: Set(["schema", "scenario", "mode", "build", "activeNanos", "cpuSeconds", "ledger", "hadUnmeasuredPause", "expectedOwners", "owners", "registrationLoss", "partialCoverage", "boundaryIncludesAdmittedWork", "unmeasured", "mxWriterStatus", "mxWriter", "receivedOwners"])))
+        precondition(Set(counters.keys).isSubset(of: Set(["schema", "scenario", "mode", "build", "buildSHA", "activeNanos", "cpuSeconds", "ledger", "hadUnmeasuredPause", "expectedOwners", "owners", "registrationLoss", "partialCoverage", "boundaryIncludesAdmittedWork", "unmeasured", "mxWriterStatus", "mxWriter", "receivedOwners"])))
         precondition(s.summary!.count <= 256 * 1024)
+        let expectedSHA = ggEnergyValidatedBuildSHA(Bundle.main.object(forInfoDictionaryKey: "GoldgramBuildSHA"))
+        precondition(counters["buildSHA"] as? String == expectedSHA)
+        precondition((counters["unmeasured"] as! [String]).contains("buildSHA") == (expectedSHA == nil))
         // Synchronous empty-owner callback is allowed to start another scenario.
         precondition(s.begin(scenario: .list, mode: .sampled, thermal: 0))
         precondition(s.stop { precondition(s.begin(scenario: .text, mode: .baseline, thermal: 0)) })

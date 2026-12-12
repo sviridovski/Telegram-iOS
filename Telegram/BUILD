@@ -1861,6 +1861,8 @@ plist_fragment(
     extension = "plist",
     template = 
     """
+    <key>GoldgramBuildSHA</key>
+    <string>0000000000000000000000000000000000000000</string>
     <key>BGTaskSchedulerPermittedIdentifiers</key>
     <array>
         <string>{telegram_bundle_id}.refresh</string>

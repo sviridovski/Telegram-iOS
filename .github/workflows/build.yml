@@ -147,6 +147,7 @@ jobs:
             "$RUNNER_TEMP/gg-energy-ui"
             python3 build-system/gold-next/test_energy_writer.py
             python3 build-system/gold-next/verify_energy_writer_abi.py --self-test
+            python3 build-system/gold-next/test_stamp_energy_build.py
             swiftc -frontend -parse submodules/TelegramCore/Sources/State/AccountViewTracker.swift
             xcrun swiftc -swift-version 5 -warnings-as-errors -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios15.0 "$energy_core" "$energy_runtime" "$energy_session" "$energy_writer_bridge" "$energy_views" "$energy_ui" submodules/Postbox/Sources/GoldgramEnergyExport.swift
             swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramEnergyPanel.swift
@@ -279,6 +280,8 @@ jobs:
           SOURCE_DIR=/Users/Shared/telegram-ios
           BAZEL_USER_ROOT=/private/var/tmp/_bazel_containerhost
           cd "$SOURCE_DIR"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 build-system/gold-next/stamp_energy_build.py stamp Telegram/BUILD "$GITHUB_SHA"
 
           BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
           export APP_VERSION="$(python3 - <<'PY'
@@ -351,6 +354,7 @@ jobs:
 
           IPA="bazel-bin/Telegram/Swiftgram.ipa"
           test -f "$IPA"
+          python3 build-system/gold-next/stamp_energy_build.py verify "$IPA" "$GITHUB_SHA"
           cp "$IPA" "$OUTPUT_PATH/Swiftgram.ipa"
           ls -lh "$OUTPUT_PATH/Swiftgram.ipa"
 
@@ -694,6 +698,7 @@ jobs:
           python3 build-system/gold-next/verify_mx.py "$APP"
           python3 build-system/gold-next/verify_energy_writer_abi.py "$APP/Frameworks/Mx.dylib"
           cd "$RUNNER_TEMP/goldgram-native"
+          python3 "$GITHUB_WORKSPACE/build-system/gold-next/stamp_energy_build.py" verify Swiftgram.ipa "$GITHUB_SHA"
           shasum -a 256 Swiftgram.ipa > SHA256.txt
 
       - name: Validate symbols against the patched IPA
