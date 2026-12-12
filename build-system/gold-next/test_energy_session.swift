@@ -54,7 +54,7 @@ import Foundation
         precondition((event["bucket"] as? [String: Any])?["total"] as? Int == 9)
         precondition(!metrics.contains { $0["index"] as? Int == GGEnergyMetric.commit.rawValue })
         precondition(counters["partialCoverage"] as? Bool == true)
-        precondition(Set(counters.keys).isSubset(of: Set(["schema", "scenario", "mode", "build", "activeNanos", "cpuSeconds", "ledger", "hadUnmeasuredPause", "expectedOwners", "owners", "registrationLoss", "partialCoverage", "boundaryIncludesAdmittedWork", "unmeasured"])))
+        precondition(Set(counters.keys).isSubset(of: Set(["schema", "scenario", "mode", "build", "activeNanos", "cpuSeconds", "ledger", "hadUnmeasuredPause", "expectedOwners", "owners", "registrationLoss", "partialCoverage", "boundaryIncludesAdmittedWork", "unmeasured", "mxWriterStatus", "mxWriter", "receivedOwners"])))
         precondition(s.summary!.count <= 256 * 1024)
         // Synchronous empty-owner callback is allowed to start another scenario.
         precondition(s.begin(scenario: .list, mode: .sampled, thermal: 0))

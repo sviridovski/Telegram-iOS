@@ -105,6 +105,12 @@ final class GGEnergyCoordinator: @unchecked Sendable {
         discardPending()
         callback?(report)
     }
+    // Explicit partial collection: preserve received owners and mark missing via counts.
+    func finishPartial() {
+        precondition(Thread.isMainThread)
+        if let g = pending { complete(g) }
+    }
+
     // Explicit deletion/cancellation; later replies cannot mutate a new report.
     func discardPending() {
         precondition(Thread.isMainThread)

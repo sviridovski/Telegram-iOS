@@ -72,7 +72,8 @@ final class GoldgramEnergyPanel: UITableViewController {
             cell.textLabel?.text = ["Начать", "Остановить", "Показать сводку", "Экспортировать JSON", "Удалить измерения"][indexPath.row]
             switch indexPath.row {
             case 0: enabled = configurable && !Self.sharing
-            case 1: enabled = measuring
+            case 1: enabled = measuring || session.state == .collecting
+                if session.state == .collecting { cell.textLabel?.text = "Завершить частично" }
             case 2: enabled = session.summary != nil
             case 3: enabled = session.summary != nil && !Self.sharing
             default: enabled = session.state != .idle && !Self.sharing
@@ -107,6 +108,9 @@ final class GoldgramEnergyPanel: UITableViewController {
             guard session.begin(scenario: scenario, mode: mode, thermal: GoldgramEnergyLifecycle.thermal) else { notice("Не удалось начать. Повторите вручную."); return }
             GoldgramEnergyLifecycle.shared.install()
         case 1:
+            if session.state == .collecting {
+                _ = session.finishPartial(); tableView.reloadData(); return
+            }
             guard measuring else { return }
             guard session.stop(completion: { [weak self] in self?.tableView.reloadData() }) else { notice("Не удалось остановить. Повторите вручную."); return }
             GoldgramEnergyLifecycle.shared.remove()
