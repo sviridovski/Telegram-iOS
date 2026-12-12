@@ -2435,6 +2435,29 @@ patch_260('''    if (self.goldgramAppliedLayout != layout && ![self.goldgramAppl
 mx_ui_path.write_text(mx_ui_source)
 print('Goldgram Theme Engine 1.0: runtime semantic provider, scoped dashboard, Gold fallback')
 
+# Energy Monitor: local diagnostics entry; no dashboard layout or capture changes.
+patch_260('''      ? @[@"Оформление Goldgram", @"Сохранение истории", @"Исправление файлов", @"Язык", @"О Mx"]
+      : @[@"Goldgram appearance", @"History settings", @"File repair", @"Language", @"About Mx"];
+  NSArray<NSString *> *symbols = @[@"paintpalette", @"archivebox", @"folder", @"globe", @"info.circle"];
+  NSArray<NSNumber *> *ids = @[@38, @26, @3, @5, @6];''',
+    '''      ? @[@"Оформление Goldgram", @"Energy Monitor", @"Сохранение истории", @"Исправление файлов", @"Язык", @"О Mx"]
+      : @[@"Goldgram appearance", @"Energy Monitor", @"History settings", @"File repair", @"Language", @"About Mx"];
+  NSArray<NSString *> *symbols = @[@"paintpalette", @"bolt", @"archivebox", @"folder", @"globe", @"info.circle"];
+  NSArray<NSNumber *> *ids = @[@38, @39, @26, @3, @5, @6];''', 'energy diagnostics entry')
+patch_260('  if (identifier == 38) {', '''  if (identifier == 39) {
+    Class bridge = NSClassFromString(@"GoldgramAuthorSearchBridge");
+    SEL action = NSSelectorFromString(@"presentEnergyFromController:");
+    if ([bridge respondsToSelector:action]) {
+      typedef void (*OpenEnergy)(id, SEL, UIViewController *);
+      ((OpenEnergy)[bridge methodForSelector:action])(bridge, action, self);
+    }
+    return;
+  }
+  if (identifier == 38) {''', 'energy diagnostics route')
+mx_ui_path.write_text(mx_ui_source)
+print('Goldgram Energy Monitor: explicit local settings route')
+
+
 
 # EN-02: one owned runtime snapshot, not count/fill across class registration.
 FILE_PICKER_BEFORE = (

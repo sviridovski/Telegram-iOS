@@ -26,6 +26,7 @@ final class GGEnergyCoordinator: @unchecked Sendable {
         init(_ deliver: @escaping Reply) { self.deliver = deliver }
     }
     private let gate = Synchronization.Atomic<UInt64>(0)
+    private let paused = Synchronization.Atomic<Bool>(false)
     private let registryLock = NSLock()
     private var epoch: UInt64 = 0
     private var mode: GGEnergyMode = .off
@@ -37,13 +38,22 @@ final class GGEnergyCoordinator: @unchecked Sendable {
     private var expected = 0
     private var loss = false
     private var completion: ((Report) -> Void)?
-    var generation: UInt64 { gate.load(ordering: .acquiring) >> 1 }
+    var generation: UInt64 {
+        let g = gate.load(ordering: .acquiring) >> 1
+        return g != 0 && !paused.load(ordering: .acquiring) ? g : 0
+    }
+    // No dispatch or snapshot on a lifecycle pause. The registry remains intact.
+    func setPaused(_ value: Bool) {
+        precondition(Thread.isMainThread)
+        paused.store(value, ordering: .releasing)
+    }
 
     func begin(_ requested: GGEnergyMode) -> UInt64? {
         precondition(Thread.isMainThread)
         guard requested != .off, pending == nil, registryLock.try() else { return nil }
         defer { registryLock.unlock() }
-        guard generation == 0, epoch < UInt64.max >> 1 else { return nil }
+        guard gate.load(ordering: .acquiring) == 0, epoch < UInt64.max >> 1 else { return nil }
+        paused.store(false, ordering: .releasing)
         epoch += 1; mode = requested; requests.removeAll(keepingCapacity: false)
         gate.store(epoch << 1, ordering: .releasing)
         return epoch

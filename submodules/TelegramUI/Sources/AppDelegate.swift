@@ -872,6 +872,7 @@ private final class GoldgramBackgroundLocationLab: NSObject, CLLocationManagerDe
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         precondition(!testIsLaunched)
         testIsLaunched = true
+        GGEnergyExport.clear() // Remove only the previous explicit temporary export slot.
         GoldgramProcessJournal.record("Запуск процесса")
         GoldgramProcessJournal.monitorPressure()
         if #available(iOS 14.0, *) {

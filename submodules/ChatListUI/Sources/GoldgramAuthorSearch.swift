@@ -411,6 +411,20 @@ public final class GoldgramAuthorSearchBridge: NSObject {
         presentPersonal(GoldgramThemeSettingsScreen(), from: controller)
     }
 
+    @objc(presentEnergyFromController:)
+    public static func presentEnergyFromController(_ controller: UIViewController) {
+        guard Thread.isMainThread, controller.presentedViewController == nil else { return }
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, *) {
+            presentPersonal(GoldgramEnergyPanel(), from: controller)
+            return
+        }
+        #endif
+        let alert = UIAlertController(title: "Energy Monitor", message: "Требуется iOS 18 или новее.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        controller.present(alert, animated: true)
+    }
+
     @objc(presentLayoutFromController:)
     public static func presentLayoutFromController(_ controller: UIViewController) {
         presentPersonal(GoldgramLayoutScreen(preferences: .load()), from: controller)

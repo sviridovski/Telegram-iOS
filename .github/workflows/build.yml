@@ -127,6 +127,17 @@ jobs:
             python3 build-system/gold-next/run_window_drain.py
             python3 build-system/gold-next/test_collect_dsyms.py
             python3 build-system/gold-next/test_file_picker_snapshot.py
+            energy_core=submodules/Postbox/Sources/GoldgramEnergyMonitorCore.swift
+            energy_runtime=submodules/Postbox/Sources/GoldgramEnergyRuntime.swift
+            energy_session=submodules/Postbox/Sources/GoldgramEnergySession.swift
+            swiftc -O -swift-version 5 -warnings-as-errors "$energy_core" build-system/gold-next/test_energy_monitor_core.swift -o "$RUNNER_TEMP/gg-energy-core"
+            "$RUNNER_TEMP/gg-energy-core"
+            swiftc -O -swift-version 5 -warnings-as-errors "$energy_core" "$energy_runtime" build-system/gold-next/test_energy_runtime.swift -o "$RUNNER_TEMP/gg-energy-runtime"
+            "$RUNNER_TEMP/gg-energy-runtime"
+            swiftc -O -swift-version 5 -warnings-as-errors "$energy_core" "$energy_runtime" "$energy_session" build-system/gold-next/test_energy_session.swift -o "$RUNNER_TEMP/gg-energy-session"
+            "$RUNNER_TEMP/gg-energy-session"
+            xcrun swiftc -swift-version 5 -warnings-as-errors -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios15.0 "$energy_core" "$energy_runtime" "$energy_session" submodules/Postbox/Sources/GoldgramEnergyExport.swift
+            swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramEnergyPanel.swift
             python3 build-system/gold-next/run_retention_guard.py
             python3 build-system/gold-next/run_notification_handoff.py
             swiftc build-system/gold-next/GoldgramHistoryStore.swift build-system/gold-next/test_native_capture.swift -o "$RUNNER_TEMP/goldgram-native-capture-test"
