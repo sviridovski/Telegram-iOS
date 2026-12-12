@@ -10,6 +10,7 @@ public enum GGEnergyMetric: Int, CaseIterable, Codable {
     case event0, event1, event2, commit, rollback, busy, pending, apply, badgeReset, mediaBytes
     case postboxTransaction, postboxUpdate, postboxSkip, postboxCommitReturned
     case snapshotObjectBytes, snapshotEviction, pendingEviction, writerAttempt, writerAccepted, writerRejected, eventUnknown
+    case viewsSuppressed, reactionsSuppressed, viewsRPCMessageIDs, reactionsRPCMessageIDs
 }
 struct GGEnergyBucket: Codable, Equatable {
     private(set) var total: UInt64 = 0

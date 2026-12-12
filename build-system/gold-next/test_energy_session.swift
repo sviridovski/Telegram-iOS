@@ -49,7 +49,7 @@ import Foundation
         let counters = try report()
         let owners = counters["owners"] as! [[String: Any]]
         let metrics = owners[0]["metrics"] as! [[String: Any]]
-        precondition(metrics.count == 21)
+        precondition(metrics.count == 29)
         let event = metrics.first { $0["index"] as? Int == GGEnergyMetric.event0.rawValue }!
         precondition((event["bucket"] as? [String: Any])?["total"] as? Int == 9)
         precondition(!metrics.contains { $0["index"] as? Int == GGEnergyMetric.commit.rawValue })

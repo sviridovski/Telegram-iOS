@@ -294,6 +294,13 @@ public final class AccountViewTracker {
     weak var account: Account?
     private let accountPeerId: PeerId
     private let queue = Queue()
+    private var goldgramEnergyViewProbe: AnyObject?
+
+    private func goldgramRecordViewCandidates(reactions: Bool, candidates: Int, admitted: Int) {
+        let queue = self.queue
+        GGEnergyViewProbe.record(&self.goldgramEnergyViewProbe, reactions: reactions, candidates: candidates, admitted: admitted,
+            enqueue: { action in queue.async { action() } })
+    }
     private var nextViewId: Int32 = 0
     
     private var viewPendingWebpageMessageIds: [Int32: Set<MessageId>] = [:]
@@ -725,6 +732,7 @@ public final class AccountViewTracker {
                     addedMessageIds.append(messageId)
                 }
             }
+            self.goldgramRecordViewCandidates(reactions: false, candidates: messageIds.count, admitted: addedMessageIds.count)
             if !addedMessageIds.isEmpty {
                 for (peerId, messageIds) in messagesIdsGroupedByPeerId(Set(addedMessageIds)) {
                     let disposableId = self.nextUpdatedViewCountDisposableId
@@ -736,6 +744,8 @@ public final class AccountViewTracker {
                             guard let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) else {
                                 return .complete()
                             }
+                            transaction.goldgramEnergyCount(.viewsRPC)
+                            transaction.goldgramEnergyCount(.viewsRPCMessageIDs, units: UInt64(messageIds.count))
                             return account.network.request(Api.functions.messages.getMessagesViews(peer: inputPeer, id: messageIds.map { $0.id }, increment: .boolTrue))
                             |> map(Optional.init)
                             |> `catch` { _ -> Signal<Api.messages.MessageViews?, NoError> in
@@ -761,6 +771,8 @@ public final class AccountViewTracker {
                                                 transaction.updateMessage(messageIds[i], update: { currentMessage in
                                                     let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
                                                     var attributes = currentMessage.attributes
+                                                    let measure = transaction.goldgramEnergyEnabled
+                                                    var metadataChanged = false
                                                     var foundReplies = false
                                                     var commentsChannelId: PeerId?
                                                     var recentRepliersPeerIds: [PeerId]?
@@ -793,10 +805,13 @@ public final class AccountViewTracker {
                                                     loop: for j in 0 ..< attributes.count {
                                                         if let attribute = attributes[j] as? ViewCountMessageAttribute {
                                                             if let views = views {
-                                                                attributes[j] = ViewCountMessageAttribute(count: max(attribute.count, Int(views)))
+                                                                let normalized = max(attribute.count, Int(views))
+                                                                if measure && normalized != attribute.count { metadataChanged = true }
+                                                                attributes[j] = ViewCountMessageAttribute(count: normalized)
                                                             }
-                                                        } else if let _ = attributes[j] as? ForwardCountMessageAttribute {
+                                                        } else if let attribute = attributes[j] as? ForwardCountMessageAttribute {
                                                             if let forwards = forwards {
+                                                                if measure && Int(forwards) != attribute.count { metadataChanged = true }
                                                                 attributes[j] = ForwardCountMessageAttribute(count: Int(forwards))
                                                             }
                                                         } else if let attribute = attributes[j] as? ReplyThreadMessageAttribute {
@@ -812,7 +827,13 @@ public final class AccountViewTracker {
                                                                 } else {
                                                                     resolvedMaxReadMessageId = attribute.maxReadMessageId
                                                                 }
-                                                                attributes[j] = ReplyThreadMessageAttribute(count: repliesCount, latestUsers: recentRepliersPeerIds ?? [], commentsPeerId: commentsChannelId, maxMessageId: repliesMaxId, maxReadMessageId: resolvedMaxReadMessageId)
+                                                                let normalized = ReplyThreadMessageAttribute(count: repliesCount, latestUsers: recentRepliersPeerIds ?? [], commentsPeerId: commentsChannelId, maxMessageId: repliesMaxId, maxReadMessageId: resolvedMaxReadMessageId)
+                                                                if measure {
+                                                                    let old = GGEnergyReplyFields(count: attribute.count, latestUsers: attribute.latestUsers, commentsPeerId: attribute.commentsPeerId, maxMessageId: attribute.maxMessageId, maxReadMessageId: attribute.maxReadMessageId)
+                                                                    let new = GGEnergyReplyFields(count: normalized.count, latestUsers: normalized.latestUsers, commentsPeerId: normalized.commentsPeerId, maxMessageId: normalized.maxMessageId, maxReadMessageId: normalized.maxReadMessageId)
+                                                                    if old != new { metadataChanged = true }
+                                                                }
+                                                                attributes[j] = normalized
                                                             }
                                                         }
                                                     }
@@ -825,7 +846,10 @@ public final class AccountViewTracker {
                                                     resultStates[messageIds[i]] = ViewCountContextState(timestamp: Int32(CFAbsoluteTimeGetCurrent()), clientId: clientId, result: ViewCountContextState.ReplyInfo(commentsPeerId: commentsChannelId, maxReadIncomingMessageId: maxReadIncomingMessageId, maxMessageId: maxMessageId))
                                                     if !foundReplies, let repliesCount = repliesCount {
                                                         attributes.append(ReplyThreadMessageAttribute(count: repliesCount, latestUsers: recentRepliersPeerIds ?? [], commentsPeerId: commentsChannelId, maxMessageId: repliesMaxId, maxReadMessageId: repliesReadMaxId))
+                                                        if measure { metadataChanged = true }
                                                     }
+                                                    // Diagnostic equality only: repair and archive obligations remain unchanged.
+                                                    if measure { transaction.goldgramEnergyCount(metadataChanged ? .viewsChanged : .viewsEqual) }
                                                     return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
                                                 })
                                             }
@@ -870,6 +894,7 @@ public final class AccountViewTracker {
                     addedMessageIds.append(messageId)
                 }
             }
+            self.goldgramRecordViewCandidates(reactions: true, candidates: messageIds.count, admitted: addedMessageIds.count)
             if !addedMessageIds.isEmpty {
                 for (peerId, messageIds) in messagesIdsGroupedByPeerId(Set(addedMessageIds)) {
                     let disposableId = self.nextUpdatedReactionsDisposableId
@@ -878,6 +903,8 @@ public final class AccountViewTracker {
                     if let account = self.account {
                         let signal = (account.postbox.transaction { transaction -> Signal<Void, NoError> in
                             if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
+                                transaction.goldgramEnergyCount(.reactionsRPC)
+                                transaction.goldgramEnergyCount(.reactionsRPCMessageIDs, units: UInt64(messageIds.count))
                                 return account.network.request(Api.functions.messages.getMessagesReactions(peer: inputPeer, id: messageIds.map { $0.id }))
                                 |> map(Optional.init)
                                 |> `catch` { _ -> Signal<Api.Updates?, NoError> in
@@ -923,6 +950,7 @@ public final class AccountViewTracker {
                                                             updatedReactions = attribute.withUpdatedResults(reactions)
                                                             
                                                             if updatedReactions == attribute {
+                                                                transaction.goldgramEnergyCount(.reactionsEqual)
                                                                 return .skip
                                                             }
                                                             attributes[j] = updatedReactions
@@ -938,6 +966,7 @@ public final class AccountViewTracker {
                                                     } else {
                                                         tags.remove(.unseenReaction)
                                                     }
+                                                    transaction.goldgramEnergyCount(.reactionsChanged)
                                                     return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
                                                 })
                                             default:

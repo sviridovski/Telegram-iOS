@@ -62,7 +62,7 @@ public final class GGEnergySession {
         }
     }
     // Fixed schema. Uninstrumented metric buckets are omitted, not encoded as zero.
-    private struct Metric: Codable { let index: Int; let bucket: GGEnergyBucket }
+    private struct Metric: Codable { let index: Int; let name: String; let bucket: GGEnergyBucket }
     private struct Owner: Codable {
         let kind: Int; let metrics: [Metric]; let late: UInt64; let lateOverflow: Bool
     }
@@ -80,7 +80,7 @@ public final class GGEnergySession {
         let registrationLoss: Bool
         let partialCoverage = true // Until all EN-04 sources and surface probes are wired.
         let boundaryIncludesAdmittedWork = true
-        let unmeasured = ["mxWriter", "rpcEquality", "uiApply", "metricKit", "physicalEnergy", "buildSHA"]
+        let unmeasured = ["mxWriter", "rpcWire", "uiApply", "metricKit", "physicalEnergy", "buildSHA"]
     }
     init(coordinator: GGEnergyCoordinator, clock: @escaping () -> UInt64, cpu: @escaping () -> Double?) {
         self.coordinator = coordinator; self.clock = clock; self.cpu = cpu
@@ -149,11 +149,14 @@ public final class GGEnergySession {
         let covered: [GGEnergyMetric] = [.preprocess, .captureAllowed, .snapshotNew, .snapshotEqual, .snapshotChanged,
             .serializedBytes, .event0, .event1, .event2, .pending, .postboxTransaction, .postboxUpdate, .postboxSkip,
             .postboxCommitReturned, .snapshotObjectBytes, .snapshotEviction, .pendingEviction, .writerAttempt,
-            .writerAccepted, .writerRejected, .eventUnknown]
+            .writerAccepted, .writerRejected, .eventUnknown, .viewsRPC, .viewsRPCMessageIDs, .viewsEqual, .viewsChanged,
+            .reactionsRPC, .reactionsRPCMessageIDs, .reactionsEqual, .reactionsChanged]
+        let trackerCoverage: [GGEnergyMetric] = [.viewsCandidate, .viewsSuppressed, .reactionsCandidate, .reactionsSuppressed]
         let owners = (report?.owners ?? []).map { row in
-            Owner(kind: row.kind.rawValue, metrics: row.kind == .postbox ? covered.map {
-                Metric(index: $0.rawValue, bucket: row.snapshot.buckets[$0.rawValue])
-            } : [], late: row.snapshot.late, lateOverflow: row.snapshot.lateOverflow)
+            let metrics = row.kind == .postbox ? covered : (row.kind == .accountViewTracker ? trackerCoverage : [])
+            return Owner(kind: row.kind.rawValue, metrics: metrics.map {
+                Metric(index: $0.rawValue, name: String(describing: $0), bucket: row.snapshot.buckets[$0.rawValue])
+            }, late: row.snapshot.late, lateOverflow: row.snapshot.lateOverflow)
         }
         let rawBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         let build = rawBuild.flatMap { value in
