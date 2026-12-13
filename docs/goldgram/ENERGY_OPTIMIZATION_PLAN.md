@@ -1,5 +1,11 @@
 # Goldgram · инженерный план для GPT-6.2 SOL
 
+## Обновление M2 · 13.12.2026 — приоритеты по шести #408 отчётам
+
+[Полный сравнительный анализ](ENERGY_MONITOR_RESULTS.md) · [Прогресс](ENERGY_MONITOR_PROGRESS.md). EN-01a/02/03/04 уже реализованы (см. I3s/M2); ниже исторические задачи и критерии, не утверждение что всё не реализовано. EN-01 full symbols и P0 stability открыты. Новая очередность: EN-08a (bounded one-turn derived inline reconciliation batching; не менять durable events, scopes, purge, checked) → EN-10/11 targeted UI shadow / evidence → EN-05 safe equality shadow → EN-04 writer coverage before EN-06/07 SQL equivalence → conditional EN-09/12–20. EN-08a is a narrow supplement to EN-08, not full badge redesign; no cache of archive content. Actual gains unknown; all six are descriptive and Mx writer unavailable. No blanket UI skip or global PRAGMA/QoS. Use targeted comments + channel control, not full six repetitions.
+
+
+
 12.12.2026 · [Доказательства A–I, F1/F2](ENERGY_AUDIT.md) · [Измерения B1–B4](ENERGY_BASELINE.md) · [Протокол T](ENERGY_TEST_PLAN.md)
 
 План не реализован. Единая привязка всех задач и номеров строк **G = 5eb774bdb4dfe329d3d4e6a8bdb292f323932a16**, рабочий HEAD на момент аудита **H = ffb526c6c8108ac76f84e973ee5d6bb6bd952cfa**. Внешний M = m1ronx1412/mxgram@23c980300c3e9c98f39ee2bd073fe83d317e15ba до подготовки. Реализовывать от актуального потомка H. Строки G в двух изменённых файлах перепривязать по символам. Обозначение R в задаче ссылается на точный путь из реестра. Достоверность относится к указанному механизму. Для всех оптимизаций до опыта вклад в нагрев неизвестен.

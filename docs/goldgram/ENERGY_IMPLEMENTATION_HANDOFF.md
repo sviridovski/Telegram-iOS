@@ -1,5 +1,11 @@
 # GPT-6.2 SOL · Goldgram Energy Optimization
 
+## M2 handoff — 13.12.2026
+
+[Results](ENERGY_MONITOR_RESULTS.md) · [Progress](ENERGY_MONITOR_PROGRESS.md). #408 exact control 97eacbf01216cd49f1ed7527f2759e20a80a2c8b, 6 counters exports. Start with EN08a narrow one-queue-turn derived reconcile batching, retain scope/broad repair and purge barriers, then EN10/11 shadow, EN05 shadow, writer coverage before EN06/07. See M2 for source and gates. Do not re-read entire E6 audit; no raw reports in repo. No code change at M2.
+
+
+
 Контрольная точка E6, 12.12.2026 MSK. Аудит по доступным данным закончен. Изменены только документы. Пользователь отделил реализацию от исследования. Не запускать сборки или менять код, пока задача остаётся аудитом.
 
 ## С чего продолжить при поручении реализации

@@ -1,4 +1,12 @@
 # Energy Monitor · checkpoint M1 · 13.12.2026
+
+## M2 · 13.12.2026 · six-scenario comparison complete; first candidate selected
+
+- Six #408 exports verified; [full tables and source analysis](ENERGY_MONITOR_RESULTS.md). Previous M1 docs SHA 32baa24cc28c5d0b2916a223d5c7bbed06912185. CPU s/min channel15.33/chat28.52/background active12.90/comments40.57/video13.74/search16.86; comments highest UI input/apply/inline rates, chats highest SqliteValueBox BEGIN/event0 rates. All Mx writer unavailable; no background CPU, GPU, RAM, physical energy/write or paired control.
+- Exact source #408: native event1/2 unscoped after commit => account-wide tracked inline rechecks; eligible reader opens separate committedRead connection/lease and SQL BEGIN/ROLLBACK. Comments 453 batches/29794 visits, channel135/9071, chat241/4293, video113/1927, background44/1980, search29/1015. Visits not actual opens or unique IDs; causal contribution unmeasured.
+- EN08a selected: one existing reconcile serial queue turn, bounded union of IDs per Account instance, overflow flush, purge barrier, no change to broad/scoped/checked semantics, durable notifications, SQL, provenance, read guards, or background tasks. Validate helper actual source and overflow/purge/account cases; no code committed yet. EN10/11 UI shadow second; EN05 shadow third; writer coverage before EN06/07. Do not suppress UI or archive updates blindly. 
+- Local exploratory Python SQLite modeled early revision1 gate and single join: 4052 equivalence cases each; gate has 56→73 VM steps on verified edit vs 48→36 ordinary, join 48→45 ordinary and 56→56 verified; fixture simplified schema, no Swift/native timing or representative mix. Neither SQL alternative selected, no source modification. 
+- Next implement bounded derived batching, run local extracted Swift fixture and existing CI; review exact changed files, publish one candidate only after checks; preserve prior docs and no raw data.
 Control #408 build 36926 SHA 97eacbf01216cd49f1ed7527f2759e20a80a2c8b, production HEAD verified; push CI #408 previously confirmed success. Previous docs HEAD a988ff9939b685a77958b0b6504e71692e11c896. Six supplied JSON reports parsed locally, same schema 1/mode counters/build/SHA; no raw messages or exports stored. Scenario order channel/chat/background/thread/media/search.
 |Scenario|Active s|CPU s|CPU s/min|SQLite BEGIN|COMMIT|event0/1/2|snapshot new/equal/changed|CoreList update units|apply|inline transactions/items|media bytes|
 |---|---:|---:|---:|---:|---:|---|---|---:|---:|---|---:|
