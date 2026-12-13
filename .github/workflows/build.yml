@@ -168,6 +168,8 @@ jobs:
             swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramEnergyPanel.swift
             python3 build-system/gold-next/test_refresh_rate_policy.py
             python3 build-system/gold-next/test_range_refresh_gate.py
+            python3 build-system/gold-next/test_full_history_merge.py
+            swiftc -frontend -parse submodules/TelegramUI/Sources/PreparedChatHistoryViewTransition.swift
             python3 build-system/gold-next/summarize_bazel_profile.py --self-test
             swiftc -frontend -parse submodules/TelegramUI/Sources/ChatHistoryListNode.swift
             swiftc -frontend -parse submodules/Display/Source/GoldgramRefreshRatePolicy.swift submodules/Display/Source/DisplayLinkAnimator.swift submodules/Display/Source/ListView.swift submodules/Display/Source/CAAnimationUtils.swift

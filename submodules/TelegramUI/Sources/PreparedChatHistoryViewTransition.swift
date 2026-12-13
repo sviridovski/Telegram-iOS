@@ -8,6 +8,27 @@ import ChatControllerInteraction
 import ChatHistoryEntry
 import ChatMessageBubbleItemNode
 
+// BEGIN GOLDGRAM_FULL_HISTORY_MERGE
+// The full-update path deliberately keeps every row update. If both windows
+// have the same unique stable IDs in the same order, the existing merge emits
+// exactly (new index, new entry, old index) for every row, in either direction.
+// Unknown or structural changes always use the existing merge.
+private func goldgramFullHistoryUpdates<Entry: Equatable, ID: Hashable>(
+    previous: [Entry], current: [Entry], allUpdated: Bool, stableId: (Entry) -> ID
+) -> [(Int, Entry, Int)]? {
+    guard allUpdated, previous.count == current.count, current.count <= 512 else { return nil }
+    var seen = Set<ID>()
+    seen.reserveCapacity(current.count)
+    // Reject malformed/non-reflexive entries; the original second merge pass
+    // also compares each incoming entry to itself.
+    for i in current.indices {
+        let id = stableId(current[i])
+        guard stableId(previous[i]) == id, seen.insert(id).inserted, current[i] == current[i] else { return nil }
+    }
+    return current.enumerated().map { ($0.offset, $0.element, $0.offset) }
+}
+// END GOLDGRAM_FULL_HISTORY_MERGE
+
 /// The list index (newest first, as `ListViewScrollToItem` counts) of the entry that is, or whose album
 /// contains, `messageId`.
 func chatHistoryListIndex(ofMessageId messageId: EngineMessage.Id, in view: ChatHistoryView) -> Int? {
@@ -33,7 +54,9 @@ func chatHistoryListIndex(ofMessageId messageId: EngineMessage.Id, in view: Chat
 func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toView: ChatHistoryView, reason: ChatHistoryViewTransitionReason, reverse: Bool, chatLocation: ChatLocation, source: ChatHistoryListSource, controllerInteraction: ChatControllerInteraction, scrollPosition: ChatHistoryViewScrollPosition?, scrollAnimationCurve: ListViewAnimationCurve?, initialData: EngineInitialMessageHistoryData?, keyboardButtonsMessage: EngineRawMessage?, cachedData: EngineCachedPeerData?, cachedDataMessages: [EngineMessage.Id: EngineRawMessage]?, readStateData: [EnginePeer.Id: ChatHistoryCombinedInitialReadStateData]?, flashIndicators: Bool, updatedMessageSelection: Bool, messageTransitionNode: ChatMessageTransitionNodeImpl?, allUpdated: Bool) -> ChatHistoryViewTransition {
     var mergeResult: (deleteIndices: [Int], indicesAndItems: [(Int, ChatHistoryEntry, Int?)], updateIndices: [(Int, ChatHistoryEntry, Int)])
     let allUpdated = allUpdated || (fromView?.associatedData != toView.associatedData)
-    if reverse {
+    if let previous = fromView, let updates = goldgramFullHistoryUpdates(previous: previous.filteredEntries, current: toView.filteredEntries, allUpdated: allUpdated, stableId: { $0.stableId }) {
+        mergeResult = ([], [], updates)
+    } else if reverse {
         mergeResult = mergeListsStableWithUpdatesReversed(leftList: fromView?.filteredEntries ?? [], rightList: toView.filteredEntries, allUpdated: allUpdated)
     } else {
         mergeResult = mergeListsStableWithUpdates(leftList: fromView?.filteredEntries ?? [], rightList: toView.filteredEntries, allUpdated: allUpdated)
