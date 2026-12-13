@@ -1,5 +1,10 @@
 # Goldgram · инженерный план для GPT-6.2 SOL
 
+## M3 implementation status
+
+EN08a candidate code `051b289f0758d204e4b72ede907115eb9b1a63bc`, #409 CI in_progress. Bounded derived queue-turn coalescing implemented and isolated Swift tests passed; not full EN08, no iPhone gain proven. See ENERGY_MONITOR_PROGRESS.md. Next verify CI and paired device acceptance before EN10/11 shadow. No other optimization changed.
+
+
 ## Обновление M2 · 13.12.2026 — приоритеты по шести #408 отчётам
 
 [Полный сравнительный анализ](ENERGY_MONITOR_RESULTS.md) · [Прогресс](ENERGY_MONITOR_PROGRESS.md). EN-01a/02/03/04 уже реализованы (см. I3s/M2); ниже исторические задачи и критерии, не утверждение что всё не реализовано. EN-01 full symbols и P0 stability открыты. Новая очередность: EN-08a (bounded one-turn derived inline reconciliation batching; не менять durable events, scopes, purge, checked) → EN-10/11 targeted UI shadow / evidence → EN-05 safe equality shadow → EN-04 writer coverage before EN-06/07 SQL equivalence → conditional EN-09/12–20. EN-08a is a narrow supplement to EN-08, not full badge redesign; no cache of archive content. Actual gains unknown; all six are descriptive and Mx writer unavailable. No blanket UI skip or global PRAGMA/QoS. Use targeted comments + channel control, not full six repetitions.

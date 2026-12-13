@@ -1,5 +1,10 @@
 # GPT-6.2 SOL · Goldgram Energy Optimization
 
+## M3 handoff — 13.12.2026
+
+EN08a candidate published, exact code `051b289f0758d204e4b72ede907115eb9b1a63bc`, [#409](https://github.com/sviridovski/Telegram-iOS/actions/runs/49054595161) in_progress. Verify exact CI/artifacts; isolated batcher and queue fixture PASS only; then targeted paired comments + short channel control per ENERGY_MONITOR_PROGRESS.md. Preserve broad/scoped invalidation and purge barriers, no durable change. No gain claim, no full acceptance. Do not launch another build solely for docs. Continue EN10/11 shadow after acceptance.
+
+
 ## M2 handoff — 13.12.2026
 
 [Results](ENERGY_MONITOR_RESULTS.md) · [Progress](ENERGY_MONITOR_PROGRESS.md). #408 exact control 97eacbf01216cd49f1ed7527f2759e20a80a2c8b, 6 counters exports. Start with EN08a narrow one-queue-turn derived reconcile batching, retain scope/broad repair and purge barriers, then EN10/11 shadow, EN05 shadow, writer coverage before EN06/07. See M2 for source and gates. Do not re-read entire E6 audit; no raw reports in repo. No code change at M2.
