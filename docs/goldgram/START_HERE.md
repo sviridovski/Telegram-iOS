@@ -2,7 +2,9 @@
 
 **Актуализировано: 13.12.2026.** Это короткий оперативный паспорт. Язык общения — русский, прямо и по делу.
 
-## Energy Optimization · I3s · 13.12.2026
+## Energy Optimization · M1 · 13.12.2026
+
+**Шесть отчётов #408 получены и разобраны.** [Промежуточный анализ M1](./ENERGY_MONITOR_PROGRESS.md). CPU s/min: comments 40.57, chat 28.52, search 16.86, channel 15.33, video 13.74, background active 12.90. Все SHA совпадают; Mx writer unavailable 6/6; комментарии mixed, search UI missing; не доказательство причин или экономии. Следующее: завершить сравнительный анализ и source equivalence review; EN-05/06/08/11 gated, новых сборок пока нет. Ниже предыдущая контрольная точка I3s.
 
 [Журнал и точка продолжения](./ENERGY_AUDIT_PROGRESS.md) · [База измерений](./ENERGY_BASELINE.md) · [Аудит](./ENERGY_AUDIT.md)
 
