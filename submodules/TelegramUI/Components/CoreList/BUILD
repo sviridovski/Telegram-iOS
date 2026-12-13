@@ -21,6 +21,7 @@ swift_library(
             "CoreListDemo/AutoLoadResponseScheduler.swift",
         ],
     ),
+    deps = ["//submodules/Display:Display"],
     visibility = [
         "//visibility:public",
     ],

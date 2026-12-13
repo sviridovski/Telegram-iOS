@@ -1,5 +1,6 @@
 import UIKit
 import TelegramCore
+import Display
 #if canImport(Synchronization)
 @available(iOS 18.0, *)
 private final class GoldgramEnergyLifecycle: NSObject {
@@ -54,9 +55,9 @@ final class GoldgramEnergyPanel: UITableViewController {
     private var configurable: Bool { session.state == .idle || session.state == .ready }
     private var measuring: Bool { session.state == .running || session.state == .paused }
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { section == 0 ? 2 : 5 }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { section == 0 ? 3 : 5 }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        if section == 0 { return "Локальная диагностика · выключена при запуске" }
+        if section == 0 { return "Энергопотребление и диагностика" }
         switch session.state {
         case .idle: return "Выключено"
         case .running: return "Измерение идёт"
@@ -69,12 +70,23 @@ final class GoldgramEnergyPanel: UITableViewController {
         if section == 1 && session.state == .ready && session.summary == nil {
             return "Не удалось сформировать JSON в пределах лимита 256 КиБ. Начните новый короткий замер. Неполный файл не экспортируется."
         }
-        return section == 0 ? "Пока измеряется ручной интервал, включая переходы через настройки. Источники с неполным покрытием отмечены в отчёте. Это CPU-время, а не джоули." : "Нет автоматического экспорта. При серьёзном нагреве остановите тест. Сводка хранится в памяти до удаления или нового запуска."
+        return section == 0 ? "60 Гц: ограничение собственных анимаций и списков iPhone. Выключено — адаптивная частота до возможностей дисплея. iOS управляет физической частотой экрана. Во время замера переключатель заблокирован. CPU-время не равно джоулям." : "Нет автоматического экспорта. При серьёзном нагреве остановите тест. Сводка хранится в памяти до удаления или нового запуска."
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
         var enabled = true
-        if indexPath.section == 0 {
+        if indexPath.section == 0 && indexPath.row == 2 {
+            cell.textLabel?.text = "Ограничение до 60 Гц"
+            cell.textLabel?.numberOfLines = 0
+            let control = UISwitch()
+            control.isOn = GoldgramRefreshRatePolicy.isLimited
+            control.isEnabled = configurable && UIDevice.current.userInterfaceIdiom == .phone
+            control.accessibilityLabel = "Ограничение до 60 Гц"
+            control.addTarget(self, action: #selector(refreshRateChanged(_:)), for: .valueChanged)
+            cell.accessoryView = control
+            cell.selectionStyle = .none
+            return cell
+        } else if indexPath.section == 0 {
             cell.textLabel?.text = indexPath.row == 0 ? "Сценарий" : "Режим"
             cell.detailTextLabel?.text = indexPath.row == 0 ? scenarios[scenario.rawValue] : modes[mode.rawValue]
             enabled = configurable
@@ -96,7 +108,7 @@ final class GoldgramEnergyPanel: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if indexPath.section == 0 {
-            guard configurable else { return }
+            guard configurable, indexPath.row < 2 else { return }
             let chooseScenario = indexPath.row == 0
             let sheet = UIAlertController(title: chooseScenario ? "Сценарий" : "Режим", message: nil, preferredStyle: .actionSheet)
             for (index, name) in (chooseScenario ? scenarios : modes).enumerated() {
@@ -149,6 +161,13 @@ final class GoldgramEnergyPanel: UITableViewController {
             GoldgramEnergyLifecycle.shared.remove(); GoldgramEnergyMonitor.clearExport()
         }
         tableView.reloadData()
+    }
+    @objc private func refreshRateChanged(_ sender: UISwitch) {
+        guard configurable, UIDevice.current.userInterfaceIdiom == .phone else {
+            sender.isOn = GoldgramRefreshRatePolicy.isLimited
+            return
+        }
+        GoldgramRefreshRatePolicy.setLimited(sender.isOn)
     }
     private func notice(_ message: String) {
         let alert = UIAlertController(title: "Energy Monitor", message: message, preferredStyle: .alert)

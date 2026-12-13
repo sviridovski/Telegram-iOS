@@ -8,24 +8,6 @@ public protocol SharedDisplayLinkDriverLink: AnyObject {
     func invalidate()
 }
 
-private let isIpad: Bool = {
-    var systemInfo = utsname()
-    uname(&systemInfo)
-    let modelCode = withUnsafePointer(to: &systemInfo.machine) {
-        $0.withMemoryRebound(to: CChar.self, capacity: 1) {
-            ptr in String.init(validatingUTF8: ptr)
-        }
-    }
-    
-    if let modelCode {
-        if modelCode.lowercased().hasPrefix("ipad") {
-            return true
-        }
-    }
-    
-    return false
-}()
-
 public final class SharedDisplayLinkDriver {
     /// The last frame's target timestamp and duration, for code that must land a change on a frame (a caught
     /// transition's swap). Nil before the first frame.
@@ -163,24 +145,7 @@ public final class SharedDisplayLinkDriver {
                 displayLink.add(to: .main, forMode: .common)
             }
             if #available(iOS 15.0, *) {
-                let maxFps = Float(UIScreen.main.maximumFramesPerSecond)
-                if maxFps > 61.0 {
-                    // Gold Next #56: cap the shared application display-link on
-                    // iPhones at 60 FPS for an energy-first baseline. Preserve
-                    // the existing 120 FPS policy on iPads. This does not set
-                    // a system-wide limit for UIKit animations or scrolling.
-                    let frameRateRange: CAFrameRateRange
-                    if isIpad {
-                        frameRateRange = CAFrameRateRange(minimum: 30.0, maximum: 120.0, preferred: 120.0)
-                    } else {
-                        frameRateRange = CAFrameRateRange(minimum: 30.0, maximum: 60.0, preferred: 60.0)
-                    }
-                    
-                    if displayLink.preferredFrameRateRange != frameRateRange {
-                        displayLink.preferredFrameRateRange = frameRateRange
-                        print("SharedDisplayLinkDriver: switch to \(frameRateRange)")
-                    }
-                }
+                GoldgramRefreshRatePolicy.register(displayLink, driver: .shared)
             }
             displayLink.isPaused = false
         } else {

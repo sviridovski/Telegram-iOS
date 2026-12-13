@@ -1,4 +1,7 @@
 import UIKit
+#if canImport(Display)
+import Display
+#endif
 
 /// `ScrollEngine` driving `CoreVirtualListView` via the owned `ScrollPhysics` core (`.stepped`
 /// deceleration). Drives `contentHost.bounds.origin.y` exactly like a `UIScrollView`, so the list's
@@ -504,6 +507,9 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         // it ran at ~61Hz on a 120Hz device, so a fling dropped to half the drag's rate at the release.
         if #available(iOS 15.0, *), let r = maxRefreshRange() {
             link.preferredFrameRateRange = r
+            #if canImport(Display)
+            GoldgramRefreshRatePolicy.register(link, driver: .coreList)
+            #endif
         }
         link.add(to: .main, forMode: .common)
         displayLink = link
@@ -730,7 +736,11 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         // `timestamp == 0` means the sampling link has not fired yet (a catch in the same turn as the
         // launch), so its window is meaningless — fall back to the display's nominal frame.
         guard let link = displayLink, link.timestamp > 0 else {
+            #if canImport(Display)
+            let frame = 1.0 / Double(Swift.max(GoldgramRefreshRatePolicy.effectiveMaximum, 60.0))
+            #else
             let frame = 1.0 / Double(Swift.max(UIScreen.main.maximumFramesPerSecond, 60))
+            #endif
             return now + 2 * frame
         }
         let lastFrame = host.layer.convertTime(link.timestamp, from: nil)
@@ -781,7 +791,10 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         stopDisplayLink()
         let link = CADisplayLink(target: self, selector: #selector(sampleTick(_:)))
         if #available(iOS 15.0, *), Self.pinsSamplingLinkRate, let r = maxRefreshRange() {
-            link.preferredFrameRateRange = r        // hold the ProMotion rate (residual-hitch fix)
+            link.preferredFrameRateRange = r        // hold the requested range
+            #if canImport(Display)
+            GoldgramRefreshRatePolicy.register(link, driver: .coreList)
+            #endif
         }
         link.add(to: .main, forMode: .common)
         displayLink = link
@@ -844,12 +857,20 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         guard Self.pinsMaximumRefreshRate else { return nil }
         let maxFps = Float(UIScreen.main.maximumFramesPerSecond)
         guard maxFps > 61 else { return nil }   // no-op on ≤60Hz (incl. Simulator)
+        #if canImport(Display)
+        return GoldgramRefreshRatePolicy.range(for: .coreList)
+        #else
         return CAFrameRateRange(minimum: maxFps, maximum: maxFps, preferred: maxFps)
+        #endif
     }
 
     /// One display frame in ms, for the release hand-off. Falls back to 60Hz.
     private static var displayFrameMs: CGFloat {
-        1000.0 / CGFloat(Swift.max(UIScreen.main.maximumFramesPerSecond, 60))
+        #if canImport(Display)
+        return 1000.0 / CGFloat(Swift.max(GoldgramRefreshRatePolicy.effectiveMaximum, 60.0))
+        #else
+        return 1000.0 / CGFloat(Swift.max(UIScreen.main.maximumFramesPerSecond, 60))
+        #endif
     }
 
     private func stopDisplayLink() {

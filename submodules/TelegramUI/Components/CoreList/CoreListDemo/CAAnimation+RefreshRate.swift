@@ -1,5 +1,8 @@
 import UIKit
 import QuartzCore
+#if canImport(Display)
+import Display
+#endif
 
 extension CAAnimation {
     /// Request the highest available refresh rate so this animation runs at the display's maximum
@@ -13,7 +16,11 @@ extension CAAnimation {
         guard maxFps > 61.0 else { return }
         if let basic = self as? CABasicAnimation, basic.keyPath == "opacity" { return }
         if #available(iOS 15.0, *) {
+            #if canImport(Display)
+            if let range = GoldgramRefreshRatePolicy.range(for: .animation) { preferredFrameRateRange = range }
+            #else
             preferredFrameRateRange = CAFrameRateRange(minimum: 30.0, maximum: maxFps, preferred: maxFps)
+            #endif
         }
     }
 }

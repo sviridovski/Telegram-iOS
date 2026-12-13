@@ -2048,7 +2048,7 @@ plist_fragment(
         </dict>
     </array>
     <key>CADisableMinimumFrameDurationOnPhone</key>
-    <false/>
+    <true/>
     <key>UIApplicationSupportsIndirectInputEvents</key>
     <true/>
     """.format(

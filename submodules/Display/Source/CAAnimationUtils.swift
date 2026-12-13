@@ -54,16 +54,9 @@ public extension CAAnimation {
 
 private func adjustFrameRate(animation: CAAnimation) {
     if #available(iOS 15.0, *) {
-        let maxFps = Float(UIScreen.main.maximumFramesPerSecond)
-        if maxFps > 61.0 {
-            var preferredFps: Float = maxFps
-            if let animation = animation as? CABasicAnimation {
-                if animation.keyPath == "opacity" {
-                    preferredFps = 60.0
-                    return
-                }
-            }
-            animation.preferredFrameRateRange = CAFrameRateRange(minimum: 30.0, maximum: preferredFps, preferred: maxFps)
+        if let basic = animation as? CABasicAnimation, basic.keyPath == "opacity" { return }
+        if let range = GoldgramRefreshRatePolicy.range(for: .animation) {
+            animation.preferredFrameRateRange = range
         }
     }
 }

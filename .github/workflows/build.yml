@@ -166,6 +166,9 @@ jobs:
             swiftc -frontend -parse submodules/TelegramCore/Sources/State/AccountViewTracker.swift
             xcrun swiftc -swift-version 5 -warnings-as-errors -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios15.0 "$energy_core" "$energy_runtime" "$energy_session" "$energy_writer_bridge" "$energy_report" "$energy_views" "$energy_media" "$energy_ui" submodules/Postbox/Sources/GoldgramEnergyExport.swift
             swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramEnergyPanel.swift
+            python3 build-system/gold-next/test_refresh_rate_policy.py
+            swiftc -frontend -parse submodules/Display/Source/GoldgramRefreshRatePolicy.swift submodules/Display/Source/DisplayLinkAnimator.swift submodules/Display/Source/ListView.swift submodules/Display/Source/CAAnimationUtils.swift
+            swiftc -frontend -parse submodules/TelegramUI/Components/CoreList/CoreListDemo/CAAnimation+RefreshRate.swift submodules/TelegramUI/Components/CoreList/CoreListDemo/PhysicsScrollEngine.swift
             python3 build-system/gold-next/run_retention_guard.py
             python3 build-system/gold-next/run_notification_handoff.py
             swiftc build-system/gold-next/GoldgramHistoryStore.swift build-system/gold-next/test_native_capture.swift -o "$RUNNER_TEMP/goldgram-native-capture-test"
@@ -318,6 +321,7 @@ jobs:
           import plistlib
           import subprocess
 
+          import os
           profile_dir = pathlib.Path("build-system/fake-codesigning/profiles")
           fixture_ids = []
           for path in sorted(profile_dir.glob("*.mobileprovision")):
@@ -357,6 +361,7 @@ jobs:
                   "\n# Gold Next CI unsigned archive for re-signing\n"
                   "build --features=disable_legacy_signing\n"
                   "build --experimental_disk_cache_gc_max_size=10G --experimental_disk_cache_gc_idle_delay=1s\n"
+                  + 'build --profile="' + os.environ["RUNNER_TEMP"] + '/goldgram-native.profile.gz"\n'
               )
           PY
 
@@ -372,6 +377,20 @@ jobs:
           python3 build-system/gold-next/stamp_energy_build.py verify "$IPA" "$GITHUB_SHA"
           cp "$IPA" "$OUTPUT_PATH/Swiftgram.ipa"
           ls -lh "$OUTPUT_PATH/Swiftgram.ipa"
+
+      - name: Report native critical path
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          profile="$RUNNER_TEMP/goldgram-native.profile.gz"
+          version="$(python3 -c 'import json; print(json.load(open("versions.json"))["bazel"].split(":")[0])')"
+          bazel="/Users/Shared/telegram-ios/build-input/bazel-${version}-darwin-$(uname -m)"
+          if [[ -s "$profile" && -x "$bazel" ]]; then
+            (cd /Users/Shared/telegram-ios && "$bazel" --output_user_root=/private/var/tmp/_bazel_containerhost analyze-profile "$profile") > "$RUNNER_TEMP/goldgram-native-critical-path.txt" 2>&1 || true
+            head -n 100 "$RUNNER_TEMP/goldgram-native-critical-path.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Measure and freeze Bazel cache after native GC
         id: bazel_size
