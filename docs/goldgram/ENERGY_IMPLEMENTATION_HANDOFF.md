@@ -1,5 +1,10 @@
 # GPT-6.2 SOL · Goldgram Energy Optimization
 
+## CI-01 · 13.12.2026 · Build speed recovery
+
+User requests faster future builds. [Verified #408 timing and actionable plan](./CI_SPEED_RECOVERY.md). Actual native 3507.703s, 5906 disk hits, cache restored/saved, Mx rebuilt, runner 3 CPU/7 GiB. #409 still running. No production changes/new run here. Verify #409, implement evidence-led cache/critical-path improvement in next approved code candidate, preserve all gates and optimized binary. Target 15–20 min small warm-cache build, not a guarantee.
+
+
 ## FR-01 · 13.12.2026 · User-requested optional 60 FPS limit / ProMotion
 
 User requests a switch for the existing forced 60 Hz app/interface policy covering channels, groups, chats, comment threads, personal messages and general UI. Proposed placement Goldgram → Settings → Energy consumption, persistent global device-local boolean “Ограничение до 60 Гц”, default ON for new/migrated installs (keep existing energy baseline), OFF restores adaptive native/high-refresh policy up to device capability, not a fixed 120 Hz lock. Apply at runtime on main thread to existing and future relevant animation drivers, no restart if feasible; preserve animation elapsed-time correction, pause/invalidation/idle, accessibility, system Low Power and thermal restrictions, 60 Hz hardware and existing iPad policy unless explicitly changed. No system-wide refresh override/private API, no forced video playback FPS, no new timers or polling.
