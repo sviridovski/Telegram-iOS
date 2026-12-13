@@ -20,6 +20,8 @@
 
 **M7 EN11b — #413** `2143c1f3ff2c2fb4f107b4a29e9e5f4a425b5d84` [CI in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/49124045301). Stable-ID row/resize-anchor correction (upstream stale poll) + opt-in bounded history shadow (4 append-only counters; no UI skip). Local model 33024 resolver +267 shadow +2 poll checks, 17 readback PASS. Real iOS/CI/device pending. [M7](./ENERGY_MONITOR_PROGRESS.md).
 
+**M7a — нагрев и разряд при прокрутке новостного канала:** отдельный foreground-сценарий от ChatGPT ↔ Goldgram. #408 channel 15.33 CPU s/min, 3658 BEGIN, 5809 CoreList update units, 9071 inline visits, 24.688MB logical MediaBox writes за 204.610s. Причина и текущий билд/FR не подтверждены. Добавлен T2b (сопоставимая прокрутка/чтение), приоритет EN09/10/11, EN05/08 и видимости/медиа/анимаций наряду с EN15; диагностику объединить позже. [M7a](./ENERGY_MONITOR_PROGRESS.md), [Тесты](./ENERGY_TEST_PLAN.md). Без новой сборки.
+
 **CI-01 — скорость сборок:** #412 SUCCESS ~26m32s, Bazel 15m21s, 8274 hits/5 worker, #411 restored, #412 saved, Mx reused. TelegramUI 577.01s of 703.32s critical path. #413 touches shared monitor module, broader rebuild possible. No causal acceleration claim; target 15–20m small warm commit; gates retained. [План](./CI_SPEED_RECOVERY.md).
 
 **История прежней точки входа:** [START_HERE_HISTORY_2026-12-07.md](./START_HERE_HISTORY_2026-12-07.md). Не читать автоматически.
