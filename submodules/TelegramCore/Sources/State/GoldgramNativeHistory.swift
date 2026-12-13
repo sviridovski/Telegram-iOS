@@ -971,6 +971,59 @@ private final class GoldgramBoundInlineAccount {
     init(_ account: Account) { self.account = account }
 }
 
+// BEGIN Goldgram inline reconcile batch fixture
+// Coalesce only derived read requests in one serial queue turn. Never use
+// account IDs as identity: two Account instances must not share a batch.
+private struct GoldgramInlineReconcileBatcher<Key: Hashable, Owner, ID: Hashable> {
+    struct Batch {
+        let owner: Owner
+        let ids: Set<ID>
+    }
+
+    private let maxOwners: Int
+    private let maxIDsPerOwner: Int
+    private var pending: [Key: Batch] = [:]
+
+    init(maxOwners: Int, maxIDsPerOwner: Int) {
+        precondition(maxOwners > 0 && maxIDsPerOwner > 0)
+        self.maxOwners = maxOwners
+        self.maxIDsPerOwner = maxIDsPerOwner
+    }
+
+    var isEmpty: Bool { pending.isEmpty }
+
+    mutating func takeAll() -> [Batch] {
+        let ready = Array(pending.values)
+        pending.removeAll(keepingCapacity: true)
+        return ready
+    }
+
+    // Overflow preserves work: flush earlier batches and submit an oversized
+    // request unchanged. No cap or delay is imposed on the old direct path.
+    mutating func enqueue(key: Key, owner: Owner, ids: Set<ID>) -> [Batch] {
+        guard !ids.isEmpty else { return [] }
+        if ids.count > maxIDsPerOwner {
+            var ready = takeAll()
+            ready.append(Batch(owner: owner, ids: ids))
+            return ready
+        }
+        if let current = pending[key] {
+            let merged = current.ids.union(ids)
+            if merged.count <= maxIDsPerOwner {
+                pending[key] = Batch(owner: current.owner, ids: merged)
+                return []
+            }
+        } else if pending.count < maxOwners {
+            pending[key] = Batch(owner: owner, ids: ids)
+            return []
+        }
+        let ready = takeAll()
+        pending[key] = Batch(owner: owner, ids: ids)
+        return ready
+    }
+}
+// END Goldgram inline reconcile batch fixture
+
 private enum GoldgramInlineArchiveReconciler {
     private static let queue = DispatchQueue(label: "goldgram.inline.archive.reconcile", qos: .utility)
     private static var tracked: [String: GoldgramTrackedInlineMessage] = [:]
@@ -1021,7 +1074,33 @@ private enum GoldgramInlineArchiveReconciler {
 
     // A bounded, message-specific Postbox transaction. It does not fetch
     // missing messages from Telegram or change Telegram-owned message text.
+    // BEGIN Goldgram inline reconcile queue fixture
+    // Owned by the existing reconcile queue. One deferred queue turn, not a
+    // timer or a background task; all archive notifications remain intact.
+    private static var pendingReconciles = GoldgramInlineReconcileBatcher<ObjectIdentifier, Account, MessageId>(maxOwners: 8, maxIDsPerOwner: 512)
+    private static var reconcileDrainScheduled = false
+
+    private static func flushPendingReconciles() {
+        for batch in pendingReconciles.takeAll() {
+            submitReconcile(batch.owner, batch.ids)
+        }
+    }
+
     private static func reconcile(_ account: Account, _ ids: Set<MessageId>) {
+        guard !ids.isEmpty else { return }
+        for batch in pendingReconciles.enqueue(key: ObjectIdentifier(account), owner: account, ids: ids) {
+            submitReconcile(batch.owner, batch.ids)
+        }
+        guard !pendingReconciles.isEmpty, !reconcileDrainScheduled else { return }
+        reconcileDrainScheduled = true
+        queue.async {
+            reconcileDrainScheduled = false
+            flushPendingReconciles()
+        }
+    }
+    // END Goldgram inline reconcile queue fixture
+
+    private static func submitReconcile(_ account: Account, _ ids: Set<MessageId>) {
         guard !ids.isEmpty else { return }
         let _ = (account.postbox.transaction { transaction -> Void in
             guard goldgramNativeHistoryEnabled() else { return }
@@ -1068,6 +1147,7 @@ private enum GoldgramInlineArchiveReconciler {
                           let mid = (scope["messageId"] as? NSNumber)?.int64Value else { return nil }
                     return messageId(["peerKind": kind, "peerId": peer, "messageId": mid])
                 })
+                flushPendingReconciles()
                 purgePage(account, Array(ids), category: category)
             }
         }
@@ -1082,6 +1162,7 @@ private enum GoldgramInlineArchiveReconciler {
                 // Do not re-read hundreds of previously watched histories
                 // from SQLite just after deleting them.
                 if journalPurge {
+                    flushPendingReconciles()
                     for (key, item) in tracked {
                         if item.account?.peerId.id._internalGetInt64Value() == changedAccount {
                             checked.remove(key)

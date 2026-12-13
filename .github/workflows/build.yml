@@ -108,6 +108,7 @@ jobs:
             swiftc build-system/gold-next/GoldgramArchiveGrouping.swift build-system/gold-next/test_archive_grouping.swift -o "$RUNNER_TEMP/goldgram-grouping-test"
             "$RUNNER_TEMP/goldgram-grouping-test"
             python3 build-system/gold-next/test_native_history_queries.py
+            python3 build-system/gold-next/test_inline_reconcile_batch.py
             python3 build-system/gold-next/test_native_writer_sql.py
             python3 build-system/gold-next/test_native_write_boundary.py
             python3 build-system/gold-next/test_discussion_priority_policy.py
