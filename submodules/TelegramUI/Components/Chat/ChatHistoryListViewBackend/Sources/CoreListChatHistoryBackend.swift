@@ -11,6 +11,16 @@ import ChatMessageItemImpl
 import ChatMessageItemView
 import TelegramCore
 
+// BEGIN GOLDGRAM_STABLE_ROW_RESOLVER
+// Fast path for normal updates; resolve only a stale index by identity.
+private func goldgramResolveRow<Row, ID: Equatable>(
+    rows: [Row], index: Int, id: ID, stableId: (Row) -> ID
+) -> Int? {
+    if rows.indices.contains(index), stableId(rows[index]) == id { return index }
+    return rows.firstIndex(where: { stableId($0) == id })
+}
+// END GOLDGRAM_STABLE_ROW_RESOLVER
+
 // Shared by the chat's diamonds; their existing animation clocks advance this spring on demand.
 // All inputs are user-scroll deltas in screen coordinates, with downward content movement positive.
 private final class CoreListChatScrollMotion {
@@ -1026,6 +1036,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // Read before the mutation below rewrites `self.entries`. `deleteIndices` are indices into the
         // OLD array, so `arrivingBlockStableIds` cannot say where they fall without it.
         let previousEntryCount = self.entries.count
+        var resolvedResize: (index: Int, anchor: ListViewItemResizeAnchor)?
         if structurallyChanged {
             var updated = self.entries
             // Deletes: apply in descending index order so earlier removals don't shift later ones.
@@ -1042,12 +1053,15 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
                 let clamped = min(max(insert.index, 0), updated.count)
                 updated.insert(entry, at: clamped)
             }
-            // Updates: same index, keep the stable serial, swap the ListViewItem so content refreshes.
+            // A reentrant row apply may request an update using an older index.
+            // Replace the matching stable ID only; a removed row has nothing to update.
             for update in updateIndicesAndItems {
-                if update.index >= 0 && update.index < updated.count {
-                    let stableVersion = self.nextStableVersion
-                    self.nextStableVersion += 1
-                    updated[update.index] = CoreListEntryItem(stableId: update.stableId, stableVersion: stableVersion, listItem: update.item, backend: self, leftInset: self.currentInsets.left, rightInset: self.currentInsets.right)
+                guard let index = goldgramResolveRow(rows: updated, index: update.index, id: update.stableId, stableId: { $0.stableId }) else { continue }
+                let stableVersion = self.nextStableVersion
+                self.nextStableVersion += 1
+                updated[index] = CoreListEntryItem(stableId: update.stableId, stableVersion: stableVersion, listItem: update.item, backend: self, leftInset: self.currentInsets.left, rightInset: self.currentInsets.right)
+                if resolvedResize == nil, let anchor = update.resizeAnchor {
+                    resolvedResize = (index, anchor)
                 }
             }
             // Neighbors are a function of final adjacency, so they are computed once the array has
@@ -1117,8 +1131,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // Not under the finger, nor during momentum: there a target ends the fling (its settled frames are the
         // flight's destination, so the rest of it jumps there), and the list's own placement keeps the screen-bottom
         // side of the row instead.
-        if scrollTo == nil, !self.isTracking, !self.coreList.isScrollDecelerating, let resize = updateIndicesAndItems.first(where: { $0.resizeAnchor != nil }), let anchor = resize.resizeAnchor {
-            scrollTo = self.keepingEdge(of: resize.index, anchor: anchor)
+        if scrollTo == nil, !self.isTracking, !self.coreList.isScrollDecelerating, let resize = resolvedResize {
+            scrollTo = self.keepingEdge(of: resize.index, anchor: resize.anchor)
         }
 
         // The applied animation and the reported transition are one value, so they cannot drift.

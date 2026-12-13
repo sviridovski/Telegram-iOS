@@ -39,6 +39,17 @@ final class GGEnergyMainProbe {
         owner.count(.coreListDelete, units: UInt64(deletes))
         if inserts == 0 && updates == 0 && deletes == 0 { owner.count(.coreListNoItemChanges) }
     }
+    func recordHistoryShadow(generation: UInt64, examined: Int, candidates: Int) {
+        guard generation != 0, coordinator.generation == generation,
+              examined >= 0, examined <= 128, candidates >= 0, candidates <= examined,
+              let owner = enabledOwner() else { return }
+        owner.count(.historyShadowTransitions)
+        if examined > 0 {
+            owner.count(.historyShadowEligible)
+            owner.count(.historyShadowExamined, units: UInt64(examined))
+            owner.count(.historyShadowCandidates, units: UInt64(candidates))
+        }
+    }
     func beginApply() -> GGEnergyToken? { enabledOwner()?.start(.apply) }
     func finishApply(_ token: inout GGEnergyToken?) {
         guard Thread.isMainThread, token != nil else { return }
@@ -54,6 +65,22 @@ private enum GGEnergyMainRuntime {
 
 // No dependencies on UIKit, views, message identity or account data.
 public enum GGEnergyUIProbe {
+    // Read-only atomic gate on the existing history transition queue.
+    public static func historyShadowGeneration() -> UInt64 {
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, macOS 15.0, *) { return GGEnergyRuntime.coordinator.generation }
+        #endif
+        return 0
+    }
+    // Called on the existing main-queue handoff; reject stale generations.
+    public static func recordHistoryShadow(generation: UInt64, examined: Int, candidates: Int) {
+        #if canImport(Synchronization)
+        if #available(iOS 18.0, macOS 15.0, *), Thread.isMainThread, generation != 0,
+           GGEnergyRuntime.coordinator.generation == generation {
+            GGEnergyMainRuntime.probe.recordHistoryShadow(generation: generation, examined: examined, candidates: candidates)
+        }
+        #endif
+    }
     public static func count(_ metric: GGEnergyMetric, units: UInt64 = 1) {
         #if canImport(Synchronization)
         if #available(iOS 18.0, macOS 15.0, *), Thread.isMainThread,

@@ -246,7 +246,8 @@ public final class GGEnergySession {
             .postboxReasonViewsPrepare, .postboxReasonViewsApply, .postboxReasonReactionsPrepare, .postboxReasonReactionsApply,
             .inlineReconcileTransactions, .inlineReconcileItems]
         let uiCoverage: [GGEnergyMetric] = [.historyTransition, .historyAllUpdated, .displayedRange, .displayedRangeEmpty,
-            .coreListTransaction, .coreListInsert, .coreListUpdate, .coreListDelete, .coreListNoItemChanges, .chatListFilterApply, .apply]
+            .coreListTransaction, .coreListInsert, .coreListUpdate, .coreListDelete, .coreListNoItemChanges, .chatListFilterApply, .apply,
+            .historyShadowTransitions, .historyShadowEligible, .historyShadowExamined, .historyShadowCandidates]
         let trackerCoverage: [GGEnergyMetric] = [.viewsCandidate, .viewsSuppressed, .reactionsCandidate, .reactionsSuppressed,
             .extendedMediaScans, .extendedMediaCandidate, .extendedMediaSuppressed]
         let mediaCoverage: [GGEnergyMetric] = [.mediaWriteCalls, .mediaWriteRequestedBytes, .mediaBytes, .mediaWriteFailures]

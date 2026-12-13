@@ -515,6 +515,29 @@ private struct GoldgramRangeRefreshGate {
 }
 // END GOLDGRAM_RANGE_REFRESH_GATE
 
+// BEGIN GOLDGRAM_HISTORY_SHADOW_MODEL
+// Equality and unchanged immediate neighbors are evidence, not render equivalence.
+// Never use this result to suppress an actual update.
+private func goldgramHistoryShadow<Entry: Equatable, ID: Hashable>(
+    previous: [Entry], current: [Entry], stableId: (Entry) -> ID
+) -> (examined: Int, candidates: Int)? {
+    guard !current.isEmpty, current.count <= 128, previous.count == current.count else { return nil }
+    var seen = Set<ID>()
+    for i in current.indices {
+        let id = stableId(current[i])
+        guard stableId(previous[i]) == id, seen.insert(id).inserted else { return nil }
+    }
+    let equal = current.indices.map { previous[$0] == current[$0] }
+    var candidates = 0
+    for i in current.indices {
+        if equal[i] && (i == 0 || equal[i - 1]) && (i == current.count - 1 || equal[i + 1]) {
+            candidates += 1
+        }
+    }
+    return (current.count, candidates)
+}
+// END GOLDGRAM_HISTORY_SHADOW_MODEL
+
 private var nextClientId: Int32 = 1
 
 public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, ChatHistoryListNode {
@@ -2611,6 +2634,20 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     }
                 }
                 
+                // EN11b: bounded, read-only shadow on the existing transition queue.
+                // No comparisons when monitoring is off, and no second merge or UI apply.
+                let shadowGeneration = GGEnergyUIProbe.historyShadowGeneration()
+                let shadow: (examined: Int, candidates: Int)?
+                if shadowGeneration != 0, !isSavedMusic, !forceUpdateAll,
+                   case .InteractiveChanges = reason,
+                   let previous = previous, previous.associatedData == processedView.associatedData,
+                   previous.lastHeaderId == processedView.lastHeaderId,
+                   previousSelectedMessages == selectedMessages, updatedScrollPosition == nil,
+                   !resetScrolling, !switchedToAnotherSource, !forceSynchronous {
+                    shadow = goldgramHistoryShadow(previous: previous.filteredEntries, current: processedView.filteredEntries, stableId: { $0.stableId })
+                } else {
+                    shadow = nil
+                }
                 var rawTransition = preparedChatHistoryViewTransition(from: previous, to: processedView, reason: reason, reverse: reverse, chatLocation: chatLocation, source: source, controllerInteraction: controllerInteraction, scrollPosition: updatedScrollPosition, scrollAnimationCurve: scrollAnimationCurve, initialData: initialData?.initialData, keyboardButtonsMessage: keyboardButtonsMessage, cachedData: initialData?.cachedData, cachedDataMessages: initialData?.cachedDataMessages, readStateData: initialData?.readStateData, flashIndicators: flashIndicators, updatedMessageSelection: previousSelectedMessages != selectedMessages, messageTransitionNode: messageTransitionNode(), allUpdated: !isSavedMusic || forceUpdateAll)
                 if !updatedScrollPositionHolds, let scrollToItem = rawTransition.scrollToItem {
                     rawTransition.scrollToItem = scrollToItem.withHold(.none)
@@ -2646,6 +2683,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                         strongSelf.appliedScrollToMessageId = scrollToMessageId
                     }
                     if !isSavedMusic || forceUpdateAll { GGEnergyUIProbe.count(.historyAllUpdated) }
+                    if shadowGeneration != 0 {
+                        GGEnergyUIProbe.recordHistoryShadow(generation: shadowGeneration, examined: shadow?.examined ?? 0, candidates: shadow?.candidates ?? 0)
+                    }
                     strongSelf.enqueueHistoryViewTransition(mappedTransition)
                 }
             }
@@ -5266,8 +5306,14 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         }
     }
     
+    // Use the view the backend currently holds, including an in-flight apply.
+    // The completed historyView can still name the previous row indices.
+    private var listedHistoryView: ChatHistoryView? {
+        return (self.listView.opaqueTransactionState as? ChatHistoryTransactionOpaqueState)?.historyView ?? self.historyView
+    }
+
     func requestMessageUpdate(_ id: MessageId, andScrollToItem scroll: Bool = false, customTransition: ControlledTransition? = nil) {
-        if let historyView = self.historyView {
+        if let historyView = self.listedHistoryView {
             var messageItem: ChatMessageItem?
             // The edge the message keeps on screen through this height change (a message widget's resize anchor); a
             // scroll to the message places it instead.
@@ -5349,7 +5395,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     }
 
     func requestMessageUpdate(stableId: UInt32) {
-        if let historyView = self.historyView {
+        if let historyView = self.listedHistoryView {
             var messageItem: ChatMessageItem?
             self.forEachItemNode({ itemNode in
                 if let itemNode = itemNode as? ChatMessageItemView, let item = itemNode.item {

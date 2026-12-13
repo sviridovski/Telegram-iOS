@@ -20,6 +20,8 @@ public enum GGEnergyMetric: Int, CaseIterable, Codable {
     case mediaWriteCalls, mediaWriteRequestedBytes, mediaWriteFailures
     case extendedMediaScans, extendedMediaCandidate, extendedMediaSuppressed
     case inlineReconcileTransactions, inlineReconcileItems
+    // Append only: existing metric indices and writer ABI remain unchanged.
+    case historyShadowTransitions, historyShadowEligible, historyShadowExamined, historyShadowCandidates
 }
 struct GGEnergyBucket: Codable, Equatable {
     private(set) var total: UInt64 = 0
