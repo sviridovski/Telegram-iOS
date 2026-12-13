@@ -486,6 +486,35 @@ private struct ChatHistoryAnimatedEmojiConfiguration {
     }
 }
 
+// BEGIN GOLDGRAM_RANGE_REFRESH_GATE
+// Only the existing periodic, forced refresh is gated. Ordinary range callbacks,
+// initial loading, read eligibility, and storage/network subscriptions are unchanged.
+private struct GoldgramRangeRefreshGate {
+    private var foreground = true
+    private var observedAttachment = false
+    private var missed = false
+
+    mutating func tick(attached: Bool) -> Bool {
+        observedAttachment = observedAttachment || attached
+        guard foreground, attached || !observedAttachment else {
+            missed = true
+            return false
+        }
+        missed = false
+        return true
+    }
+
+    mutating func foregroundChanged(_ value: Bool, attached: Bool) -> Bool {
+        observedAttachment = observedAttachment || attached
+        let returning = !foreground && value
+        foreground = value
+        guard returning, attached, missed else { return false }
+        missed = false
+        return true
+    }
+}
+// END GOLDGRAM_RANGE_REFRESH_GATE
+
 private var nextClientId: Int32 = 1
 
 public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, ChatHistoryListNode {
@@ -797,6 +826,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private var seenMessageIds = Set<MessageId>()
     
     private var refreshDisplayedItemRangeTimer: SwiftSignalKit.Timer?
+    private var goldgramRangeForegroundDisposable: Disposable?
+    private var goldgramRangeRefreshGate = GoldgramRangeRefreshGate()
     
     private var genericReactionEffect: String?
     private var genericReactionEffectDisposable: Disposable?
@@ -1167,6 +1198,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             guard let strongSelf = self else {
                 return
             }
+            if strongSelf.rotated {
+                let attached = strongSelf.isNodeLoaded && strongSelf.view.window != nil
+                guard strongSelf.goldgramRangeRefreshGate.tick(attached: attached) else { return }
+            }
             strongSelf.listView.updateVisibleItemRange(force: true)
         }, queue: .mainQueue())
         self.refreshDisplayedItemRangeTimer?.start()
@@ -1331,6 +1366,20 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.listView.scrollGestureHostView.addGestureRecognizer(selectionRecognizer)
 
         self.loadNextGenericReactionEffect(context: context)
+
+        // Rotated history is the ordinary chat/channel/thread surface. Keep
+        // preview/playlist and other non-rotated consumers on the original path.
+        if self.rotated {
+            self.goldgramRangeForegroundDisposable = (context.sharedContext.applicationBindings.applicationInForeground
+            |> distinctUntilChanged
+            |> deliverOnMainQueue).startStrict(next: { [weak self] value in
+                guard let self else { return }
+                let attached = self.isNodeLoaded && self.view.window != nil
+                if self.goldgramRangeRefreshGate.foregroundChanged(value, attached: attached) {
+                    self.listView.updateVisibleItemRange(force: true)
+                }
+            })
+        }
     }
     
     deinit {
@@ -1342,6 +1391,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.loadedMessagesFromCachedDataDisposable?.dispose()
         self.preloadAdPeerDisposable.dispose()
         self.preloadRecommendedChannelsDisposable.dispose()
+        self.goldgramRangeForegroundDisposable?.dispose()
         self.refreshDisplayedItemRangeTimer?.invalidate()
         self.genericReactionEffectDisposable?.dispose()
         self.adMessagesDisposable?.dispose()

@@ -167,6 +167,9 @@ jobs:
             xcrun swiftc -swift-version 5 -warnings-as-errors -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios15.0 "$energy_core" "$energy_runtime" "$energy_session" "$energy_writer_bridge" "$energy_report" "$energy_views" "$energy_media" "$energy_ui" submodules/Postbox/Sources/GoldgramEnergyExport.swift
             swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramEnergyPanel.swift
             python3 build-system/gold-next/test_refresh_rate_policy.py
+            python3 build-system/gold-next/test_range_refresh_gate.py
+            python3 build-system/gold-next/summarize_bazel_profile.py --self-test
+            swiftc -frontend -parse submodules/TelegramUI/Sources/ChatHistoryListNode.swift
             swiftc -frontend -parse submodules/Display/Source/GoldgramRefreshRatePolicy.swift submodules/Display/Source/DisplayLinkAnimator.swift submodules/Display/Source/ListView.swift submodules/Display/Source/CAAnimationUtils.swift
             swiftc -frontend -parse submodules/TelegramUI/Components/CoreList/CoreListDemo/CAAnimation+RefreshRate.swift submodules/TelegramUI/Components/CoreList/CoreListDemo/PhysicsScrollEngine.swift
             python3 build-system/gold-next/run_retention_guard.py
@@ -385,11 +388,10 @@ jobs:
         run: |
           set -euo pipefail
           profile="$RUNNER_TEMP/goldgram-native.profile.gz"
-          version="$(python3 -c 'import json; print(json.load(open("versions.json"))["bazel"].split(":")[0])')"
-          bazel="/Users/Shared/telegram-ios/build-input/bazel-${version}-darwin-$(uname -m)"
-          if [[ -s "$profile" && -x "$bazel" ]]; then
-            (cd /Users/Shared/telegram-ios && "$bazel" --output_user_root=/private/var/tmp/_bazel_containerhost analyze-profile "$profile") > "$RUNNER_TEMP/goldgram-native-critical-path.txt" 2>&1 || true
-            head -n 100 "$RUNNER_TEMP/goldgram-native-critical-path.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -s "$profile" ]]; then
+            python3 build-system/gold-next/summarize_bazel_profile.py "$profile" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Bazel profile unavailable" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Measure and freeze Bazel cache after native GC
