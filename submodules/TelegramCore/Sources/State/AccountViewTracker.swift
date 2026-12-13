@@ -5,6 +5,15 @@ internal import TelegramApi
 import MtProtoKit
 
 
+// EN05a: reuse only the exact immutable reply attribute, not mutable view/forward attributes.
+private func goldgramNormalizedReplyAttribute(_ attribute: ReplyThreadMessageAttribute, count: Int32, latestUsers: [PeerId], commentsPeerId: PeerId?, maxMessageId: MessageId.Id?, maxReadMessageId: MessageId.Id?) -> (attribute: ReplyThreadMessageAttribute, changed: Bool) {
+    let changed = attribute.count != count || attribute.latestUsers != latestUsers || attribute.commentsPeerId != commentsPeerId || attribute.maxMessageId != maxMessageId || attribute.maxReadMessageId != maxReadMessageId
+    if !changed && type(of: attribute) == ReplyThreadMessageAttribute.self {
+        return (attribute, false)
+    }
+    return (ReplyThreadMessageAttribute(count: count, latestUsers: latestUsers, commentsPeerId: commentsPeerId, maxMessageId: maxMessageId, maxReadMessageId: maxReadMessageId), changed)
+}
+
 public enum CallListViewType {
     case all
     case missed
@@ -829,13 +838,9 @@ public final class AccountViewTracker {
                                                                 } else {
                                                                     resolvedMaxReadMessageId = attribute.maxReadMessageId
                                                                 }
-                                                                let normalized = ReplyThreadMessageAttribute(count: repliesCount, latestUsers: recentRepliersPeerIds ?? [], commentsPeerId: commentsChannelId, maxMessageId: repliesMaxId, maxReadMessageId: resolvedMaxReadMessageId)
-                                                                if measure {
-                                                                    let old = GGEnergyReplyFields(count: attribute.count, latestUsers: attribute.latestUsers, commentsPeerId: attribute.commentsPeerId, maxMessageId: attribute.maxMessageId, maxReadMessageId: attribute.maxReadMessageId)
-                                                                    let new = GGEnergyReplyFields(count: normalized.count, latestUsers: normalized.latestUsers, commentsPeerId: normalized.commentsPeerId, maxMessageId: normalized.maxMessageId, maxReadMessageId: normalized.maxReadMessageId)
-                                                                    if old != new { metadataChanged = true }
-                                                                }
-                                                                attributes[j] = normalized
+                                                                let normalized = goldgramNormalizedReplyAttribute(attribute, count: repliesCount, latestUsers: recentRepliersPeerIds ?? [], commentsPeerId: commentsChannelId, maxMessageId: repliesMaxId, maxReadMessageId: resolvedMaxReadMessageId)
+                                                                if measure && normalized.changed { metadataChanged = true }
+                                                                attributes[j] = normalized.attribute
                                                             }
                                                         }
                                                     }

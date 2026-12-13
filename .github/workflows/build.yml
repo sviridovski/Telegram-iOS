@@ -171,6 +171,7 @@ jobs:
             python3 build-system/gold-next/test_full_history_merge.py
             python3 build-system/gold-next/test_history_shadow.py
             python3 build-system/gold-next/test_message_processing_timers.py
+            python3 build-system/gold-next/test_equal_reply_attributes.py
             swiftc -frontend -parse submodules/TelegramUI/Sources/ChatMessageThrottledProcessingManager.swift submodules/TelegramUI/Sources/AppDelegate.swift
             swiftc -frontend -parse submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend/Sources/CoreListChatHistoryBackend.swift
             swiftc -frontend -parse submodules/TelegramUI/Sources/PreparedChatHistoryViewTransition.swift
