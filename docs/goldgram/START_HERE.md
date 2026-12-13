@@ -10,6 +10,8 @@
 
 **M3 EN08a** published `051b289f0758d204e4b72ede907115eb9b1a63bc`, [#409](https://github.com/sviridovski/Telegram-iOS/actions/runs/49054595161) CI in_progress at checkpoint. Bounded same-account-instance one-turn derived reconcile batching (8 x 512, overflow flush/direct fallback, purge barriers); local extracted Swift fixture and mock scheduler PASS, full CI/device pending. SQL/Ghost/Collector/Live untouched. Next verify exact CI and IPA, targeted paired comments 180s + short channel control, functional history and navigation check. EN10/11 shadow then EN05, writer coverage before EN06/07. No blanket skip or six-test repeats. [M3 progress](./ENERGY_MONITOR_PROGRESS.md).
 
+**M3a — новое наблюдение пользователя:** сильный разряд и нагрев слева от камер при частом переключении ChatGPT ↔ Goldgram для копирования/вставки. [Прогресс](./ENERGY_MONITOR_PROGRESS.md), T9b в [протоколе](./ENERGY_TEST_PLAN.md). Приоритетная проверка EN10/11 и EN15 после приёмки #409; не приписывать весь расход Goldgram, не считать фон измеренным. Пока дополнительных тестов и сборок не требуется.
+
 **История прежней точки входа:** [START_HERE_HISTORY_2026-12-07.md](./START_HERE_HISTORY_2026-12-07.md). Не читать автоматически.
 
 ## 1. Где работаем

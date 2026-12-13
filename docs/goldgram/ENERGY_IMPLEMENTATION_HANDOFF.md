@@ -1,5 +1,10 @@
 # GPT-6.2 SOL · Goldgram Energy Optimization
 
+## M3a — cross-app switching priority
+
+See T9b in ENERGY_TEST_PLAN.md and M3a in ENERGY_MONITOR_PROGRESS.md. User reports strong drain/warmth during frequent ChatGPT ↔ Goldgram copy/paste. Keep #409 acceptance unchanged; after it, prioritize targeted lifecycle/UI follow-up EN10/11 and EN15 with matched switch-only vs switch+clipboard, no extra build now. No attribution to a specific chip or app without evidence.
+
+
 ## M3 handoff — 13.12.2026
 
 EN08a candidate published, exact code `051b289f0758d204e4b72ede907115eb9b1a63bc`, [#409](https://github.com/sviridovski/Telegram-iOS/actions/runs/49054595161) in_progress. Verify exact CI/artifacts; isolated batcher and queue fixture PASS only; then targeted paired comments + short channel control per ENERGY_MONITOR_PROGRESS.md. Preserve broad/scoped invalidation and purge barriers, no durable change. No gain claim, no full acceptance. Do not launch another build solely for docs. Continue EN10/11 shadow after acceptance.
