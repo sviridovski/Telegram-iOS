@@ -26,6 +26,8 @@
 
 **CI-01 — скорость сборок:** #414 SUCCESS ~22m47s, Bazel 733.068s (~12m13s), 8274 disk hits/5 worker, exact #413 restored/#414 saved, Mx reused, TelegramUI SwiftCompile 443.44s. #413 ~73m03s; #412 ~26m32s. Narrow warm build consistent with improvement, no causal acceleration claim; target 15–20m, gates retained. [План](./CI_SPEED_RECOVERY.md).
 
+**Отложенный этап — OU Image Studio (утверждён 13.12.2026):** только после завершения и приёмки всех текущих работ по энергопотреблению и оптимизации; генерация/редактирование изображений OU, выбор модели, стоимость, история, ручная отправка. Не начинать сейчас; P0 и текущая очередь неизменны. [План](./OU_INTEGRATION_ROADMAP.md#ou-image-studio--утверждённый-отложенный-этап-13122026).
+
 **История прежней точки входа:** [START_HERE_HISTORY_2026-12-07.md](./START_HERE_HISTORY_2026-12-07.md). Не читать автоматически.
 
 ## 1. Где работаем
