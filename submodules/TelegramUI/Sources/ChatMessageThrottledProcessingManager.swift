@@ -56,19 +56,21 @@ final class ChatMessageThrottledProcessingManager {
                 self.processedList.removeSubrange(0 ..< 200)
             }
             
-            if self.timer == nil {
+            // A suppressed duplicate must not schedule an empty batch.
+            if self.timer == nil && !self.buffer.isEmpty {
                 var completionImpl: (() -> Void)?
                 let timer = SwiftSignalKit.Timer(timeout: self.delay, repeat: false, completion: {
                     completionImpl?()
                 }, queue: self.queue)
                 completionImpl = { [weak self, weak timer] in
                     if let strongSelf = self {
-                        if let timer = timer, strongSelf.timer === timer {
-                            strongSelf.timer = nil
-                        }
+                        guard let timer = timer, strongSelf.timer === timer else { return }
+                        strongSelf.timer = nil
                         let buffer = strongSelf.buffer
                         strongSelf.buffer.removeAll()
-                        strongSelf.process?(buffer)
+                        if !buffer.isEmpty {
+                            strongSelf.process?(buffer)
+                        }
                     }
                 }
                 self.timer = timer
@@ -88,40 +90,43 @@ final class ChatMessageVisibleThrottledProcessingManager {
     
     var process: ((Set<EngineMessageAndThreadId>) -> Void)?
     
-    private let timer: SwiftSignalKit.Timer
-    
+    private var timer: SwiftSignalKit.Timer?
+
     init(interval: Double = 5.0) {
         self.interval = interval
-        
-        var completionImpl: (() -> Void)?
-        let timer = SwiftSignalKit.Timer(timeout: self.interval, repeat: true, completion: {
-            completionImpl?()
+    }
+
+    // The existing immediate update is kept; only a nonempty set needs a
+    // periodic refresh. Keep the cadence while the set remains nonempty.
+    private func startTimerIfNeeded() {
+        guard self.timer == nil, !self.currentIds.isEmpty else { return }
+        let timer = SwiftSignalKit.Timer(timeout: self.interval, repeat: true, completion: { [weak self] (timer: SwiftSignalKit.Timer) in
+            guard let self, self.timer === timer, !self.currentIds.isEmpty else { return }
+            self.process?(self.currentIds)
         }, queue: self.queue)
         self.timer = timer
         timer.start()
-                
-        completionImpl = { [weak self] in
-            if let strongSelf = self, !strongSelf.currentIds.isEmpty {
-                strongSelf.process?(strongSelf.currentIds)
-            }
-        }
     }
-    
+
     deinit {
-        self.timer.invalidate()
+        self.timer?.invalidate()
     }
-    
+
     func setProcess(process: @escaping (Set<EngineMessageAndThreadId>) -> Void) {
         self.queue.async {
             self.process = process
         }
     }
-    
+
     func update(_ ids: Set<EngineMessageAndThreadId>) {
         self.queue.async {
             if self.currentIds != ids {
                 self.currentIds = ids
-                if !self.currentIds.isEmpty {
+                if ids.isEmpty {
+                    self.timer?.invalidate()
+                    self.timer = nil
+                } else {
+                    self.startTimerIfNeeded()
                     self.process?(self.currentIds)
                 }
             }

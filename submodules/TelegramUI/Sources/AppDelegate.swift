@@ -2709,8 +2709,13 @@ private final class GoldgramBackgroundLocationLab: NSObject, CLLocationManagerDe
                     self.goldgramMinimizedWork.set((goldgramMinimizedSnapshot(account: account)
                     |> timeout(8.0, queue: .mainQueue(), alternate: .complete())).start())
                 }
-                for (_, context, _) in activeAccounts.accounts {
-                    context.account.postbox.clearCaches()
+                // The account lookup can complete after a quick foreground return.
+                // Cache clearing belongs to a background episode, not the live UI.
+                // Already admitted transactions and memory-warning behavior are unchanged.
+                if UIApplication.shared.applicationState == .background {
+                    for (_, context, _) in activeAccounts.accounts {
+                        context.account.postbox.clearCaches()
+                    }
                 }
             })
         })
