@@ -1,0 +1,29 @@
+name: Goldgram runner allocation probe
+on:
+  push:
+    branches: [goldgram-ci-runner-probe-20261215]
+permissions: {}
+jobs:
+  runner-probe:
+    name: Probe ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - name: Identify allocated image and toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -m
+          sw_vers
+          xcodebuild -version
+          xcode-select -p
+          find /Applications -maxdepth 1 -name 'Xcode*.app' -print
+          if test -d /Applications/Xcode_27.1.app/Contents/Developer; then
+            echo "Xcode 27.1 present"
+          else
+            echo "Xcode 27.1 not present at required path"
+          fi
