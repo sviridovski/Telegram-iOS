@@ -57,7 +57,7 @@ public final class GGEnergySession {
         var writerSnapshot: GGEnergyWriterSnapshot?
         init(_ active: Active, ticket: UInt64, completion: @escaping () -> Void) {
             self.active = active; self.ticket = ticket; self.completion = completion
-            writerStatus = active.mode == .baseline ? .baseline : (active.writer == nil ? .unavailable : .pending)
+            writerStatus = active.mode == .baseline ? .baseline : (!active.writerHealthy ? .invalid : (active.writer == nil ? .unavailable : .pending))
         }
     }
     private var collection: Collection?
@@ -130,7 +130,7 @@ public final class GGEnergySession {
         value.generation = g
         if g != 0, let source = writerFactory() {
             if source.configure(g, active: true) { value.writer = source }
-            else { _ = source.configure(0, active: false) }
+            else { value.writerHealthy = false; _ = source.configure(0, active: false) }
         }
         let now = clock()
         value.thermal = GGEnergyThermal(rawValue: thermal) ?? .unknown

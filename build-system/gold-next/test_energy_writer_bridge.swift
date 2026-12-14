@@ -6,8 +6,9 @@ private final class FakeWriter: GGEnergyWriterSource {
     var replies: [(UInt64, (GGEnergyWriterSnapshot?) -> Void)] = []
     var cancelled: [UInt64] = []
     var accept = true
+    var acceptConfigure = true
     func configure(_ generation: UInt64, active: Bool) -> Bool {
-        configurations.append((generation, active)); return true
+        configurations.append((generation, active)); return !active || acceptConfigure
     }
     func snapshot(_ generation: UInt64, reply: @escaping (GGEnergyWriterSnapshot?) -> Void) -> Bool {
         if !accept { return false }
@@ -64,6 +65,19 @@ private final class FakeWriter: GGEnergyWriterSource {
         let until = Date().addingTimeInterval(0.03); RunLoop.main.run(until: until)
         precondition(s.state == .ready)
         precondition(s.begin(scenario: .list, mode: .counters, thermal: 0)); precondition(s.discard()); precondition(w.configurations.last?.1 == false)
-        print("EN-04 writer join PASS: exact schema, baseline no resolve, pause/resume, both sources, missing/late/cancel/partial, invalid")
+        let rejectedWriter = FakeWriter()
+        rejectedWriter.acceptConfigure = false
+        let rejected = GGEnergySession(coordinator: GGEnergyCoordinator(), clock: { 100 }, cpu: { 1 }, writerFactory: { rejectedWriter })
+        precondition(rejected.begin(scenario: .list, mode: .counters, thermal: 0))
+        precondition(rejected.stop(completion: {}))
+        let rejectedReport = try JSONSerialization.jsonObject(with: rejected.summary!) as! [String: Any]
+        precondition(rejectedReport["mxWriterStatus"] as? String == "invalid" && rejectedReport["mxWriter"] == nil)
+        precondition(rejectedWriter.replies.isEmpty && rejectedWriter.configurations.map { $0.1 } == [true,false])
+        let absent = GGEnergySession(coordinator: GGEnergyCoordinator(), clock: { 100 }, cpu: { 1 })
+        precondition(absent.begin(scenario: .list, mode: .counters, thermal: 0))
+        precondition(absent.stop(completion: {}))
+        let absentReport = try JSONSerialization.jsonObject(with: absent.summary!) as! [String: Any]
+        precondition(absentReport["mxWriterStatus"] as? String == "unavailable" && absentReport["mxWriter"] == nil)
+        print("EN-04 writer join PASS: exact schema, baseline no resolve, pause/resume, both sources, missing/late/cancel/partial, invalid, configure rejection distinguished")
     }
 }

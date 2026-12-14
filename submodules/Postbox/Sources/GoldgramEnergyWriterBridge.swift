@@ -66,15 +66,31 @@ private final class GGEnergyWriterBridge: GGEnergyWriterSource {
         if Self.pending?.0 == generation { Self.pending = nil }
     }
 }
-func ggEnergyResolveWriter() -> GGEnergyWriterSource? {
-    precondition(Thread.isMainThread)
-    #if canImport(Darwin) || canImport(Glibc)
-    guard let handle = dlopen(nil, RTLD_NOW) else { return nil }
+#if canImport(Darwin) || canImport(Glibc)
+// Resolve both symbols from one handle; never load a missing library.
+private func ggEnergyWriterFromHandle(_ handle: UnsafeMutableRawPointer) -> GGEnergyWriterSource? {
     defer { dlclose(handle) }
     guard let configure = dlsym(handle, "goldgram_energy_writer_configure_v1"),
           let snapshot = dlsym(handle, "goldgram_energy_writer_snapshot_v1") else { return nil }
     return GGEnergyWriterBridge(configure: unsafeBitCast(configure, to: WriterConfigure.self),
                                 snapshot: unsafeBitCast(snapshot, to: WriterSnapshot.self))
+}
+func ggEnergyResolveResidentWriter(_ path: String?) -> GGEnergyWriterSource? {
+    precondition(Thread.isMainThread)
+    if let handle = dlopen(nil, RTLD_NOW), let source = ggEnergyWriterFromHandle(handle) { return source }
+    // The host's packaged Mx is a permanent load-command dependency. NOLOAD
+    // only looks up a resident image, even if its symbols are not global.
+    if let path, let handle = dlopen(path, RTLD_NOW | RTLD_NOLOAD | RTLD_LOCAL) {
+        return ggEnergyWriterFromHandle(handle)
+    }
+    return nil
+}
+#endif
+
+func ggEnergyResolveWriter() -> GGEnergyWriterSource? {
+    precondition(Thread.isMainThread)
+    #if canImport(Darwin) || canImport(Glibc)
+    return ggEnergyResolveResidentWriter(Bundle.main.privateFrameworksURL?.appendingPathComponent("Mx.dylib").path)
     #else
     return nil
     #endif
