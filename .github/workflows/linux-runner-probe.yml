@@ -1,0 +1,16 @@
+name: Goldgram Linux allocation control
+on:
+  push:
+    branches: [goldgram-ci-linux-probe-20261215]
+permissions: {}
+jobs:
+  ubuntu-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Confirm runner allocation
+        shell: bash
+        run: |
+          echo "Goldgram Linux runner allocated"
+          uname -sm
+          cat /etc/os-release
