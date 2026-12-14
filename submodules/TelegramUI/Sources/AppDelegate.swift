@@ -105,6 +105,44 @@ private struct GoldgramForegroundMaintenanceGate<Account: Equatable> {
 }
 // END GOLDGRAM_FOREGROUND_MAINTENANCE_GATE
 
+// BEGIN GOLDGRAM_BADGE_SUBSCRIPTION_STATE
+private struct GoldgramBadgeSubscriptionState {
+    private(set) var isRunning = false
+    private(set) var latestCount: Int32?
+    private var contextGeneration: UInt64 = 0
+
+    mutating func beginIfNeeded() -> Bool {
+        guard !self.isRunning else { return false }
+        self.isRunning = true
+        self.latestCount = nil
+        return true
+    }
+
+    mutating func contextChanged() -> UInt64 {
+        self.contextGeneration &+= 1
+        self.latestCount = nil
+        return self.contextGeneration
+    }
+
+    mutating func receive(_ count: Int32, generation: UInt64) -> Bool {
+        guard self.isRunning, self.contextGeneration == generation else { return false }
+        self.latestCount = count
+        return true
+    }
+
+    mutating func completed() {
+        self.isRunning = false
+        self.contextGeneration &+= 1
+        self.latestCount = nil
+    }
+
+    func reconciliationCount(actual: Int) -> Int? {
+        guard let count = self.latestCount, Int(count) != actual else { return nil }
+        return Int(count)
+    }
+}
+// END GOLDGRAM_BADGE_SUBSCRIPTION_STATE
+
 private let handleVoipNotifications = false
 
 private func isTonTransferUrl(_ url: URL) -> Bool {
@@ -467,6 +505,7 @@ private final class GoldgramBackgroundLocationLab: NSObject, CLLocationManagerDe
     private let openUrlWhenReadyDisposable = MetaDisposable()
     
     private let badgeDisposable = MetaDisposable()
+    private var goldgramBadgeSubscriptionState = GoldgramBadgeSubscriptionState()
     private let quickActionsDisposable = MetaDisposable()
     
     private var pushRegistry: PKPushRegistry?
@@ -2662,23 +2701,33 @@ private final class GoldgramBackgroundLocationLab: NSObject, CLLocationManagerDe
     }
 
     private func resetBadge() {
-        var resetOnce = true
-        self.badgeDisposable.set((self.context.get()
-        |> mapToSignal { context -> Signal<Int32, NoError> in
-            if let context = context {
-                return context.applicationBadge
-            } else {
-                return .single(0)
+        // The authorized context stream already switches to the new account.
+        // Keep its live unread-count subscription across ordinary activations.
+        guard self.goldgramBadgeSubscriptionState.beginIfNeeded() else {
+            if let count = self.goldgramBadgeSubscriptionState.reconciliationCount(actual: UIApplication.shared.applicationIconBadgeNumber) {
+                UIApplication.shared.applicationIconBadgeNumber = count
             }
+            return
         }
-        |> deliverOnMainQueue).start(next: { count in
-            if resetOnce {
-                resetOnce = false
-                if count == 0 {
-                    //UIApplication.shared.applicationIconBadgeNumber = 1
-                }
+
+        self.badgeDisposable.set((self.context.get()
+        |> deliverOnMainQueue
+        |> mapToSignal { [weak self] context -> Signal<(UInt64, Int32), NoError> in
+            guard let self else { return .complete() }
+            let generation = self.goldgramBadgeSubscriptionState.contextChanged()
+            let counts: Signal<Int32, NoError>
+            if let context = context {
+                counts = context.applicationBadge
+            } else {
+                counts = .single(0)
             }
-            UIApplication.shared.applicationIconBadgeNumber = Int(count)
+            return counts |> map { count in (generation, count) }
+        }
+        |> deliverOnMainQueue).start(next: { [weak self] value in
+            guard let self, self.goldgramBadgeSubscriptionState.receive(value.1, generation: value.0) else { return }
+            UIApplication.shared.applicationIconBadgeNumber = Int(value.1)
+        }, completed: { [weak self] in
+            self?.goldgramBadgeSubscriptionState.completed()
         }))
     }
 
