@@ -26,6 +26,8 @@
 
 **M9 EN05a — #415** `42d8e52af3e02bec477eb56747a4f3e358fd9a73` [CI SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/49157162306), IPA 16697865745, symbols 16697995012. User installed #415, actual 864 parity + subclass +100 repeats and integration guards PASS. No separate energy acceptance; EN05 full repair/skip proof open. [M9/M10](./ENERGY_MONITOR_PROGRESS.md).
 
+**M10b — iOS Battery Usage (14.12):** Swiftgram 7% / 18 min screen + 9 min background; ChatGPT 8% / 33 + 2 min; Shadowrocket 6% / 130 min background. Aggregate interval unknown, not isolated 10-min drop or CPU attribution; T9b prioritized. [Прогресс](./ENERGY_MONITOR_PROGRESS.md).
+
 **M10 EN04b — #416** `3feee6c256e758f41573702cfdf76e06eb3a4c98` [CI queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/49192812654). Resident Mx lookup fallback (NOLOAD), distinguish configure rejection from missing ABI. Local exact resolver + stub/real C dylibs PASS, full bridge CI and iPhone coverage pending; no battery saving claim. [M10](./ENERGY_MONITOR_PROGRESS.md).
 
 **CI-01 — скорость сборок:** #415 SUCCESS ~72m37s, native 3658.760s, 7680 disk hits/599 worker, exact #414 restored/#415 saved, Mx reused, TelegramCore 812.25s critical trace; broad rebuild. #414 ~22m47s, 8274 disk hits/5 worker. Target 15–20m small warm commit; gates retained. [План](./CI_SPEED_RECOVERY.md).
