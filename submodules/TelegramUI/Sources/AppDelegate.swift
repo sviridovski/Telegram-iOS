@@ -75,6 +75,36 @@ import MTProtoRustEngine
 import AlertComponent
 #endif
 
+// BEGIN GOLDGRAM_FOREGROUND_MAINTENANCE_GATE
+private struct GoldgramForegroundMaintenanceGate<Account: Equatable> {
+    private(set) var generation: UInt64 = 0
+    private var lastAnnouncementAccount: Account?
+    private var lastAnnouncementLocale: String?
+    private var lastAnnouncementStart: TimeInterval?
+
+    @discardableResult
+    mutating func transition() -> UInt64 {
+        self.generation &+= 1
+        return self.generation
+    }
+
+    func accepts(_ generation: UInt64) -> Bool {
+        return self.generation == generation
+    }
+
+    mutating func admitAnnouncements(account: Account, locale: String, now: TimeInterval) -> Bool {
+        if self.lastAnnouncementAccount == account, self.lastAnnouncementLocale == locale,
+           let last = self.lastAnnouncementStart, now >= last, now - last < 600.0 {
+            return false
+        }
+        self.lastAnnouncementAccount = account
+        self.lastAnnouncementLocale = locale
+        self.lastAnnouncementStart = now
+        return true
+    }
+}
+// END GOLDGRAM_FOREGROUND_MAINTENANCE_GATE
+
 private let handleVoipNotifications = false
 
 private func isTonTransferUrl(_ url: URL) -> Bool {
@@ -412,6 +442,7 @@ private final class GoldgramBackgroundLocationLab: NSObject, CLLocationManagerDe
     
     private let isInForegroundPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
     private var isInForegroundValue = false
+    private var goldgramForegroundMaintenanceGate = GoldgramForegroundMaintenanceGate<AccountRecordId>()
     private let isActivePromise = ValuePromise<Bool>(false, ignoreRepeated: true)
     private var isActiveValue = false
     let hasActiveAudioSession = Promise<Bool>(false)
@@ -2681,14 +2712,19 @@ private final class GoldgramBackgroundLocationLab: NSObject, CLLocationManagerDe
     }
 
     func handleDidEnterBackground() {
+        let goldgramEpisode = self.goldgramForegroundMaintenanceGate.transition()
         GoldgramProcessJournal.record("Уход в фон · доступ к защищённым данным \(UIApplication.shared.isProtectedDataAvailable) · энергосбережение \(ProcessInfo.processInfo.isLowPowerModeEnabled) · тепловое состояние \(ProcessInfo.processInfo.thermalState.rawValue)")
         self.goldgramScheduleRefresh()
         if goldgramLocationLabIsActive(UserDefaults.standard) {
-            DispatchQueue.main.async { [weak self] in self?.goldgramLocationPoll(source: "minimized") }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.goldgramForegroundMaintenanceGate.accepts(goldgramEpisode) else { return }
+                self.goldgramLocationPoll(source: "minimized")
+            }
         }
         let _ = (self.sharedContextPromise.get()
         |> take(1)
         |> deliverOnMainQueue).start(next: { sharedApplicationContext in
+            guard self.goldgramForegroundMaintenanceGate.accepts(goldgramEpisode) else { return }
             var extendNow = false
             if #available(iOS 9.0, *) {
                 if !ProcessInfo.processInfo.isLowPowerModeEnabled {
@@ -2703,6 +2739,7 @@ private final class GoldgramBackgroundLocationLab: NSObject, CLLocationManagerDe
             let _ = (sharedApplicationContext.sharedContext.activeAccountContexts
              |> take(1)
              |> deliverOnMainQueue).start(next: { activeAccounts in
+                guard self.goldgramForegroundMaintenanceGate.accepts(goldgramEpisode) else { return }
                 if UIApplication.shared.applicationState == .background,
                    !goldgramLocationLabIsActive(UserDefaults.standard),
                    goldgramNativeHistoryEnabled(), let account = activeAccounts.primary?.account {
@@ -2746,6 +2783,7 @@ private final class GoldgramBackgroundLocationLab: NSObject, CLLocationManagerDe
     }
 
     func handleWillEnterForeground() {
+        let goldgramEpisode = self.goldgramForegroundMaintenanceGate.transition()
         self.goldgramMinimizedWork.set(nil)
         if let token = self.goldgramLocationActiveToken {
             GoldgramLocationLabTrace.finish(token, reason: "foreground_return")
@@ -2766,6 +2804,7 @@ private final class GoldgramBackgroundLocationLab: NSObject, CLLocationManagerDe
         } else {
             if #available(iOSApplicationExtension 12.0, *) {
                 DispatchQueue.main.async {
+                    guard self.goldgramForegroundMaintenanceGate.accepts(goldgramEpisode) else { return }
                     self.isInForegroundValue = true
                     self.isInForegroundPromise.set(true)
                 }
@@ -2778,21 +2817,27 @@ private final class GoldgramBackgroundLocationLab: NSObject, CLLocationManagerDe
     }
     
     func runForegroundTasks() {
-        
-        
+        let goldgramEpisode = self.goldgramForegroundMaintenanceGate.generation
         var sgTasksLaunched: Bool = false // MARK: Swiftgram
         
         let _ = (self.sharedContextPromise.get()
         |> take(1)
         |> deliverOnMainQueue).start(next: { sharedApplicationContext in
+            guard self.goldgramForegroundMaintenanceGate.accepts(goldgramEpisode) else { return }
             let _ = (sharedApplicationContext.sharedContext.activeAccountContexts
              |> take(1)
              |> deliverOnMainQueue).start(next: { activeAccounts in
+                guard self.goldgramForegroundMaintenanceGate.accepts(goldgramEpisode) else { return }
                 for (_, context, _) in activeAccounts.accounts {
                     // MARK: Swiftgram
                     if !sgTasksLaunched {
                         updateSGWebSettingsInteractivelly(context: context)
-                        updateSGGHSettingsInteractivelly(context: context)
+                        // GitHub settings contain announcements only. Preserve the
+                        // account-specific web settings refresh and media work.
+                        let locale = context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
+                        if self.goldgramForegroundMaintenanceGate.admitAnnouncements(account: context.account.id, locale: locale, now: ProcessInfo.processInfo.systemUptime) {
+                            updateSGGHSettingsInteractivelly(context: context)
+                        }
                         sgTasksLaunched = true
                     }
                     //
