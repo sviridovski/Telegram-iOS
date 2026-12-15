@@ -515,6 +515,27 @@ private struct GoldgramRangeRefreshGate {
 }
 // END GOLDGRAM_RANGE_REFRESH_GATE
 
+// BEGIN GOLDGRAM_PREVIEW_ADMISSION_GATE
+// Only the extended-media preview manager is affected. Preserve initial
+// never-attached preloading; a previously attached owner may stop its timer.
+private struct GoldgramPreviewAdmissionGate {
+    private var foreground = true
+    private var observedAttachment = false
+    private var suspended = false
+
+    mutating func update(attached: Bool, foreground: Bool? = nil) -> Bool? {
+        if let foreground {
+            self.foreground = foreground
+        }
+        self.observedAttachment = self.observedAttachment || attached
+        let next = !self.foreground || (self.observedAttachment && !attached)
+        guard next != self.suspended else { return nil }
+        self.suspended = next
+        return next
+    }
+}
+// END GOLDGRAM_PREVIEW_ADMISSION_GATE
+
 // BEGIN GOLDGRAM_HISTORY_SHADOW_MODEL
 // Equality and unchanged immediate neighbors are evidence, not render equivalence.
 // Never use this result to suppress an actual update.
@@ -851,6 +872,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private var refreshDisplayedItemRangeTimer: SwiftSignalKit.Timer?
     private var goldgramRangeForegroundDisposable: Disposable?
     private var goldgramRangeRefreshGate = GoldgramRangeRefreshGate()
+    private var goldgramPreviewAdmissionGate = GoldgramPreviewAdmissionGate()
     
     private var genericReactionEffect: String?
     private var genericReactionEffectDisposable: Disposable?
@@ -1223,6 +1245,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             }
             if strongSelf.rotated {
                 let attached = strongSelf.isNodeLoaded && strongSelf.view.window != nil
+                strongSelf.goldgramUpdatePreviewAdmission(attached: attached)
                 guard strongSelf.goldgramRangeRefreshGate.tick(attached: attached) else { return }
             }
             strongSelf.listView.updateVisibleItemRange(force: true)
@@ -1398,6 +1421,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             |> deliverOnMainQueue).startStrict(next: { [weak self] value in
                 guard let self else { return }
                 let attached = self.isNodeLoaded && self.view.window != nil
+                self.goldgramUpdatePreviewAdmission(attached: attached, foreground: value)
                 if self.goldgramRangeRefreshGate.foregroundChanged(value, attached: attached) {
                     self.listView.updateVisibleItemRange(force: true)
                 }
@@ -1405,6 +1429,23 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         }
     }
     
+    private func goldgramUpdatePreviewAdmission(attached: Bool, foreground: Bool? = nil) {
+        guard self.rotated else { return }
+        if let suspended = self.goldgramPreviewAdmissionGate.update(attached: attached, foreground: foreground) {
+            self.extendedMediaProcessingManager.setSuspended(suspended)
+        }
+    }
+
+    public override func didEnterHierarchy() {
+        super.didEnterHierarchy()
+        self.goldgramUpdatePreviewAdmission(attached: self.isNodeLoaded && self.view.window != nil)
+    }
+
+    public override func didExitHierarchy() {
+        super.didExitHierarchy()
+        self.goldgramUpdatePreviewAdmission(attached: false)
+    }
+
     deinit {
         self.historyDisposable.dispose()
         self.readHistoryDisposable.dispose()
@@ -3212,6 +3253,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     
     private func processDisplayedItemRangeChanged(displayedRange: ListViewDisplayedItemRange, transactionState: ChatHistoryTransactionOpaqueState) {
         GGEnergyUIProbe.count(.displayedRange)
+        if self.rotated {
+            self.goldgramUpdatePreviewAdmission(attached: self.isNodeLoaded && self.view.window != nil)
+        }
         if displayedRange.visibleRange == nil {
             GGEnergyUIProbe.count(.displayedRangeEmpty)
             self.extendedMediaProcessingManager.update([])

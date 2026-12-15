@@ -87,6 +87,7 @@ final class ChatMessageVisibleThrottledProcessingManager {
     private let interval: Double
     
     private var currentIds = Set<EngineMessageAndThreadId>()
+    private var suspended = false
     
     var process: ((Set<EngineMessageAndThreadId>) -> Void)?
     
@@ -99,9 +100,9 @@ final class ChatMessageVisibleThrottledProcessingManager {
     // The existing immediate update is kept; only a nonempty set needs a
     // periodic refresh. Keep the cadence while the set remains nonempty.
     private func startTimerIfNeeded() {
-        guard self.timer == nil, !self.currentIds.isEmpty else { return }
+        guard !self.suspended, self.timer == nil, !self.currentIds.isEmpty else { return }
         let timer = SwiftSignalKit.Timer(timeout: self.interval, repeat: true, completion: { [weak self] (timer: SwiftSignalKit.Timer) in
-            guard let self, self.timer === timer, !self.currentIds.isEmpty else { return }
+            guard let self, !self.suspended, self.timer === timer, !self.currentIds.isEmpty else { return }
             self.process?(self.currentIds)
         }, queue: self.queue)
         self.timer = timer
@@ -118,6 +119,22 @@ final class ChatMessageVisibleThrottledProcessingManager {
         }
     }
 
+    // The owner's visibility changes admission, not the latest candidate set.
+    // No new timer or RPC while suspended; resume once with the latest set.
+    func setSuspended(_ suspended: Bool) {
+        self.queue.async {
+            guard self.suspended != suspended else { return }
+            self.suspended = suspended
+            if suspended {
+                self.timer?.invalidate()
+                self.timer = nil
+            } else if !self.currentIds.isEmpty {
+                self.startTimerIfNeeded()
+                self.process?(self.currentIds)
+            }
+        }
+    }
+
     func update(_ ids: Set<EngineMessageAndThreadId>) {
         self.queue.async {
             if self.currentIds != ids {
@@ -125,7 +142,7 @@ final class ChatMessageVisibleThrottledProcessingManager {
                 if ids.isEmpty {
                     self.timer?.invalidate()
                     self.timer = nil
-                } else {
+                } else if !self.suspended {
                     self.startTimerIfNeeded()
                     self.process?(self.currentIds)
                 }

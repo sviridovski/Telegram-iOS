@@ -75,6 +75,34 @@ first.lateFire(); precondition(visibleCalls.count == 4)
 next.fire(); precondition(visibleCalls.count == 5)
 visible.update([]); precondition(!next.valid)
 print("EN09a actual managers virtual timer fixture PASS")
+let baseCount = T.all.count
+let owner = ChatMessageVisibleThrottledProcessingManager()
+var ownerCalls: [Set<Int>] = []
+owner.process = { ownerCalls.append($0) }
+owner.update([10]); let activeTimer = T.all.last!
+precondition(T.all.count == baseCount + 1 && ownerCalls == [Set([10])])
+owner.setSuspended(true)
+precondition(!activeTimer.valid)
+for _ in 0..<100 {
+    owner.setSuspended(true); owner.update([11]); activeTimer.lateFire()
+}
+precondition(T.all.count == baseCount + 1 && ownerCalls == [Set([10])])
+owner.update([12]); owner.setSuspended(false)
+let resumedTimer = T.all.last!
+precondition(resumedTimer !== activeTimer && resumedTimer.valid)
+precondition(ownerCalls == [Set([10]), Set([12])])
+owner.setSuspended(false); owner.update([12]); activeTimer.lateFire()
+precondition(ownerCalls.count == 2 && T.all.count == baseCount + 2)
+resumedTimer.fire()
+precondition(ownerCalls.last == Set([12]) && ownerCalls.count == 3)
+owner.setSuspended(true); owner.update([]); owner.setSuspended(false)
+precondition(!resumedTimer.valid && ownerCalls.count == 3 && T.all.count == baseCount + 2)
+owner.update([13]); let thirdTimer = T.all.last!
+precondition(thirdTimer.valid && ownerCalls.last == Set([13]))
+owner.setSuspended(true); owner.setSuspended(false)
+precondition(!thirdTimer.valid && ownerCalls.count == 5 && ownerCalls.last == Set([13]))
+owner.update([])
+print("EN09b actual manager pause/catch-up fixture PASS")
 """
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "main.swift"
@@ -90,3 +118,38 @@ assert "GGEnergyUIProbe.count(.displayedRangeEmpty)\n            self.extendedMe
 assert "if UIApplication.shared.applicationState == .background {\n                    for (_, context, _) in activeAccounts.accounts {\n                        context.account.postbox.clearCaches()" in app
 assert "self.goldgramMinimizedWork.set(nil)" in app
 print("EN09a/EN15a integration guards PASS")
+
+# Verify the actual owner admission helper separately, without UIKit.
+model = node.split("// BEGIN GOLDGRAM_PREVIEW_ADMISSION_GATE\n", 1)[1].split("// END GOLDGRAM_PREVIEW_ADMISSION_GATE", 1)[0].replace("private struct", "struct", 1)
+admission_fixture = """
+var gate = GoldgramPreviewAdmissionGate()
+precondition(gate.update(attached: false) == nil)
+precondition(gate.update(attached: true) == nil)
+precondition(gate.update(attached: false) == true)
+for _ in 0..<100 { precondition(gate.update(attached: false) == nil) }
+precondition(gate.update(attached: false, foreground: false) == nil)
+precondition(gate.update(attached: true) == nil)
+precondition(gate.update(attached: true, foreground: true) == false)
+precondition(gate.update(attached: true, foreground: false) == true)
+precondition(gate.update(attached: false) == nil)
+precondition(gate.update(attached: false, foreground: true) == nil)
+precondition(gate.update(attached: true) == false)
+precondition(gate.update(attached: true) == nil)
+var preloading = GoldgramPreviewAdmissionGate()
+precondition(preloading.update(attached: false, foreground: false) == true)
+precondition(preloading.update(attached: false, foreground: true) == false)
+print("EN09b preview owner admission fixture PASS")
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "main.swift"
+    path.write_text(model + "\n" + admission_fixture)
+    exe = Path(tmp) / "preview-gate"
+    subprocess.run(["swiftc", "-O", "-swift-version", "5", "-warnings-as-errors", str(path), "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)
+assert "guard self.rotated else { return }" in node
+assert "self.extendedMediaProcessingManager.setSuspended(suspended)" in node
+assert "super.didEnterHierarchy()" in node and "super.didExitHierarchy()" in node
+assert "self.goldgramUpdatePreviewAdmission(attached: false)" in node
+assert "self.goldgramUpdatePreviewAdmission(attached: attached, foreground: value)" in node
+assert "strongSelf.goldgramUpdatePreviewAdmission(attached: attached)" in node
+print("EN09b preview lifecycle source guards PASS")
