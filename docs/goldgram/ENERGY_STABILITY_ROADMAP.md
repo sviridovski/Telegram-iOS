@@ -12,4 +12,4 @@
 
 P0 stability выше очереди. Smart Build 1.0: объединять доказанно совместимые изменения в один пакет и один CI; критические/рискованные изменения изолировать. Не отключать preflight, cache/release/UUID gates. Цель 15–20 минут, не гарантия. Номера CI не резервировать. Не повторять шесть тестов без необходимости. Не менять SQLite/Ghost/privacy/Collector/Live без доказательства и согласованной необходимости. При регрессии остановить продвижение, узкий откат. Новые AI/OU функции, включая OU Image Studio, только после завершения и приёмки оптимизаций.
 
-Статус: этап 1 в работе; #421 EN09b CI SUCCESS, установлена, device/energy pending; EN16b video owner lifecycle next, decode optimization not proven. Остальные этапы запланированы.
+Статус: этап 1 — bounded candidate fixes complete, pending CI/device acceptance; #421 installed, EN16b candidate `2ab44d796d80ffc9c80ba0f0e188a1ca9f2af56a`, CI: #422, run 49490826248, in_progress, conclusion pending; https://github.com/sviridovski/Telegram-iOS/actions/runs/49490826248. Decode dedup not proven; следующий этап 2 Smart Rendering (EN11 shadow/evidence). Остальные этапы запланированы.
