@@ -177,6 +177,7 @@ jobs:
             python3 build-system/gold-next/test_resume_display_gate.py
             python3 build-system/gold-next/test_animation_target_lifecycle.py
             python3 build-system/gold-next/test_inline_video_lifecycle.py
+            python3 build-system/gold-next/test_neighbor_preparation.py
             swiftc -frontend -parse submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/Sources/ChatMessageInteractiveMediaNode.swift
             swiftc -frontend -parse submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl/Sources/DCTMultiAnimationRendererImpl.swift
             swiftc -frontend -parse submodules/TelegramUI/Sources/ChatController.swift submodules/TelegramUI/Sources/ChatControllerNode.swift submodules/TelegramUI/Sources/StoreDownloadedMedia.swift

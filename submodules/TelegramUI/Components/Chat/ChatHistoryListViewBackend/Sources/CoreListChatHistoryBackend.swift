@@ -21,6 +21,27 @@ private func goldgramResolveRow<Row, ID: Equatable>(
 }
 // END GOLDGRAM_STABLE_ROW_RESOLVER
 
+// BEGIN GOLDGRAM_NEIGHBOR_PREPARATION
+// Snapshot each value descriptor at most once in this synchronous final-adjacency pass.
+private func goldgramForEachNeighborPair<Descriptor>(
+    count: Int, descriptor: (Int) -> Descriptor, apply: (Int, Descriptor?, Descriptor?) -> Void
+) {
+    guard count > 0 else { return }
+    guard count > 1 else {
+        apply(0, nil, nil)
+        return
+    }
+    var previous: Descriptor? = nil
+    var current: Descriptor? = descriptor(0)
+    for index in 0 ..< count {
+        let next: Descriptor? = index + 1 < count ? descriptor(index + 1) : nil
+        apply(index, previous, next)
+        previous = current
+        current = next
+    }
+}
+// END GOLDGRAM_NEIGHBOR_PREPARATION
+
 // Shared by the chat's diamonds; their existing animation clocks advance this spring on demand.
 // All inputs are user-scroll deltas in screen coordinates, with downward content movement positive.
 private final class CoreListChatScrollMotion {
@@ -1067,11 +1088,20 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             // Neighbors are a function of final adjacency, so they are computed once the array has
             // settled rather than per-operation. Same index bases as ListView.neighbors(at:) — the
             // backend feeds items in ListView index order.
-            for index in 0 ..< updated.count {
-                updated[index].neighbors = ListViewItemNeighbors(
-                    previous: index == 0 ? nil : updated[index - 1].listItem.neighborDescriptor,
-                    next: index == updated.count - 1 ? nil : updated[index + 1].listItem.neighborDescriptor
-                )
+            if self.rotated {
+                goldgramForEachNeighborPair(count: updated.count, descriptor: { index in
+                    updated[index].listItem.neighborDescriptor
+                }, apply: { index, previous, next in
+                    updated[index].neighbors = ListViewItemNeighbors(previous: previous, next: next)
+                })
+            } else {
+                // Keep the original descriptor evaluation for non-chat consumers.
+                for index in 0 ..< updated.count {
+                    updated[index].neighbors = ListViewItemNeighbors(
+                        previous: index == 0 ? nil : updated[index - 1].listItem.neighborDescriptor,
+                        next: index == updated.count - 1 ? nil : updated[index + 1].listItem.neighborDescriptor
+                    )
+                }
             }
             self.entries = updated
         }
