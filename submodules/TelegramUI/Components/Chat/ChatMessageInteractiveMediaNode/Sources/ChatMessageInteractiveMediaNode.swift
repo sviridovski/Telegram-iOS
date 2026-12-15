@@ -433,6 +433,15 @@ private func selectStoryMedia(item: Stories.Item, preferredHighQuality: Bool) ->
     }
 }
 
+// BEGIN GOLDGRAM_INLINE_VIDEO_OWNER
+private func goldgramInlineVideoOwnerMatches<Video: AnyObject>(_ current: Video?, _ source: Video?) -> Bool {
+    guard let source else {
+        return false
+    }
+    return current === source
+}
+// END GOLDGRAM_INLINE_VIDEO_OWNER
+
 public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTransitionNode {
     private let pinchContainerNode: PinchSourceContainerNode
     private let imageNode: TransformImageNode
@@ -656,6 +665,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
         self.statusDisposable.dispose()
         self.videoNodeReadyDisposable.dispose()
         self.playerStatusDisposable.dispose()
+        self.playerUpdateTimer?.invalidate()
         self.fetchDisposable.dispose()
         self.coverFetchDisposable.dispose()
         self.secretTimer?.invalidate()
@@ -2053,11 +2063,16 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                             var updatedPlayerStatusSignal: Signal<MediaPlayerStatus?, NoError>?
                             if let currentReplaceVideoNode = replaceVideoNode {
                                 replaceVideoNode = nil
+                                // A replaced player must not own status updates or a repeating timer.
+                                strongSelf.videoNodeReadyDisposable.set(nil)
+                                strongSelf.playerStatusDisposable.set(nil)
+                                strongSelf.stopTimer()
                                 if let videoNode = strongSelf.videoNode {
                                     videoNode.canAttachContent = false
                                     videoNode.removeFromSupernode()
                                     strongSelf.videoNode = nil
                                 }
+                                strongSelf.playerStatus = nil
                                 
                                 if currentReplaceVideoNode, let updatedVideoFile = updateVideoFile {
                                     let decoration = ChatBubbleVideoDecoration(corners: videoCorners, nativeSize: nativeSize, contentMode: contentMode.bubbleVideoDecorationContentMode, backgroundColor: arguments.emptyColor ?? .black)
@@ -2454,24 +2469,26 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                                 }))
                             }
                             
-                            if let updatedVideoNodeReadySignal = updatedVideoNodeReadySignal {
+                            if let updatedVideoNodeReadySignal = updatedVideoNodeReadySignal, let videoNode = strongSelf.videoNode {
                                 strongSelf.videoNodeReadyDisposable.set((updatedVideoNodeReadySignal
-                                |> deliverOnMainQueue).startStrict(next: { [weak strongSelf] status in
-                                    displayLinkDispatcher.dispatch {
-                                        if let strongSelf = strongSelf, let videoNode = strongSelf.videoNode {
-                                            strongSelf.pinchContainerNode.contentNode.insertSubnode(videoNode, aboveSubnode: strongSelf.imageNode)
+                                |> deliverOnMainQueue).startStrict(next: { [weak strongSelf, weak videoNode] status in
+                                    displayLinkDispatcher.dispatch { [weak strongSelf, weak videoNode] in
+                                        guard let strongSelf, let videoNode, goldgramInlineVideoOwnerMatches(strongSelf.videoNode, videoNode) else {
+                                            return
                                         }
+                                        strongSelf.pinchContainerNode.contentNode.insertSubnode(videoNode, aboveSubnode: strongSelf.imageNode)
                                     }
                                 }))
                             }
                             
-                            if let updatedPlayerStatusSignal = updatedPlayerStatusSignal {
+                            if let updatedPlayerStatusSignal = updatedPlayerStatusSignal, let videoNode = strongSelf.videoNode {
                                 strongSelf.playerStatusDisposable.set((updatedPlayerStatusSignal
-                                |> deliverOnMainQueue).startStrict(next: { [weak strongSelf] status in
-                                    displayLinkDispatcher.dispatch {
-                                        if let strongSelf = strongSelf {
-                                            strongSelf.playerStatus = status
+                                |> deliverOnMainQueue).startStrict(next: { [weak strongSelf, weak videoNode] status in
+                                    displayLinkDispatcher.dispatch { [weak strongSelf, weak videoNode] in
+                                        guard let strongSelf, goldgramInlineVideoOwnerMatches(strongSelf.videoNode, videoNode) else {
+                                            return
                                         }
+                                        strongSelf.playerStatus = status
                                     }
                                 }))
                             }
@@ -2641,20 +2658,26 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
         }
     }
     
+    // BEGIN GOLDGRAM_INLINE_VIDEO_STATUS_TIMER
     private func ensureHasTimer() {
-        if self.playerUpdateTimer == nil {
-            let timer = SwiftSignalKit.Timer(timeout: 0.5, repeat: true, completion: { [weak self] in
-                self?.updateStatus(animated: false)
-                }, queue: Queue.mainQueue())
-            self.playerUpdateTimer = timer
-            timer.start()
+        guard self.videoNode != nil, self.playerUpdateTimer == nil else {
+            return
         }
+        let timer = SwiftSignalKit.Timer(timeout: 0.5, repeat: true, completion: { [weak self] (timer: SwiftSignalKit.Timer) in
+            guard let self, self.videoNode != nil, self.playerUpdateTimer === timer else {
+                return
+            }
+            self.updateStatus(animated: false)
+        }, queue: Queue.mainQueue())
+        self.playerUpdateTimer = timer
+        timer.start()
     }
     
     private func stopTimer() {
         self.playerUpdateTimer?.invalidate()
         self.playerUpdateTimer = nil
     }
+    // END GOLDGRAM_INLINE_VIDEO_STATUS_TIMER
     
     /// The dark glass under the control (live, tinted black 0.3), inside the control's own view so that it follows its
     /// frame, its hiding and its removal; nil takes it away, dissolving it (`animated`) while the glyph scales out, as
