@@ -715,9 +715,7 @@ public final class DCTMultiAnimationRendererImpl: MultiAnimationRenderer {
                         return
                     }
                     itemContext.targets.remove(index)
-                    if itemContext.targets.isEmpty {
-                        strongSelf.itemContexts.removeValue(forKey: itemKey)
-                    }
+                    strongSelf.reconcileRemovedTarget(itemKey: itemKey, itemContext: itemContext)
                 }
             }
 
@@ -737,11 +735,23 @@ public final class DCTMultiAnimationRendererImpl: MultiAnimationRenderer {
                     target.updateStateCallbacks.remove(updateStateIndex)
                 }
                 itemContext.targets.remove(index)
-                if itemContext.targets.isEmpty {
-                    strongSelf.itemContexts.removeValue(forKey: itemKey)
-                }
+                strongSelf.reconcileRemovedTarget(itemKey: itemKey, itemContext: itemContext)
             }.strict()
         }
+
+        // BEGIN GOLDGRAM_ANIMATION_TARGET_REMOVAL
+        private func reconcileRemovedTarget(itemKey: ItemKey, itemContext: ItemAnimationContext) {
+            guard self.itemContexts[itemKey] === itemContext else {
+                return
+            }
+            if itemContext.targets.isEmpty {
+                self.itemContexts.removeValue(forKey: itemKey)
+                self.updateIsPlaying()
+            } else {
+                itemContext.updateIsPlaying()
+            }
+        }
+        // END GOLDGRAM_ANIMATION_TARGET_REMOVAL
 
         func loadFirstFrameSynchronously(target: MultiAnimationRenderTarget, cache: AnimationCache, itemId: String, size: CGSize) -> Bool {
             if let item = cache.getFirstFrameSynchronously(sourceId: itemId, size: size) {
