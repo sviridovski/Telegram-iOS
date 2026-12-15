@@ -93,6 +93,14 @@ private final class ChatControllerNodeView: UITracingLayerView, WindowInputAcces
     weak var node: ChatControllerNode?
     var inputAccessoryHeight: (() -> CGFloat)?
     var hitTestImpl: ((CGPoint, UIEvent?) -> UIView?)?
+    var resumeDisplayWindowAttached: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if self.window != nil {
+            self.resumeDisplayWindowAttached?()
+        }
+    }
     
     func getWindowInputAccessoryHeight() -> CGFloat {
         return self.inputAccessoryHeight?() ?? 0.0
@@ -896,6 +904,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         })
         
         (self.view as? ChatControllerNodeView)?.node = self
+        (self.view as? ChatControllerNodeView)?.resumeDisplayWindowAttached = { [weak controller] in
+            controller?.goldgramResumeDisplayWindowAttached()
+        }
         
         (self.view as? ChatControllerNodeView)?.inputAccessoryHeight = { [weak self] in
             if let strongSelf = self {

@@ -244,6 +244,39 @@ struct ScrolledToMessageId: Equatable {
     var allowedReplacementDirection: AllowedReplacementDirections
 }
 
+// BEGIN GOLDGRAM_RESUME_DISPLAY_GATE
+private struct GoldgramResumeDisplayGate {
+    private var disappeared = false
+    private(set) var pending = false
+
+    mutating func didDisappear() {
+        self.disappeared = true
+    }
+
+    mutating func beginAppearance() {
+        self.disappeared = false
+    }
+
+    // True means keep the original synchronous display path.
+    mutating func resume(eligible: Bool, attached: Bool) -> Bool {
+        if eligible && self.disappeared && !attached {
+            self.pending = true
+            return false
+        }
+        self.pending = false
+        return true
+    }
+
+    mutating func consumeIfForeground(_ foreground: Bool) -> Bool {
+        guard foreground && self.pending else {
+            return false
+        }
+        self.pending = false
+        return true
+    }
+}
+// END GOLDGRAM_RESUME_DISPLAY_GATE
+
 public final class ChatControllerImpl: TelegramBaseController, ChatController, GalleryHiddenMediaTarget, UIDropInteractionDelegate {    
     var validLayout: ContainerViewLayout?
     
@@ -463,6 +496,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     // sheets and context menus (attachment menu, message menus) are shown over a still-visible
     // chat, which let a secret-chat screenshot go unreported. Visibility is traceVisibility()'s job.
     private var isApplicationInForegroundValue = true
+    private var goldgramResumeDisplayGate = GoldgramResumeDisplayGate()
     
     var chatThemeAndDarkAppearancePreviewPromise = Promise<(ChatTheme?, Bool?)>((nil, nil))
     var didSetPresentationData = false
@@ -7152,7 +7186,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     strongSelf.stopMediaRecorder()
                 } else {
                     if !wasInForeground {
-                        strongSelf.chatDisplayNode.recursivelyEnsureDisplaySynchronously(true)
+                        let loadedView = strongSelf.viewIfLoaded
+                        let eligible = loadedView != nil && strongSelf.goldgramCanDeferResumeDisplay
+                        if strongSelf.goldgramResumeDisplayGate.resume(eligible: eligible, attached: loadedView?.window != nil) {
+                            strongSelf.chatDisplayNode.recursivelyEnsureDisplaySynchronously(true)
+                        }
                     }
                 }
                 wasInForeground = value
@@ -7891,7 +7929,36 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }
     }
     
+    private var goldgramCanDeferResumeDisplay: Bool {
+        guard self.didAppear, self.subject == nil, case .standard(.default) = self.mode, case let .peer(peerId) = self.chatLocation else {
+            return false
+        }
+        return peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup || peerId.namespace == Namespaces.Peer.CloudChannel
+    }
+
+    private func goldgramRestoreDeferredResumeDisplay() {
+        guard self.isNodeLoaded, self.goldgramResumeDisplayGate.consumeIfForeground(self.isApplicationInForegroundValue) else {
+            return
+        }
+        self.chatDisplayNode.recursivelyEnsureDisplaySynchronously(true)
+    }
+
+    // Reparenting may bypass normal appearance callbacks. Do not recurse into layout
+    // from inside UIView.didMoveToWindow; run once on the next main-queue turn.
+    func goldgramResumeDisplayWindowAttached() {
+        guard self.goldgramResumeDisplayGate.pending else {
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.viewIfLoaded?.window != nil else {
+                return
+            }
+            self.goldgramRestoreDeferredResumeDisplay()
+        }
+    }
+
     override public func viewWillAppear(_ animated: Bool) {
+        self.goldgramResumeDisplayGate.beginAppearance()
         super.viewWillAppear(animated)
         self.forwardSideListAppearance(.willAppear, animated: animated)
 
@@ -7996,6 +8063,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
             self.hasBrowserOrAppInFront.set(hasBrowserOrWebAppInFront)
         }
+        self.goldgramRestoreDeferredResumeDisplay()
     }
     
     var returnInputViewFocus = false
@@ -8769,6 +8837,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        self.goldgramResumeDisplayGate.didDisappear()
         self.forwardSideListAppearance(.didDisappear, animated: animated)
     }
     

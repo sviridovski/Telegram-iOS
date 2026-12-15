@@ -298,7 +298,9 @@ final class DownloadedMediaStoreManagerImpl: DownloadedMediaStoreManager {
             return _internal_getSynchronizeAutosaveItemOperations(transaction: transaction)
         })
         |> deliverOnMainQueue).startStandalone(next: { [weak self] items in
-            guard let self else {
+            // The first transaction also removes missing-message entries. Keep it;
+            // only avoid the second, empty removal transaction.
+            guard let self, !items.isEmpty else {
                 return
             }
             for item in items {
