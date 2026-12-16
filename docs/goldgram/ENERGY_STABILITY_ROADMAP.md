@@ -15,6 +15,8 @@
 
 **M17b:** Energy Optimization 4.0 published, `9ee78e87e0785f7afc866289caf22c66ca7203ac`; EN11e + EN19e local Swift parity PASS, actual CI run not yet returned. Optional unproven SQL/decode/row skips deferred; #425 installed. After CI and short acceptance, package 2. [Прогресс](./ENERGY_MONITOR_PROGRESS.md).
 
+**M17c / M18:** #426 SUCCESS и установлена; финальный пакет Background & Energy Final 5.0 опубликован, код `9164f94f9e39c4a550ac699e67792c578c21cc10`. CI #427, run 49837120144, status queued, conclusion pending, https://github.com/sviridovski/Telegram-iOS/actions/runs/49837120144 Безопасная отмена фонового обслуживания кэша и защита completion; не изменены доставка/архив/BG refresh. После успешного CI — итоговая короткая проверка и приёмка, затем OU Image Studio. Не ждать недоказанных SQL/row/decode skips. [Прогресс](./ENERGY_MONITOR_PROGRESS.md).
+
 ## Историческая детализация этапов 1–6
 Утверждено пользователем 15.12.2026; объединение этапов 3+4 согласовано 16.12.2026. База: #419 установлена, CI SUCCESS, 9ea68c4112fba8fac118cdd5a27b32fe0b536d37. Фактическая экономия и отдельная приёмка устройства пока не подтверждены.
 
