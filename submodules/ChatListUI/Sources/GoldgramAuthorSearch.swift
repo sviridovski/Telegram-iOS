@@ -859,6 +859,7 @@ private final class GoldgramAuthorSearchScreen: UITableViewController, UISearchB
         running[peerId] = signal.start(next: { [weak self] result, nextState in
             guard let self, self.requestGeneration == generation,
                   self.selectedAuthor?.id == authorId else { return }
+            let previousCount = self.messages.count
             for rawMessage in result.messages {
                 let message = EngineMessage(rawMessage)
                 // Never attribute anonymous admins, channel posts or forwards to a user.
@@ -867,7 +868,9 @@ private final class GoldgramAuthorSearchScreen: UITableViewController, UISearchB
                     self.messages.append(message)
                 }
             }
-            self.messages.sort { $0.timestamp > $1.timestamp }
+            if self.messages.count != previousCount {
+                self.messages.sort { $0.timestamp > $1.timestamp }
+            }
             if self.handingOff { self.needsReload = true }
             else { self.tableView.reloadData() }
             if result.completed {
@@ -5052,6 +5055,7 @@ private final class GoldgramMediaCenter: UIViewController, UICollectionViewDataS
     private let timedRowsTask = MetaDisposable()
     private var watchedTimedIds = Set<EngineMessage.Id>()
     private var expiryWork: DispatchWorkItem?
+    private var expiryRevision: UInt64 = 0
     private let previewTask = MetaDisposable()
     private let downloadTask = MetaDisposable()
     private var category: GoldgramMediaCategory?
@@ -5195,7 +5199,7 @@ private final class GoldgramMediaCenter: UIViewController, UICollectionViewDataS
 
     private func clear() {
         generation += 1; busy = false; activeFamily = nil; queryTask.set(nil); dialogsTask.set(nil); cacheTask.set(nil)
-        timedRowsTask.set(nil); watchedTimedIds.removeAll(); expiryWork?.cancel(); expiryWork = nil
+        timedRowsTask.set(nil); watchedTimedIds.removeAll(); expiryRevision &+= 1; expiryWork?.cancel(); expiryWork = nil
         cacheIds.removeAll(); remoteUnavailable = false; remoteResponded = false
         cachedHistoryLatest = nil; remoteHistoryLatest = nil
         cachedHistoryCount = 0; remoteHistoryCount = 0; cachedHistoryPending = false
@@ -5388,7 +5392,7 @@ private final class GoldgramMediaCenter: UIViewController, UICollectionViewDataS
     }
 
     private func watchTimedRows() {
-        let ids = Set(found.values.filter { $0.nativeOnly }.map { $0.message.id })
+        let ids = Set(found.values.lazy.filter { $0.nativeOnly }.map { $0.message.id })
         guard ids != watchedTimedIds else { return }
         watchedTimedIds = ids
         timedRowsTask.set(nil)
@@ -5418,9 +5422,14 @@ private final class GoldgramMediaCenter: UIViewController, UICollectionViewDataS
         // No persisted copy: prune timed rows at expiry and on native deletion.
         found = found.filter { !$0.value.nativeOnly || GoldgramMediaEntry.liveExpiry($0.value.message) != nil }
         cacheIds.formIntersection(found.keys)
+        expiryRevision &+= 1
         expiryWork?.cancel(); expiryWork = nil
-        if let expiry = found.values.compactMap({ GoldgramMediaEntry.liveExpiry($0.message) }).min() {
-            let work = DispatchWorkItem { [weak self = self] in self?.rebuild() }
+        if let expiry = found.values.lazy.compactMap({ GoldgramMediaEntry.liveExpiry($0.message) }).min() {
+            let token = generation, revision = expiryRevision
+            let work = DispatchWorkItem { [weak self = self] in
+                guard let self, self.generation == token, self.expiryRevision == revision else { return }
+                self.rebuild()
+            }
             expiryWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0.1, Double(expiry) - Date().timeIntervalSince1970), execute: work)
         }

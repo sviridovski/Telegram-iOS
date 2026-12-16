@@ -21,6 +21,34 @@ private func goldgramResolveRow<Row, ID: Equatable>(
 }
 // END GOLDGRAM_STABLE_ROW_RESOLVER
 
+// BEGIN GOLDGRAM_BATCH_ROW_RESOLVER
+// The IDs cannot change in the update-only loop: replacement carries the
+// requested stable ID. A lazily built first-index map preserves duplicate
+// semantics, but only after a second stale lookup in a larger rotated list.
+private func goldgramResolveRow<Row, ID: Hashable>(
+    rows: [Row], index: Int, id: ID, stableId: (Row) -> ID,
+    useIndex: Bool, staleLookups: inout Int, firstIndices: inout [ID: Int]?
+) -> Int? {
+    if rows.indices.contains(index), stableId(rows[index]) == id { return index }
+    guard useIndex, rows.count >= 32 else {
+        return rows.firstIndex(where: { stableId($0) == id })
+    }
+    if let firstIndices { return firstIndices[id] }
+    staleLookups += 1
+    guard staleLookups >= 2 else {
+        return rows.firstIndex(where: { stableId($0) == id })
+    }
+    var result: [ID: Int] = [:]
+    result.reserveCapacity(rows.count)
+    for i in rows.indices {
+        let key = stableId(rows[i])
+        if result[key] == nil { result[key] = i }
+    }
+    firstIndices = result
+    return result[id]
+}
+// END GOLDGRAM_BATCH_ROW_RESOLVER
+
 // BEGIN GOLDGRAM_NEIGHBOR_PREPARATION
 // Snapshot each value descriptor at most once in this synchronous final-adjacency pass.
 private func goldgramForEachNeighborPair<Descriptor>(
@@ -1076,8 +1104,10 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             }
             // A reentrant row apply may request an update using an older index.
             // Replace the matching stable ID only; a removed row has nothing to update.
+            var staleLookups = 0
+            var firstIndices: [UInt64: Int]?
             for update in updateIndicesAndItems {
-                guard let index = goldgramResolveRow(rows: updated, index: update.index, id: update.stableId, stableId: { $0.stableId }) else { continue }
+                guard let index = goldgramResolveRow(rows: updated, index: update.index, id: update.stableId, stableId: { $0.stableId }, useIndex: self.rotated, staleLookups: &staleLookups, firstIndices: &firstIndices) else { continue }
                 let stableVersion = self.nextStableVersion
                 self.nextStableVersion += 1
                 updated[index] = CoreListEntryItem(stableId: update.stableId, stableVersion: stableVersion, listItem: update.item, backend: self, leftInset: self.currentInsets.left, rightInset: self.currentInsets.right)
