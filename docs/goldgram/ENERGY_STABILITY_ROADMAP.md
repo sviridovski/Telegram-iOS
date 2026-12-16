@@ -1,4 +1,17 @@
-# Goldgram — Energy & Stability Roadmap 1.1
+# Goldgram — Energy & Stability Roadmap 1.2
+
+## Актуальный утверждённый порядок — M17 (16.12.2026)
+
+| Порядок | Пакет | Условия |
+| --- | --- | --- |
+| 1 | Energy Optimization 4.0 | EN04/05→06/07/12, EN08/11, EN16, EN17/19, memory: только проверенные совместимые изменения, один кандидат. |
+| 2 | Background & Energy Final 5.0 | EN14/15, необязательная фоновая работа; push/receive/durability неизменны. |
+| 3 | Energy Final Test | Короткое сопоставимое измерение и функциональная приёмка; без выдуманной экономии. |
+| 4 | OU Image Studio 1.0 | Сразу после приёмки; существующий утверждённый scope. |
+
+16.12.2026 — M17 / user approved accelerated two-package energy closeout and explicitly requested start of package 1. Baseline #425 installed, CI SUCCESS, code 7ed42a756360489544dbae12ffdc3c3d5d2ead4e; no newer production HEAD at check. Package 1 Energy Optimization 4.0: EN04/05→06/07/12 SQLite only with actual Mx device coverage and repair/equivalence proof; EN08/11 rendering, EN16 decode, EN17/19 cache/memory only with source evidence and parity tests. Begin review of independent non-suppressive candidates now; defer unproven optional changes rather than hold entire package. Package 2 Background & Energy Final 5.0: EN14/15 optional background work with lifecycle proof; then matched short device validation and explicit user acceptance, followed immediately by OU Image Studio 1.0 per existing approved scope. Target two release candidates, not fixed CI numbers or guarantee; P0 or regressions may require isolated fixes. Preserve immediate incoming messages, push, archive durability/FIFO, Ghost/privacy, SQLite schema, Collector and Live Bridge. One short #425 counters JSON remains missing; no six-test repeat, no SQL skip or actual render skip without proof. EN18/20 conditional. No production modification or CI in this planning checkpoint. Next source review and local tests, one bundled release only for proven changes.
+
+## Историческая детализация этапов 1–6
 Утверждено пользователем 15.12.2026; объединение этапов 3+4 согласовано 16.12.2026. База: #419 установлена, CI SUCCESS, 9ea68c4112fba8fac118cdd5a27b32fe0b536d37. Фактическая экономия и отдельная приёмка устройства пока не подтверждены.
 
 | Этап | Пакет | Цель и условия допуска |
