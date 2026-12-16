@@ -13,6 +13,8 @@
 
 **M17a:** initial exact-source review and local algorithm proof: EN11e 4,829,832 arrival eligibility cases PASS; EN19e 320 search sort cases PASS, synthetic timestamp evaluations 175588→5000. Integration/allocation/actual Mx/repair/decode proof open; no production code/CI. [Прогресс](./ENERGY_MONITOR_PROGRESS.md).
 
+**M17b:** Energy Optimization 4.0 published, `9ee78e87e0785f7afc866289caf22c66ca7203ac`; EN11e + EN19e local Swift parity PASS, actual CI run not yet returned. Optional unproven SQL/decode/row skips deferred; #425 installed. After CI and short acceptance, package 2. [Прогресс](./ENERGY_MONITOR_PROGRESS.md).
+
 ## Историческая детализация этапов 1–6
 Утверждено пользователем 15.12.2026; объединение этапов 3+4 согласовано 16.12.2026. База: #419 установлена, CI SUCCESS, 9ea68c4112fba8fac118cdd5a27b32fe0b536d37. Фактическая экономия и отдельная приёмка устройства пока не подтверждены.
 
