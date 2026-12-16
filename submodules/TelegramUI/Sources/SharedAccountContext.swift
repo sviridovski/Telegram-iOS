@@ -743,7 +743,15 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return self._automaticMediaDownloadSettings.get()
     }
     
-    public private(set) var energyUsageSettings: EnergyUsageSettings
+    private let goldgramEffectiveHistoryPreloadValue = ValuePromise<Bool>(false, ignoreRepeated: true)
+    public var goldgramEffectiveHistoryPreload: Signal<Bool, NoError> {
+        return self.goldgramEffectiveHistoryPreloadValue.get()
+    }
+    public private(set) var energyUsageSettings: EnergyUsageSettings {
+        didSet {
+            self.goldgramEffectiveHistoryPreloadValue.set(self.energyUsageSettings.autodownloadInBackground)
+        }
+    }
     
     public let currentAutodownloadSettings: Atomic<AutodownloadSettings>
     private let _autodownloadSettings = Promise<AutodownloadSettings>()
@@ -860,6 +868,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         } else {
             self.energyUsageSettings = self.currentAutomaticMediaDownloadSettings.energyUsageSettings
         }
+        self.goldgramEffectiveHistoryPreloadValue.set(self.energyUsageSettings.autodownloadInBackground)
         
         let presentationData: Signal<PresentationData, NoError> = .single(initialPresentationDataAndSettings.presentationData)
         |> then(

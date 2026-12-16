@@ -30,3 +30,25 @@ void goldgramResolveNativeMetadata(NSDictionary *request, void (^completion)(NSD
         finish(@{@"status": @"unavailable", @"items": @[]});
     });
 }
+
+// BEGIN GOLDGRAM_WRITER_GATE_C
+#include <stdint.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+struct GGWriterAtomic { _Atomic(uint64_t) value; };
+GGWriterAtomic *goldgram_writer_gate_create(void) {
+    GGWriterAtomic *gate = malloc(sizeof(*gate));
+    if (gate) atomic_init(&gate->value, 0);
+    return gate;
+}
+void goldgram_writer_gate_destroy(GGWriterAtomic *gate) { free(gate); }
+uint64_t goldgram_writer_gate_load(GGWriterAtomic *gate) {
+    return atomic_load_explicit(&gate->value, memory_order_acquire);
+}
+void goldgram_writer_gate_store(GGWriterAtomic *gate, uint64_t value) {
+    atomic_store_explicit(&gate->value, value, memory_order_release);
+}
+void goldgram_writer_gate_clear_if_equal(GGWriterAtomic *gate, uint64_t expected) {
+    (void)atomic_compare_exchange_strong_explicit(&gate->value, &expected, 0, memory_order_acq_rel, memory_order_acquire);
+}
+// END GOLDGRAM_WRITER_GATE_C

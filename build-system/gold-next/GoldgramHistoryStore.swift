@@ -3,7 +3,9 @@
 // occurs until a future, independently tested atom calls prepare(accountId:).
 // Never infer an account ID from a message ID or a chat peer ID.
 import Foundation
-#if canImport(Synchronization)
+#if canImport(tgapiC)
+import tgapiC
+#elseif canImport(Synchronization)
 import Synchronization
 #endif
 import SQLite3
@@ -359,11 +361,35 @@ enum GoldgramEnergyWriterMetric: Int, CaseIterable {
     case committed0, committed1, committed2, groupAttempt, groupItems, groupCommitted, groupRetry, groupDeferred, groupUncertain
     case singleAttempt, nativeRetry, fenceOK, fenceFailed, pendingQueued, eligibleQueued, unresolvedAttempt
 }
-#if canImport(Synchronization)
+#if canImport(tgapiC) || canImport(Synchronization)
+@available(iOS 18.0, macOS 15.0, *)
+private final class GoldgramWriterAtomicGate: @unchecked Sendable {
+    // Mx uses the pinned legacy SDK: the C11 atomic backend does not require
+    // Swift Synchronization. Keep an independent gate per probe.
+    #if canImport(tgapiC)
+    private let storage = goldgram_writer_gate_create()
+    deinit { if let storage { goldgram_writer_gate_destroy(storage) } }
+    func load() -> UInt64 { storage.map { goldgram_writer_gate_load($0) } ?? 0 }
+    func store(_ value: UInt64) -> Bool {
+        guard let storage else { return false }
+        goldgram_writer_gate_store(storage, value); return true
+    }
+    func clearIfEqual(_ expected: UInt64) {
+        if let storage { goldgram_writer_gate_clear_if_equal(storage, expected) }
+    }
+    #else
+    private let storage = Synchronization.Atomic<UInt64>(0)
+    func load() -> UInt64 { storage.load(ordering: .acquiring) }
+    func store(_ value: UInt64) -> Bool { storage.store(value, ordering: .releasing); return true }
+    func clearIfEqual(_ expected: UInt64) {
+        _ = storage.compareExchange(expected: expected, desired: 0, ordering: .acquiringAndReleasing)
+    }
+    #endif
+}
 @available(iOS 18.0, macOS 15.0, *)
 final class GoldgramEnergyWriterProbe: @unchecked Sendable {
     typealias Metric = GoldgramEnergyWriterMetric
-    private let gate = Synchronization.Atomic<UInt64>(0)
+    private let gate = GoldgramWriterAtomicGate()
     private let queue: DispatchQueue
     private let key = DispatchSpecificKey<UInt8>()
     private var generation: UInt64 = 0
@@ -376,12 +402,11 @@ final class GoldgramEnergyWriterProbe: @unchecked Sendable {
     // Main-side lifecycle control. Same generation may pause/resume; zero clears admission.
     func configure(_ g: UInt64, active: Bool) -> Bool {
         guard g <= UInt64.max >> 1, g != 0 || !active else { return false }
-        gate.store((g << 1) | (active ? 1 : 0), ordering: .releasing)
-        return true
+        return gate.store((g << 1) | (active ? 1 : 0))
     }
     // Only the writer queue may mutate buckets. No clock, lock, dispatch or allocation while off.
     func record(_ metric: Metric, units: UInt64 = 1) {
-        let state = gate.load(ordering: .acquiring)
+        let state = gate.load()
         guard state & 1 != 0, DispatchQueue.getSpecific(key: key) != nil else { return }
         let g = state >> 1
         if generation != g {
@@ -394,13 +419,13 @@ final class GoldgramEnergyWriterProbe: @unchecked Sendable {
     // the existing queue and may return nil if superseded. No sync or DB access.
     func snapshot(_ g: UInt64, reply: @escaping @Sendable ([UInt64]?, Bool) -> Void) {
         queue.async {
-            let state = self.gate.load(ordering: .acquiring)
+            let state = self.gate.load()
             guard g != 0, state == g << 1 else { reply(nil, false); return }
             // No writer work was observed: zero is meaningful only for these fixed probes.
             let result = self.generation == g ? self.values : Array(repeating: 0, count: Metric.allCases.count)
             let lost = self.generation == g && self.overflow
             self.values.removeAll(keepingCapacity: false); self.generation = 0; self.overflow = false
-            _ = self.gate.compareExchange(expected: state, desired: 0, ordering: .acquiringAndReleasing)
+            self.gate.clearIfEqual(state)
             reply(result, lost)
         }
     }
@@ -421,13 +446,13 @@ enum GoldgramHistoryStore {
         label: "goldgram.history.sqlite.setup",
         qos: .userInitiated
     )
-    #if canImport(Synchronization)
+    #if canImport(tgapiC) || canImport(Synchronization)
     @available(iOS 18.0, macOS 15.0, *)
     static let energyWriterProbe = GoldgramEnergyWriterProbe(queue: storageQueue)
     #endif
 
     static func energyRecord(_ metric: GoldgramEnergyWriterMetric, units: UInt64 = 1) {
-        #if canImport(Synchronization)
+        #if canImport(tgapiC) || canImport(Synchronization)
         if #available(iOS 18.0, macOS 15.0, *) { energyWriterProbe.record(metric, units: units) }
         #endif
     }
@@ -3613,7 +3638,7 @@ public typealias GoldgramEnergyWriterReplyV1 = @convention(c) (UInt64, UnsafePoi
 
 @_cdecl("goldgram_energy_writer_configure_v1")
 public func goldgramEnergyWriterConfigureV1(_ generation: UInt64, _ active: Int32) -> Int32 {
-    #if canImport(Synchronization)
+    #if canImport(tgapiC) || canImport(Synchronization)
     if #available(iOS 18.0, macOS 15.0, *), active == 0 || active == 1 {
         return GoldgramHistoryStore.energyWriterProbe.configure(generation, active: active == 1) ? 1 : 0
     }
@@ -3623,7 +3648,7 @@ public func goldgramEnergyWriterConfigureV1(_ generation: UInt64, _ active: Int3
 
 @_cdecl("goldgram_energy_writer_snapshot_v1")
 public func goldgramEnergyWriterSnapshotV1(_ generation: UInt64, _ reply: GoldgramEnergyWriterReplyV1?) -> Int32 {
-    #if canImport(Synchronization)
+    #if canImport(tgapiC) || canImport(Synchronization)
     if #available(iOS 18.0, macOS 15.0, *), generation != 0, let reply {
         GoldgramHistoryStore.energyWriterProbe.snapshot(generation) { values, overflow in
             guard let values else { reply(generation, nil, 0, 0); return }

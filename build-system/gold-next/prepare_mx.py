@@ -488,6 +488,19 @@ metadata_anchor = "NSData *decompressGzip(const void *input, size_t inputLen);"
 if header_source.count(metadata_anchor) != 1:
     raise SystemExit("Goldgram metadata C header anchor mismatch")
 metadata_header.write_text(header_source.replace(metadata_anchor, "NSData * _Null_unspecified decompressGzip(const void * _Null_unspecified input, size_t inputLen);\nvoid goldgramResolveNativeMetadata(NSDictionary * _Nonnull request, void (^ _Nonnull completion)(NSDictionary * _Nonnull response));"))
+# M16c: expose the legacy-SDK C11 gate through the existing tgapiC module.
+writer_gate_header = """
+// BEGIN GOLDGRAM_WRITER_GATE_HEADER
+typedef struct GGWriterAtomic GGWriterAtomic;
+GGWriterAtomic * _Nullable goldgram_writer_gate_create(void);
+void goldgram_writer_gate_destroy(GGWriterAtomic * _Nonnull gate);
+uint64_t goldgram_writer_gate_load(GGWriterAtomic * _Nonnull gate);
+void goldgram_writer_gate_store(GGWriterAtomic * _Nonnull gate, uint64_t value);
+void goldgram_writer_gate_clear_if_equal(GGWriterAtomic * _Nonnull gate, uint64_t expected);
+// END GOLDGRAM_WRITER_GATE_HEADER
+"""
+with metadata_header.open("a") as header:
+    header.write('\n#include <stdint.h>\n#ifdef __cplusplus\nextern "C" {\n#endif\n' + writer_gate_header + "\n#ifdef __cplusplus\n}\n#endif\n")
 print("Goldgram #80: native Postbox metadata bridge ready")
 
 grouping_source = pathlib.Path(__file__).with_name("GoldgramArchiveGrouping.swift")

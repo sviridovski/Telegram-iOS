@@ -676,7 +676,7 @@ private final class GoldgramAuthorSearchScreen: UITableViewController, UISearchB
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         // Do not keep searching after the author-search screen is closed.
-        if !handingOff && (isMovingFromParent || isBeingDismissed) {
+        if !handingOff && (isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true) {
             cancelSearch()
         }
     }

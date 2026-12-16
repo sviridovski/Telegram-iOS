@@ -64,7 +64,7 @@ import Foundation
         precondition(!(counters["unmeasured"] as! [String]).contains("postboxTransactionReason"))
         precondition((counters["unmeasured"] as! [String]).contains("postboxOtherSemanticReasons"))
         precondition(counters["partialCoverage"] as? Bool == true)
-        precondition(Set(counters.keys).isSubset(of: Set(["schema", "scenario", "mode", "build", "buildSHA", "activeNanos", "cpuSeconds", "ledger", "hadUnmeasuredPause", "expectedOwners", "owners", "registrationLoss", "partialCoverage", "boundaryIncludesAdmittedWork", "unmeasured", "mxWriterStatus", "mxWriter", "receivedOwners"])))
+        precondition(Set(counters.keys).isSubset(of: Set(["schema", "scenario", "mode", "build", "buildSHA", "activeNanos", "cpuSeconds", "ledger", "hadUnmeasuredPause", "expectedOwners", "owners", "registrationLoss", "partialCoverage", "boundaryIncludesAdmittedWork", "unmeasured", "mxWriterStatus", "mxWriterFailureStage", "mxWriter", "receivedOwners"])))
         precondition(s.summary!.count <= 256 * 1024)
         let expectedSHA = ggEnergyValidatedBuildSHA(Bundle.main.object(forInfoDictionaryKey: "GoldgramBuildSHA"))
         precondition(counters["buildSHA"] as? String == expectedSHA)

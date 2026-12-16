@@ -399,23 +399,13 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
             return (state, filterId)
         })
         
-        let enablePreload = context.sharedContext.accountManager.sharedData(keys: Set([ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings]))
-        |> map { sharedData -> Bool in
-            var automaticMediaDownloadSettings: MediaAutoDownloadSettings
-            if let value = sharedData.entries[ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings]?.get(MediaAutoDownloadSettings.self) {
-                automaticMediaDownloadSettings = value
-            } else {
-                automaticMediaDownloadSettings = MediaAutoDownloadSettings.defaultSettings
-            }
-            return automaticMediaDownloadSettings.energyUsageSettings.autodownloadInBackground
-        }
-        |> distinctUntilChanged
-        
         if self.controlsHistoryPreload, case .chatList(groupId: .root) = self.location {
+            // Reuse the shared effective power policy, including automatic
+            // threshold changes. No second battery observer or raw gate.
             self.context.account.viewTracker.chatListPreloadItems.set(combineLatest(queue: .mainQueue(),
                 context.sharedContext.enablePreloads.get(),
                 itemNode.listNode.preloadItems.get(),
-                enablePreload
+                context.sharedContext.goldgramEffectiveHistoryPreload
             )
             |> map { enablePreloads, preloadItems, enablePreload -> Set<ChatHistoryPreloadItem> in
                 if !enablePreloads || !enablePreload {

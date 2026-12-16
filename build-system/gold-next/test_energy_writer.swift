@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 @main struct WriterFixture {
     static func main() {
@@ -41,6 +40,20 @@ import Synchronization
         p.snapshot(4) { values, _ in precondition(values?[GoldgramEnergyWriterProbe.Metric.rollbackOK.rawValue] == 1); done.signal() }
         precondition(done.wait(timeout: .now()+2) == .success)
         precondition(!p.configure(0, active: true) && !p.configure(.max, active: true))
+        let otherQueue = DispatchQueue(label: "fixture.other")
+        let other = GoldgramEnergyWriterProbe(queue: otherQueue)
+        for g in 5...104 {
+            let generation = UInt64(g)
+            precondition(p.configure(generation, active: true))
+            otherQueue.sync { other.record(.commitOK, units: 999) }
+            q.sync { p.record(.commitOK) }
+            precondition(p.configure(generation, active: false))
+            p.snapshot(generation) { values, _ in precondition(values?[2] == 1); done.signal() }
+            precondition(done.wait(timeout: .now()+2) == .success)
+        }
+        precondition(other.configure(105, active: true)); precondition(other.configure(105, active: false))
+        other.snapshot(105) { values, overflow in precondition(values?.allSatisfy{$0 == 0} == true && !overflow); done.signal() }
+        precondition(done.wait(timeout: .now()+2) == .success)
         print("EN-04 writer fixture PASS: off/wrong queue/pause, exact units, saturation, zero observed, stale generation")
     }
 }

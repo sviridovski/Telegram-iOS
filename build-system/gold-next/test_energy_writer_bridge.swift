@@ -7,8 +7,9 @@ private final class FakeWriter: GGEnergyWriterSource {
     var cancelled: [UInt64] = []
     var accept = true
     var acceptConfigure = true
+    var rejectCall: Int?
     func configure(_ generation: UInt64, active: Bool) -> Bool {
-        configurations.append((generation, active)); return !active || acceptConfigure
+        configurations.append((generation, active)); return configurations.count != rejectCall && (!active || acceptConfigure)
     }
     func snapshot(_ generation: UInt64, reply: @escaping (GGEnergyWriterSnapshot?) -> Void) -> Bool {
         if !accept { return false }
@@ -53,7 +54,7 @@ private final class FakeWriter: GGEnergyWriterSource {
         precondition(s.discard()); w.replies[2].1(value(999)); precondition(s.state == .idle && s.summary == nil)
         w.accept = false
         precondition(s.begin(scenario: .list, mode: .counters, thermal: 0)); precondition(s.stop(completion: {}))
-        let invalid = try report(); precondition(invalid["mxWriterStatus"] as? String == "invalid")
+        let invalid = try report(); precondition(invalid["mxWriterStatus"] as? String == "invalid" && invalid["mxWriterFailureStage"] as? String == "snapshotRequest")
         w.accept = true
         var jobs: [() -> Void] = []
         let owner = GGEnergyRuntimeOwner(coordinator: c, kind: .postbox, enqueue: { jobs.append($0) })
@@ -71,13 +72,30 @@ private final class FakeWriter: GGEnergyWriterSource {
         precondition(rejected.begin(scenario: .list, mode: .counters, thermal: 0))
         precondition(rejected.stop(completion: {}))
         let rejectedReport = try JSONSerialization.jsonObject(with: rejected.summary!) as! [String: Any]
-        precondition(rejectedReport["mxWriterStatus"] as? String == "invalid" && rejectedReport["mxWriter"] == nil)
+        precondition(rejectedReport["mxWriterStatus"] as? String == "invalid" && rejectedReport["mxWriter"] == nil && rejectedReport["mxWriterFailureStage"] as? String == "configureStart")
         precondition(rejectedWriter.replies.isEmpty && rejectedWriter.configurations.map { $0.1 } == [true,false])
         let absent = GGEnergySession(coordinator: GGEnergyCoordinator(), clock: { 100 }, cpu: { 1 })
         precondition(absent.begin(scenario: .list, mode: .counters, thermal: 0))
         precondition(absent.stop(completion: {}))
         let absentReport = try JSONSerialization.jsonObject(with: absent.summary!) as! [String: Any]
         precondition(absentReport["mxWriterStatus"] as? String == "unavailable" && absentReport["mxWriter"] == nil)
+        for (stage, rejectedCall, switchApp) in [("configurePause", 2, true), ("configureResume", 3, true), ("configureStop", 2, false)] {
+            let failingWriter = FakeWriter()
+            failingWriter.rejectCall = rejectedCall
+            let session = GGEnergySession(coordinator: GGEnergyCoordinator(), clock: { 100 }, cpu: { 1 }, writerFactory: { failingWriter })
+            precondition(session.begin(scenario: .list, mode: .counters, thermal: 0))
+            if switchApp { session.pause(); session.resume(thermal: 0) }
+            precondition(session.stop(completion: {}))
+            let result = try JSONSerialization.jsonObject(with: session.summary!) as! [String: Any]
+            precondition(result["mxWriterStatus"] as? String == "invalid" && result["mxWriterFailureStage"] as? String == stage)
+        }
+        let malformedWriter = FakeWriter()
+        let malformed = GGEnergySession(coordinator: GGEnergyCoordinator(), clock: { 100 }, cpu: { 1 }, writerFactory: { malformedWriter })
+        precondition(malformed.begin(scenario: .list, mode: .counters, thermal: 0))
+        precondition(malformed.stop(completion: {})); malformedWriter.replies[0].1(nil)
+        let badPayload = try JSONSerialization.jsonObject(with: malformed.summary!) as! [String: Any]
+        precondition(badPayload["mxWriterStatus"] as? String == "invalid" && badPayload["mxWriterFailureStage"] as? String == "snapshotPayload")
+        precondition(first["mxWriterFailureStage"] == nil && base["mxWriterFailureStage"] == nil && partial["mxWriterFailureStage"] == nil)
         print("EN-04 writer join PASS: exact schema, baseline no resolve, pause/resume, both sources, missing/late/cancel/partial, invalid, configure rejection distinguished")
     }
 }

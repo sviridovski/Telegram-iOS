@@ -47,6 +47,7 @@ public final class GGEnergySession {
     private var ticket: UInt64 = 0
     private let surfaceTracker = GGEnergySurfaceTracker()
     private enum WriterStatus: String, Encodable { case baseline, unavailable, pending, observed, invalid, delayed }
+    private enum WriterFailureStage: String, Encodable { case configureStart, configurePause, configureResume, configureStop, snapshotRequest, snapshotPayload }
     private final class Collection {
         let active: Active
         let ticket: UInt64
@@ -54,9 +55,11 @@ public final class GGEnergySession {
         var native: GGEnergyCoordinator.Report?
         var nativeReady = false
         var writerStatus: WriterStatus
+        var writerFailureStage: WriterFailureStage?
         var writerSnapshot: GGEnergyWriterSnapshot?
         init(_ active: Active, ticket: UInt64, completion: @escaping () -> Void) {
             self.active = active; self.ticket = ticket; self.completion = completion
+            writerFailureStage = active.writerFailureStage
             writerStatus = active.mode == .baseline ? .baseline : (!active.writerHealthy ? .invalid : (active.writer == nil ? .unavailable : .pending))
         }
     }
@@ -77,6 +80,7 @@ public final class GGEnergySession {
         var writer: GGEnergyWriterSource?
         var generation: UInt64 = 0
         var writerHealthy = true
+        var writerFailureStage: WriterFailureStage?
         mutating func endForeground(now: UInt64, cpu: Double?) {
             guard let start = foregroundStart else { return }
             foregroundStart = nil
@@ -111,6 +115,7 @@ public final class GGEnergySession {
         let boundaryIncludesAdmittedWork = true
         let unmeasured: [String]
         let mxWriterStatus: WriterStatus
+        let mxWriterFailureStage: WriterFailureStage?
         let mxWriter: GGEnergyWriterSnapshot?
         let receivedOwners: Int
     }
@@ -130,7 +135,7 @@ public final class GGEnergySession {
         value.generation = g
         if g != 0, let source = writerFactory() {
             if source.configure(g, active: true) { value.writer = source }
-            else { value.writerHealthy = false; _ = source.configure(0, active: false) }
+            else { value.writerHealthy = false; value.writerFailureStage = .configureStart; _ = source.configure(0, active: false) }
         }
         let now = clock()
         value.thermal = GGEnergyThermal(rawValue: thermal) ?? .unknown
@@ -168,6 +173,7 @@ public final class GGEnergySession {
         guard state == .running, var a = active else { return }
         if a.mode != .baseline { coordinator.setPaused(true) }
         if let source = a.writer, !source.configure(a.generation, active: false) {
+            if a.writerFailureStage == nil { a.writerFailureStage = .configurePause }
             a.writerHealthy = false; _ = source.configure(0, active: false)
         }
         let now = clock(); a.endForeground(now: now, cpu: cpu()); a.hadPause = true
@@ -182,6 +188,7 @@ public final class GGEnergySession {
         a.thermal = GGEnergyThermal(rawValue: thermal) ?? .unknown
         a.ledger.transition(surface: .unknown, activity: .foreground, thermal: a.thermal, now: now)
         if let source = a.writer, a.writerHealthy, !source.configure(a.generation, active: true) {
+            if a.writerFailureStage == nil { a.writerFailureStage = .configureResume }
             a.writerHealthy = false; _ = source.configure(0, active: false)
         }
         active = a; state = .running
@@ -210,11 +217,13 @@ public final class GGEnergySession {
             if !source.configure(a.generation, active: false) || !a.writerHealthy {
                 _ = source.configure(0, active: false)
                 p.writerStatus = .invalid
+                if p.writerFailureStage == nil { p.writerFailureStage = .configureStop }
             } else if !source.snapshot(a.generation, reply: { [weak self] value in
                 guard let self, let p = self.collection, p.ticket == t, p.writerStatus == .pending else { return }
                 p.writerSnapshot = value; p.writerStatus = value == nil ? .invalid : .observed
+                if value == nil { p.writerFailureStage = .snapshotPayload }
                 self.finishIfReady(t)
-            }) { p.writerStatus = .invalid; source.cancel(a.generation) }
+            }) { p.writerStatus = .invalid; p.writerFailureStage = .snapshotRequest; source.cancel(a.generation) }
         }
         finishIfReady(t)
         return true
@@ -232,10 +241,10 @@ public final class GGEnergySession {
     private func finishIfReady(_ t: UInt64) {
         guard let p = collection, p.ticket == t, p.nativeReady, p.writerStatus != .pending else { return }
         collection = nil; surfaceTracker.reset()
-        finish(p.active, report: p.native, writerStatus: p.writerStatus, writerSnapshot: p.writerSnapshot, ticket: t)
+        finish(p.active, report: p.native, writerStatus: p.writerStatus, writerFailureStage: p.writerFailureStage, writerSnapshot: p.writerSnapshot, ticket: t)
         p.completion()
     }
-    private func finish(_ a: Active, report: GGEnergyCoordinator.Report?, writerStatus: WriterStatus, writerSnapshot: GGEnergyWriterSnapshot?, ticket t: UInt64) {
+    private func finish(_ a: Active, report: GGEnergyCoordinator.Report?, writerStatus: WriterStatus, writerFailureStage: WriterFailureStage?, writerSnapshot: GGEnergyWriterSnapshot?, ticket t: UInt64) {
         guard ticket == t else { return }
         let covered: [GGEnergyMetric] = [.preprocess, .captureAllowed, .snapshotNew, .snapshotEqual, .snapshotChanged,
             .serializedBytes, .event0, .event1, .event2, .pending, .postboxTransaction, .postboxUpdate, .postboxSkip,
@@ -287,7 +296,7 @@ public final class GGEnergySession {
             expectedOwners: report?.expectedOwners ?? 0, owners: owners,
             registrationLoss: report?.registrationLoss ?? false,
             unmeasured: (writerStatus == .observed ? [] : ["mxWriter"]) + missing + (buildSHA == nil ? ["buildSHA"] : []),
-            mxWriterStatus: writerStatus, mxWriter: writerSnapshot, receivedOwners: owners.count)
+            mxWriterStatus: writerStatus, mxWriterFailureStage: writerFailureStage, mxWriter: writerSnapshot, receivedOwners: owners.count)
         summary = ggEnergyEncodeSummary(value)
         active = nil; state = .ready
     }

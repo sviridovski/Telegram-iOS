@@ -1820,6 +1820,7 @@ public protocol SharedAccountContext: AnyObject {
     var immediateHasOngoingCall: Bool { get }
     
     var enablePreloads: Promise<Bool> { get }
+    var goldgramEffectiveHistoryPreload: Signal<Bool, NoError> { get }
     var hasPreloadBlockingContent: Promise<Bool> { get }
     
     var deviceContactPhoneNumbers: Promise<Set<String>> { get }
@@ -2329,6 +2330,14 @@ public protocol WalletCollectibleStickerHost: AnyObject {
 }
 
 public extension SharedAccountContext {
+    // Preserve the prior raw-settings path for alternate/mock contexts.
+    // The main app implementation publishes its existing effective policy.
+    var goldgramEffectiveHistoryPreload: Signal<Bool, NoError> {
+        return self.automaticMediaDownloadSettings
+        |> map { $0.energyUsageSettings.autodownloadInBackground }
+        |> distinctUntilChanged
+    }
+
     func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?) -> ViewController {
         return self.makePremiumGiftController(context: context, source: source, completion: completion, withdraw: nil)
     }

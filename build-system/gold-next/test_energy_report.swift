@@ -29,7 +29,7 @@ import Foundation
             let data = s.summary!
             precondition(data.count <= 256 * 1024)
             let result = try JSONSerialization.jsonObject(with: data) as! [String: Any]
-            precondition(Set(result.keys).isSubset(of: ["schema", "scenario", "mode", "build", "buildSHA", "activeNanos", "cpuSeconds", "ledger", "hadUnmeasuredPause", "expectedOwners", "owners", "registrationLoss", "partialCoverage", "boundaryIncludesAdmittedWork", "unmeasured", "mxWriterStatus", "mxWriter", "receivedOwners"]))
+            precondition(Set(result.keys).isSubset(of: ["schema", "scenario", "mode", "build", "buildSHA", "activeNanos", "cpuSeconds", "ledger", "hadUnmeasuredPause", "expectedOwners", "owners", "registrationLoss", "partialCoverage", "boundaryIncludesAdmittedWork", "unmeasured", "mxWriterStatus", "mxWriterFailureStage", "mxWriter", "receivedOwners"]))
             let ledger = result["ledger"] as! [String: Any]
             precondition(Set(ledger.keys) == ["segments", "omitted", "omittedNanos", "incomplete"])
             for segment in ledger["segments"] as! [[String: Any]] {
