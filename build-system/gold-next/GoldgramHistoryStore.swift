@@ -3953,18 +3953,31 @@ private enum GoldgramPhone8Bridge {
                 // #218: replay older #217 pending receipts without rewinding
                 // the already committed Live cursors. Existing account,
                 // original-evidence and chronology checks remain in force.
+                // Rotate by stable rowid so permanently held edits cannot starve
+                // later receipts. This local bookmark never acknowledges a packet.
+                let pendingKey = "GoldgramPendingReplayV1.\(accountId)"
+                let bookmark = (UserDefaults.standard.object(forKey: pendingKey) as? NSNumber)?.int64Value ?? Int64.max
                 let pendingSQL = """
-                SELECT payload FROM bridge_merge_receipts_v2
-                WHERE status='pending' AND payload IS NOT NULL
-                ORDER BY updated_at,event_key LIMIT 20;
+                SELECT payload,rowid FROM bridge_merge_receipts_v2
+                WHERE status='pending' AND payload IS NOT NULL AND rowid < ?
+                ORDER BY rowid DESC LIMIT 20;
                 """
                 var pendingPtr: OpaquePointer?
                 let pendingRC = sqlite3_prepare_v2(db, pendingSQL, -1, &pendingPtr, nil)
                 if pendingRC == SQLITE_OK, let pendingStmt = pendingPtr {
+                    guard sqlite3_bind_int64(pendingStmt, 1, bookmark) == SQLITE_OK else {
+                        sqlite3_finalize(pendingStmt)
+                        finish(["error": 1])
+                        return
+                    }
+                    var lastPending: Int64 = 0
+                    var pendingCount = 0
                     var pendingStep: Int32 = SQLITE_DONE
                     while true {
                         pendingStep = sqlite3_step(pendingStmt)
                         if pendingStep != SQLITE_ROW { break }
+                        lastPending = sqlite3_column_int64(pendingStmt, 1)
+                        pendingCount += 1
                         guard let raw = sqlite3_column_text(pendingStmt, 0) else { continue }
                         let payload = Data(bytes: raw,
                             count: Int(sqlite3_column_bytes(pendingStmt, 0)))
@@ -3976,6 +3989,10 @@ private enum GoldgramPhone8Bridge {
                     }
                     sqlite3_finalize(pendingStmt)
                     guard pendingStep == SQLITE_DONE else { finish(["error": 1]); return }
+                    let nextBookmark = pendingCount == 20 ? lastPending : Int64.max
+                    if nextBookmark != bookmark {
+                        UserDefaults.standard.set(nextBookmark, forKey: pendingKey)
+                    }
                 } else {
                     if let pendingPtr { sqlite3_finalize(pendingPtr) }
                     if !String(cString: sqlite3_errmsg(db)).contains("no such table") {
@@ -4087,6 +4104,148 @@ private enum GoldgramPhone8Bridge {
             ? nil : sqlite3_column_int64(stmt, 0)
     }
 
+
+    // P0: a first native observation can be an edit at index zero. Only prepend
+    // an independently recorded Bridge baseline to a contiguous, strictly timed
+    // edit chain. Caller owns the writer transaction. Never overwrite an edit.
+    static func prependBridgeBaseline(db: OpaquePointer, scope: [Int64]) throws -> Bool {
+        guard scope.count == 3 else { return false }
+        let sql = """
+        SELECT r.version_index,r.server_edit_at,r.revision_provenance,
+               e.captured_at,r.content=m.original_text,length(CAST(r.content AS BLOB)),
+               length(CAST(m.original_text AS BLOB))
+        FROM messages m JOIN original_capture_evidence e USING(peer_kind,peer_id,message_id)
+        JOIN revisions r USING(peer_kind,peer_id,message_id)
+        WHERE m.peer_kind=?1 AND m.peer_id=?2 AND m.message_id=?3
+          AND m.is_deleted=0 AND m.original_observed=1 AND m.original_text IS NOT NULL
+          AND length(trim(m.original_text))>0 AND e.source='iphone8_telethon_initial_v1'
+          AND e.captured_at>0 AND EXISTS (
+            SELECT 1 FROM events v WHERE v.peer_kind=?1 AND v.peer_id=?2
+              AND v.message_id=?3 AND v.event_kind=1)
+          AND NOT EXISTS (
+            SELECT 1 FROM bridge_chronology_holds_v1 h
+            WHERE h.peer_kind=?1 AND h.peer_id=?2 AND h.message_id=?3)
+        ORDER BY r.version_index LIMIT 250;
+        """
+        var pointer: OpaquePointer?
+        let rc = sqlite3_prepare_v2(db, sql, -1, &pointer, nil)
+        guard rc == SQLITE_OK, let stmt = pointer else {
+            if let pointer { sqlite3_finalize(pointer) }
+            throw GoldgramHistoryStore.StorageError.sqlite(rc)
+        }
+        var count: Int64 = 0
+        var last: Int64 = 0
+        var bytes: Int64 = 0
+        do {
+            defer { sqlite3_finalize(stmt) }
+            for (i, value) in scope.enumerated() {
+                let bound = sqlite3_bind_int64(stmt, Int32(i + 1), value)
+                guard bound == SQLITE_OK else { throw GoldgramHistoryStore.StorageError.sqlite(bound) }
+            }
+            while true {
+                let step = sqlite3_step(stmt)
+                if step == SQLITE_DONE { break }
+                guard step == SQLITE_ROW else { throw GoldgramHistoryStore.StorageError.sqlite(step) }
+                let time = sqlite3_column_int64(stmt, 1)
+                let size = sqlite3_column_int64(stmt, 5)
+                guard count < 249, sqlite3_column_int64(stmt, 0) == count,
+                      sqlite3_column_type(stmt, 1) == SQLITE_INTEGER,
+                      sqlite3_column_int(stmt, 2) == 3, time > last,
+                      time > sqlite3_column_int64(stmt, 3), size <= 65536 else { return false }
+                if count == 0 {
+                    let originalSize = sqlite3_column_int64(stmt, 6)
+                    guard sqlite3_column_int(stmt, 4) == 0, originalSize <= 65536 else { return false }
+                    bytes = 2 * originalSize
+                }
+                bytes += size
+                guard bytes <= 300000 else { return false }
+                count += 1
+                last = time
+            }
+        }
+        guard count > 0 else { return false }
+        for index in stride(from: count - 1, through: Int64(0), by: -1) {
+            try GoldgramHistoryStore.archiveSQL("""
+                UPDATE revisions SET version_index=version_index+1
+                WHERE peer_kind=?1 AND peer_id=?2 AND message_id=?3 AND version_index=?4;
+                """, db: db, ints: scope + [index])
+            guard sqlite3_changes(db) == 1 else { throw GoldgramHistoryStore.StorageError.sqlite(SQLITE_CONSTRAINT) }
+        }
+        try GoldgramHistoryStore.archiveSQL("""
+            INSERT INTO revisions(peer_kind,peer_id,message_id,version_index,observed_at,revision_provenance,content)
+            SELECT m.peer_kind,m.peer_id,m.message_id,0,e.captured_at,1,m.original_text
+            FROM messages m JOIN original_capture_evidence e USING(peer_kind,peer_id,message_id)
+            WHERE m.peer_kind=?1 AND m.peer_id=?2 AND m.message_id=?3;
+            """, db: db, ints: scope)
+        guard sqlite3_changes(db) == 1 else { throw GoldgramHistoryStore.StorageError.sqlite(SQLITE_CONSTRAINT) }
+        return true
+    }
+
+    // One descending pass per account on the existing sweep. Only examine a
+    // bounded evidence page. A crash before checkpointing safely repeats it.
+    static func repairBridgePage(db: OpaquePointer, accountId: Int64) throws {
+        let key = "GoldgramLateBaselineV1.\(accountId)"
+        let defaults = UserDefaults.standard
+        let cursor = (defaults.object(forKey: key) as? NSNumber)?.int64Value ?? Int64.max
+        guard cursor > 0 else { return }
+        let sql = """
+        SELECT e.rowid,e.peer_kind,e.peer_id,e.message_id,
+               CASE WHEN e.source='iphone8_telethon_initial_v1' THEN EXISTS(
+                   SELECT 1 FROM revisions r WHERE r.peer_kind=e.peer_kind AND r.peer_id=e.peer_id
+                   AND r.message_id=e.message_id AND r.version_index=0
+                   AND r.revision_provenance=3 AND r.server_edit_at>e.captured_at)
+               ELSE 0 END
+        FROM original_capture_evidence e WHERE e.rowid<? ORDER BY e.rowid DESC LIMIT 128;
+        """
+        var pointer: OpaquePointer?
+        let rc = sqlite3_prepare_v2(db, sql, -1, &pointer, nil)
+        guard rc == SQLITE_OK, let stmt = pointer else {
+            if let pointer { sqlite3_finalize(pointer) }
+            throw GoldgramHistoryStore.StorageError.sqlite(rc)
+        }
+        var next: Int64 = 0
+        var candidates: [[Int64]] = []
+        do {
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_bind_int64(stmt, 1, cursor) == SQLITE_OK else {
+                throw GoldgramHistoryStore.StorageError.sqlite(SQLITE_ERROR)
+            }
+            while true {
+                let step = sqlite3_step(stmt)
+                if step == SQLITE_DONE { break }
+                guard step == SQLITE_ROW else { throw GoldgramHistoryStore.StorageError.sqlite(step) }
+                next = sqlite3_column_int64(stmt, 0)
+                if sqlite3_column_int(stmt, 4) != 0 {
+                    candidates.append([sqlite3_column_int64(stmt, 1), sqlite3_column_int64(stmt, 2), sqlite3_column_int64(stmt, 3)])
+                    if candidates.count == 4 { break }
+                }
+            }
+        }
+        if !candidates.isEmpty {
+            var changed: [[String: Int64]] = []
+            try GoldgramHistoryStore.archiveSQL("BEGIN IMMEDIATE;", db: db, ints: [])
+            do {
+                for scope in candidates {
+                    if try prependBridgeBaseline(db: db, scope: scope) {
+                        changed.append(["peerKind": scope[0], "peerId": scope[1], "messageId": scope[2]])
+                    }
+                }
+                try GoldgramHistoryStore.archiveSQL("COMMIT;", db: db, ints: [])
+            } catch {
+                try? GoldgramHistoryStore.archiveSQL("ROLLBACK;", db: db, ints: [])
+                throw error
+            }
+            if !changed.isEmpty {
+                let scopes = changed
+                DispatchQueue.main.async {
+                    guard GoldgramArchiveReader.activeAccountId()?.int64Value == accountId else { return }
+                    NotificationCenter.default.post(name: Notification.Name("GoldgramArchiveChanged"),
+                        object: NSNumber(value: accountId), userInfo: ["inlineScopes": scopes])
+                }
+            }
+        }
+        defaults.set(next, forKey: key)
+    }
 
     // #218: restore an older, timestamped Bridge edit BEFORE an already
     // stored newer native edit. Ambiguous chronology must remain pending.
@@ -4731,21 +4890,6 @@ private enum GoldgramPhone8Bridge {
                             counts["pending", default: 0] += 1
                             continue
                         }
-                        // #218: native Swiftgram may already know the final edit.
-                        // Backfill only with a verified original and strict
-                        // source/server chronology; no guesswork for ambiguous edits.
-                        if !latestAlreadySeen && !canAppend &&
-                            knownOriginal == original, let sourceTime = edited,
-                            let recovered = try restoreEarlierBridgeRevision(
-                                db: db, scope: scope, original: original,
-                                latest: latest, edited: sourceTime, observed: observed,
-                                key: key) {
-                            try mergeTrustedBridgeMetadata(row, db: db, scope: scope,
-                                                           now: now, parse: parse)
-                            counts[recovered, default: 0] += 1
-                            if recovered == "edits" { markChanged(scope) }
-                            continue
-                        }
                         let firstOriginal = knownOriginal == nil
                         try GoldgramHistoryStore.archiveSQL(
                             "INSERT OR IGNORE INTO dialogs(peer_kind,peer_id) VALUES(?,?);",
@@ -4765,6 +4909,29 @@ private enum GoldgramPhone8Bridge {
                                 enqueueState: "unknown", commitState: "unknown")
                             counts["imported", default: 0] += 1
                             markChanged(scope)
+                        }
+                        // Include an original first received in this same transaction.
+                        // A failed chronology check leaves the chain untouched.
+                        var repairedBaseline = false
+                        if format == "goldgram_bridge_v2", previous != nil,
+                           firstOriginal || receipt == "pending" || previous?.index == 0,
+                           try prependBridgeBaseline(db: db, scope: scope) {
+                            repairedBaseline = true
+                            markChanged(scope)
+                        }
+                        // #218: native Swiftgram may already know the final edit.
+                        // Backfill only with a verified original and strict
+                        // source/server chronology; no guesswork for ambiguous edits.
+                        if !latestAlreadySeen && !canAppend,
+                            knownOriginal == original || repairedBaseline,
+                            let sourceTime = edited,
+                            let recovered = try restoreEarlierBridgeRevision(
+                                db: db, scope: scope, original: original,
+                                latest: latest, edited: sourceTime, observed: observed,
+                                key: key) {
+                            counts[recovered, default: 0] += 1
+                            markChanged(scope)
+                            continue
                         }
                         // A pre-edit original is independently useful even when
                         // the remote latest edit cannot be safely ordered against
@@ -4987,6 +5154,12 @@ extension GoldgramHistoryStore {
                   UserDefaults.standard.bool(forKey: "GoldgramSQLiteCaptureEnabled"),
                   archiveIsOpen,
                   let db = try? archiveConnection(for: accountId) else { return }
+            do {
+                try GoldgramPhone8Bridge.repairBridgePage(db: db, accountId: accountId)
+            } catch {
+                // Leave the page cursor unchanged so the next sweep can retry.
+                return
+            }
             let key = "GoldgramInlineBackfillRowidV1.\(accountId)"
             let cursor = (UserDefaults.standard.object(forKey: key) as? NSNumber)?.int64Value
                 ?? Int64.max
@@ -6044,6 +6217,13 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
                     if (!advanced && rows.isEmpty) || sweepNow - self.lastInlineSweep >= 30 {
                         self.lastInlineSweep = sweepNow
                         GoldgramHistoryStore.notifyPreviouslyImportedInline(accountId: account)
+                        // Empty responses already replay before commitCursor. During
+                        // sustained traffic give deferred work a bounded turn too.
+                        if !rows.isEmpty {
+                            GoldgramHistoryStore.replayPhone8Unknown(accountId: account) { _ in
+                                // This local pass must never own network cursor progress.
+                            }
+                        }
                     }
                     let changes = (result["edits"] ?? 0) + (result["deletions"] ?? 0)
                     let imported = result["imported"] ?? 0
