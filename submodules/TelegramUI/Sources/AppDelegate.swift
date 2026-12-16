@@ -105,6 +105,27 @@ private struct GoldgramForegroundMaintenanceGate<Account: Equatable> {
 }
 // END GOLDGRAM_FOREGROUND_MAINTENANCE_GATE
 
+// BEGIN GOLDGRAM_CACHE_CLEANUP_COMPLETION_GATE
+private final class GoldgramCacheCleanupCompletionGate {
+    private let lock = NSLock()
+    private var finished = false
+
+    func isOpen() -> Bool {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return !self.finished
+    }
+
+    func claim() -> Bool {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        guard !self.finished else { return false }
+        self.finished = true
+        return true
+    }
+}
+// END GOLDGRAM_CACHE_CLEANUP_COMPLETION_GATE
+
 // BEGIN GOLDGRAM_BADGE_SUBSCRIPTION_STATE
 private struct GoldgramBadgeSubscriptionState {
     private(set) var isRunning = false
@@ -2323,15 +2344,23 @@ private final class GoldgramBackgroundLocationLab: NSObject, CLLocationManagerDe
             BGTaskScheduler.shared.register(forTaskWithIdentifier: cleanupTaskId, using: DispatchQueue.main) { task in
                 Logger.shared.log("App \(self.episodeId)", "Executing cleanup task")
                 
-                let disposable = self.runCacheReindexTasks(lowImpact: true, completion: {
-                    Logger.shared.log("App \(self.episodeId)", "Completed cleanup task")
-                    
-                    task.setTaskCompleted(success: true)
-                })
-                
+                let gate = GoldgramCacheCleanupCompletionGate()
+                let work = MetaDisposable()
+                // Install expiration before subscribing: a synchronous finish or
+                // expiration must not leave a second completion or live lookup.
                 task.expirationHandler = {
-                    disposable.dispose()
+                    guard gate.claim() else { return }
+                    work.dispose()
+                    task.expirationHandler = nil
                     task.setTaskCompleted(success: false)
+                }
+                if gate.isOpen() {
+                    work.set(self.runCacheReindexTasks(lowImpact: true, shouldContinue: { gate.isOpen() }, completion: {
+                        guard gate.claim() else { return }
+                        task.expirationHandler = nil
+                        Logger.shared.log("App \(self.episodeId)", "Completed cleanup task")
+                        task.setTaskCompleted(success: true)
+                    }))
                 }
             }
             
@@ -2676,28 +2705,27 @@ private final class GoldgramBackgroundLocationLab: NSObject, CLLocationManagerDe
         }
     }
     
-    private func runCacheReindexTasks(lowImpact: Bool, completion: @escaping () -> Void) -> Disposable {
-        let disposable = MetaDisposable()
-        
-        let _ = (self.sharedContextPromise.get()
+    private func runCacheReindexTasks(lowImpact: Bool, shouldContinue: @escaping () -> Bool = { true }, completion: @escaping () -> Void) -> Disposable {
+        // One cancellable chain owns both context lookups and the sequential
+        // cache tasks. Keep the existing account order and cleanup policy.
+        return (self.sharedContextPromise.get()
         |> take(1)
-        |> deliverOnMainQueue).start(next: { sharedApplicationContext in
-            let _ = (sharedApplicationContext.sharedContext.activeAccountContexts
+        |> deliverOnMainQueue
+        |> mapToSignal { sharedApplicationContext -> Signal<Never, NoError> in
+            guard shouldContinue() else { return .complete() }
+            return (sharedApplicationContext.sharedContext.activeAccountContexts
             |> take(1)
-            |> deliverOnMainQueue).start(next: { activeAccounts in
+            |> deliverOnMainQueue
+            |> mapToSignal { activeAccounts -> Signal<Never, NoError> in
+                guard shouldContinue() else { return .complete() }
                 var signals: Signal<Never, NoError> = .complete()
-                
                 for (_, context, _) in activeAccounts.accounts {
                     signals = signals |> then(context.account.cleanupTasks(lowImpact: lowImpact))
                 }
-                
-                disposable.set(signals.start(completed: {
-                    completion()
-                }))
+                return signals
             })
-        })
-        
-        return disposable
+        }
+        |> deliverOnMainQueue).start(completed: completion)
     }
 
     private func resetBadge() {
