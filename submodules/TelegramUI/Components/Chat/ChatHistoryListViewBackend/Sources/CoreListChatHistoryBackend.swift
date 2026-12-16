@@ -70,6 +70,14 @@ private func goldgramForEachNeighborPair<Descriptor>(
 }
 // END GOLDGRAM_NEIGHBOR_PREPARATION
 
+// BEGIN GOLDGRAM_ARRIVAL_INDICES
+private func goldgramArrivalIndicesMatch<Insert>(deletedDescending: [Int], insertedAscending: [Insert], previousCount: Int, index: (Insert) -> Int) -> Bool {
+    guard !insertedAscending.isEmpty, deletedDescending.count <= previousCount else { return false }
+    return deletedDescending.enumerated().allSatisfy { $0.element == previousCount - 1 - $0.offset }
+        && insertedAscending.enumerated().allSatisfy { index($0.element) == $0.offset }
+}
+// END GOLDGRAM_ARRIVAL_INDICES
+
 // Shared by the chat's diamonds; their existing animation clocks advance this spring on demand.
 // All inputs are user-scroll deltas in screen coordinates, with downward content movement positive.
 private final class CoreListChatScrollMotion {
@@ -1085,17 +1093,19 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // Read before the mutation below rewrites `self.entries`. `deleteIndices` are indices into the
         // OLD array, so `arrivingBlockStableIds` cannot say where they fall without it.
         let previousEntryCount = self.entries.count
+        let sortedDeleteIndices = deleteIndices.map { $0.index }.sorted(by: >)
+        let sortedInsertItems = insertIndicesAndItems.sorted { $0.index < $1.index }
         var resolvedResize: (index: Int, anchor: ListViewItemResizeAnchor)?
         if structurallyChanged {
             var updated = self.entries
             // Deletes: apply in descending index order so earlier removals don't shift later ones.
-            for index in deleteIndices.map({ $0.index }).sorted(by: >) {
+            for index in sortedDeleteIndices {
                 if index >= 0 && index < updated.count {
                     updated.remove(at: index)
                 }
             }
             // Inserts: apply in ascending index order; each carries its final index in the new array.
-            for insert in insertIndicesAndItems.sorted(by: { $0.index < $1.index }) {
+            for insert in sortedInsertItems {
                 let stableVersion = self.nextStableVersion
                 self.nextStableVersion += 1
                 let entry = CoreListEntryItem(stableId: insert.stableId, stableVersion: stableVersion, listItem: insert.item, backend: self, leftInset: self.currentInsets.left, rightInset: self.currentInsets.right)
@@ -1386,7 +1396,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // `capturePresentedPositionOffsets()` at the next pass, and a second message landing mid-slide
         // would resume against a displacement the model never issued.
         if let arrivingStableIds = self.arrivingBlockStableIds(
-            deleteIndices: deleteIndices,
+            deletedDescending: sortedDeleteIndices,
+            insertedAscending: sortedInsertItems,
             insertIndicesAndItems: insertIndicesAndItems,
             previousEntryCount: previousEntryCount,
             options: options
@@ -1445,7 +1456,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     /// already carrying the bubble out of the input field, and it is the same flag that suppresses
     /// `animatesInsertions` a few lines above, for the same reason.
     private func arrivingBlockStableIds(
-        deleteIndices: [ListViewDeleteItem],
+        deletedDescending: [Int],
+        insertedAscending: [ChatHistoryListViewInsertItem],
         insertIndicesAndItems: [ChatHistoryListViewInsertItem],
         previousEntryCount: Int,
         options: ListViewDeleteAndInsertOptions
@@ -1463,11 +1475,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // Updates are not disqualifying either, and that is the load-bearing half of the same point: a
         // message from the author who sent the one before it changes that bubble's merge state, so the
         // commonest arrival of all carries an update alongside its insert.
-        let deletedIndices = deleteIndices.map { $0.index }.sorted()
-        guard deletedIndices.count <= previousEntryCount else {
-            return nil
-        }
-        guard deletedIndices == Array((previousEntryCount - deletedIndices.count) ..< previousEntryCount) else {
+        // The same sorted inputs were already used for the mutation above.
+        guard goldgramArrivalIndicesMatch(deletedDescending: deletedDescending, insertedAscending: insertedAscending, previousCount: previousEntryCount, index: { $0.index }) else {
             return nil
         }
         guard !options.contains(.RequestItemInsertionAnimations) else {
@@ -1480,12 +1489,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         guard insertIndicesAndItems.count < self.entries.count else {
             return nil
         }
-        // Contiguous and anchored at the newest edge. An insert further in is history being filled in
-        // around what is already there.
-        let indices = insertIndicesAndItems.map { $0.index }.sorted()
-        guard indices == Array(0 ..< insertIndicesAndItems.count) else {
-            return nil
-        }
+        // Preserve the original caller order for animation identities.
         return Array(insertIndicesAndItems.reversed().map { AnyHashable($0.stableId) })
     }
 

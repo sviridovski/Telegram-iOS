@@ -53,6 +53,24 @@ private enum GoldgramThemePalette {
 }
 // END GOLDGRAM_THEME_MODEL_V1
 
+// BEGIN GOLDGRAM_SEARCH_SORT_KEYS
+private func goldgramSortSearchRows<Row>(_ rows: inout [Row], oldest: Bool, timestamp: (Row) -> Int64, tieBreak: (Row, Row) -> Bool) {
+    func precedes(_ a: Row, _ x: Int64, _ b: Row, _ y: Int64) -> Bool {
+        if x == 0 && y != 0 { return false }
+        if y == 0 && x != 0 { return true }
+        if x != y { return oldest ? x < y : x > y }
+        return tieBreak(a, b)
+    }
+    guard rows.count >= 128 else {
+        rows.sort { precedes($0, timestamp($0), $1, timestamp($1)) }
+        return
+    }
+    var keyed = rows.map { (row: $0, stamp: timestamp($0)) }
+    keyed.sort { precedes($0.row, $0.stamp, $1.row, $1.stamp) }
+    for i in rows.indices { rows[i] = keyed[i].row }
+}
+// END GOLDGRAM_SEARCH_SORT_KEYS
+
 // Single native runtime provider. Mx consumes it by selector, not by a
 // second copy of the palette or a second persistent setting.
 @objc(GoldgramThemeEngine)
@@ -4058,14 +4076,16 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         guard accountOK else { invalidate("Аккаунт изменён. Откройте поиск заново."); return }
         order = Array(Set(remoteRows.keys).union(localRows.keys))
         if let semanticMatches { order = order.filter { semanticMatches.contains($0) } }
-        order.sort { a, b in
-            let x = timestamp(a), y = timestamp(b)
-            if x == 0 && y != 0 { return false }
-            if y == 0 && x != 0 { return true }
-            if x != y { return requestedOldest ? x < y : x > y }
+        // Snapshot sort keys only for larger result sets; no cross-rebuild cache.
+        // Capture the source dictionaries before the inout access to order.
+        let remote = remoteRows, local = localRows
+        goldgramSortSearchRows(&order, oldest: requestedOldest, timestamp: { id in
+            if let message = remote[id] { return Int64(message.timestamp) * 1000 }
+            return (local[id]?["sentAt"] as? NSNumber)?.int64Value ?? 0
+        }, tieBreak: { a, b in
             if a.peerId.toInt64() != b.peerId.toInt64() { return a.peerId.toInt64() < b.peerId.toInt64() }
             return a.id > b.id
-        }
+        })
         if ownMessagesMode { ownSelection.formIntersection(Set(order)); refreshOwnButtons() }
         if handingOff { needsReload = true } else { tableView.reloadData() }
     }

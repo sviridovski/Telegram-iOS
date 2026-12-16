@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["swiftc", "-O", "-swift-version", "5", "-warnings-as-errors", str(path), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 assert "useIndex: self.rotated, staleLookups: &staleLookups, firstIndices: &firstIndices" in backend
-assert backend.index("for insert in insertIndicesAndItems.sorted") < backend.index("var firstIndices: [UInt64: Int]?") < backend.index("for update in updateIndicesAndItems")
+assert backend.index("for insert in sortedInsertItems") < backend.index("var firstIndices: [UInt64: Int]?") < backend.index("for update in updateIndicesAndItems")
 assert "updated[index] = CoreListEntryItem(stableId: update.stableId" in backend
 assert "if other.stableVersion != self.stableVersion" in backend
 assert "goldgramForEachNeighborPair(count: updated.count" in backend
