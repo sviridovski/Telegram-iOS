@@ -39,11 +39,12 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["swiftc","-O","-swift-version","5","-warnings-as-errors",str(path),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
 screen = src.split("private final class GoldgramOUImageStudioScreen:",1)[1].split("private final class GoldgramOUChatScreen:",1)[0]
-for forbidden in ["URLSession","URLRequest","UserDefaults","FileManager","credential.read","UIPasteboard","GoldgramPluginRun.reserve"]:
+for forbidden in ["UserDefaults","FileManager","UIPasteboard","goldgramPluginPersonalScope"]:
     assert forbidden not in screen, forbidden
 assert "UIApplication.didEnterBackgroundNotification" in screen
 assert "scopeValid()" in screen and "private func clearLocal()" in screen
-assert 'Изображение не создано. Ничего не отправлено, списаний нет.' in screen
+assert 'Создать платное изображение?' in screen
+assert 'Автоматического повтора нет.' in screen
 assert 'tile(imageStudioButton,"Изображения OU","photo.on.rectangle")' in src
 assert 'chatAction("Изображения OU","photo.on.rectangle",imageStudioButton)' in src
-print("OU Image local-only source guards PASS")
+print("OU Image draft/source guards PASS")
