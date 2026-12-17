@@ -11,6 +11,27 @@ ops = (root / "submodules/TelegramCore/Sources/State/SynchronizeAutosaveItemOper
 model = src.split("// BEGIN GOLDGRAM_RESUME_DISPLAY_GATE\n", 1)[1].split("// END GOLDGRAM_RESUME_DISPLAY_GATE", 1)[0]
 fixture = """
 private func runFixture() {
+    var burst = GoldgramResumeDisplayGate()
+    burst.enteredBackground(at: 1)
+    precondition(burst.synchronousReturn(at: 5, eligible: true, attached: true))
+    burst.enteredBackground(at: 10)
+    precondition(!burst.synchronousReturn(at: 15, eligible: true, attached: true))
+    burst.enteredBackground(at: 22)
+    precondition(!burst.synchronousReturn(at: 34, eligible: true, attached: true))
+    burst.enteredBackground(at: 34)
+    precondition(burst.synchronousReturn(at: 35, eligible: true, attached: true))
+    burst.enteredBackground(at: 36)
+    precondition(burst.synchronousReturn(at: 49, eligible: true, attached: true))
+    burst.enteredBackground(at: 50)
+    precondition(burst.synchronousReturn(at: 51, eligible: false, attached: true))
+    burst.enteredBackground(at: 52)
+    precondition(burst.synchronousReturn(at: 53, eligible: true, attached: true))
+    burst.didDisappear()
+    burst.enteredBackground(at: 54)
+    precondition(burst.synchronousReturn(at: 55, eligible: true, attached: false))
+    burst.beginAppearance()
+    burst.enteredBackground(at: 56)
+    precondition(burst.synchronousReturn(at: 57, eligible: true, attached: true))
     var gate = GoldgramResumeDisplayGate()
     precondition(gate.resume(eligible: true, attached: false))
     gate.didDisappear()
@@ -56,6 +77,7 @@ assert resume.index("saveInterfaceState()") < resume.index("goldgramResumeDispla
 assert "applicationResignedActive()" in resume and "stopMediaRecorder()" in resume
 assert "updateIsBlurred(!value)" in resume and "Namespaces.Peer.SecretChat" in resume
 assert "loadedView?.window != nil" in resume
+assert "recursivelyEnsureDisplaySynchronously(synchronous)" in resume
 eligibility = src[src.index("private var goldgramCanDeferResumeDisplay:"):src.index("private func goldgramRestoreDeferredResumeDisplay()")]
 for term in ("self.didAppear", "self.subject == nil", ".standard(.default)", ".peer(peerId)", "CloudUser", "CloudGroup", "CloudChannel"):
     assert term in eligibility

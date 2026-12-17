@@ -110,6 +110,19 @@ struct NativeCaptureFixture {
         precondition(goodFence.wait(until:.now() + .seconds(1)) == 1)
         // Bridge Routing 2.0: exercise the exact production policy and
         // explicitly approved per-account endpoints, including custom ports.
+        var maintenance = GoldgramLiveMaintenance()
+        precondition(maintenance.admitSweep(at: 0))
+        precondition(maintenance.admitReplay(at: 0))
+        for tick in 1...11 {
+            precondition(!maintenance.admitReplay(at: Double(tick)))
+            precondition(!maintenance.admitSweep(at: Double(tick)))
+        }
+        precondition(maintenance.admitReplay(at: 12))
+        precondition(!maintenance.admitSweep(at: 29))
+        precondition(maintenance.admitSweep(at: 30))
+        precondition(!maintenance.admitSweep(at: 31))
+        precondition(maintenance.admitSweep(at: 1))
+        precondition(maintenance.admitReplay(at: 1))
         let routePolicy = GoldgramLiveRoutePolicy.self
         let liveRoutes = routePolicy.defaults(lan: "192.168.1.102")
         precondition(routePolicy.validated(liveRoutes) == liveRoutes)

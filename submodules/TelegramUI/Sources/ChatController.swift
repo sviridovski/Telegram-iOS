@@ -248,8 +248,32 @@ struct ScrolledToMessageId: Equatable {
 private struct GoldgramResumeDisplayGate {
     private var disappeared = false
     private(set) var pending = false
+    private var backgroundStart: Double?
+    private var lastSynchronousReturn: Double?
+
+    mutating func enteredBackground(at now: Double) {
+        backgroundStart = now
+    }
+
+    // Only repeated short switches back to the same attached cloud chat.
+    // Keep the display traversal, but let pending nodes finish asynchronously.
+    mutating func synchronousReturn(at now: Double, eligible: Bool, attached: Bool) -> Bool {
+        let start = backgroundStart
+        backgroundStart = nil
+        guard eligible, attached, !disappeared, !pending else {
+            lastSynchronousReturn = nil
+            return true
+        }
+        if let start = start, let last = lastSynchronousReturn,
+           last <= start, start <= now, now - start <= 12, now - last < 30 {
+            return false
+        }
+        lastSynchronousReturn = now
+        return true
+    }
 
     mutating func didDisappear() {
+        lastSynchronousReturn = nil
         self.disappeared = true
     }
 
@@ -7180,6 +7204,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             self?.isApplicationInForegroundValue = value
             if let strongSelf = self, strongSelf.isNodeLoaded {
                 if !value {
+                    strongSelf.goldgramResumeDisplayGate.enteredBackground(at: CACurrentMediaTime())
                     strongSelf.saveInterfaceState()
                     strongSelf.raiseToListen?.applicationResignedActive()
                     
@@ -7188,8 +7213,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     if !wasInForeground {
                         let loadedView = strongSelf.viewIfLoaded
                         let eligible = loadedView != nil && strongSelf.goldgramCanDeferResumeDisplay
+                        let synchronous = strongSelf.goldgramResumeDisplayGate.synchronousReturn(
+                            at: CACurrentMediaTime(), eligible: eligible, attached: loadedView?.window != nil)
                         if strongSelf.goldgramResumeDisplayGate.resume(eligible: eligible, attached: loadedView?.window != nil) {
-                            strongSelf.chatDisplayNode.recursivelyEnsureDisplaySynchronously(true)
+                            strongSelf.chatDisplayNode.recursivelyEnsureDisplaySynchronously(synchronous)
                         }
                     }
                 }

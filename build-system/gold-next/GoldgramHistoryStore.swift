@@ -3808,7 +3808,9 @@ private enum GoldgramPhone8Bridge {
         INSERT INTO bridge_merge_receipts_v2(event_key,status,payload,updated_at)
         VALUES(?,?,?,?)
         ON CONFLICT(event_key) DO UPDATE SET
-           status=excluded.status,payload=excluded.payload,updated_at=excluded.updated_at;
+           status=excluded.status,payload=excluded.payload,updated_at=excluded.updated_at
+        WHERE bridge_merge_receipts_v2.status IS NOT excluded.status
+           OR bridge_merge_receipts_v2.payload IS NOT excluded.payload;
         """
         var stmt: OpaquePointer?
         let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
@@ -4634,6 +4636,7 @@ private enum GoldgramPhone8Bridge {
             do {
                 let db = try GoldgramHistoryStore.archiveConnection(for: accountId)
                 try GoldgramHistoryStore.archiveSQL("BEGIN IMMEDIATE;", db: db, ints: [])
+                let beforeImport = sqlite3_total_changes(db)
                 do {
                     try GoldgramHistoryStore.archiveSQL("""
                     CREATE TABLE IF NOT EXISTS bridge_merge_receipts_v2 (
@@ -4977,11 +4980,16 @@ private enum GoldgramPhone8Bridge {
                     try? GoldgramHistoryStore.archiveSQL("ROLLBACK;", db: db, ints: [])
                     throw error
                 }
-                DispatchQueue.main.async {
-                    NotificationCenter.default.post(
-                        name: Notification.Name("GoldgramArchiveChanged"),
-                        object: NSNumber(value: accountId),
-                        userInfo: changedScopes.isEmpty ? nil : ["inlineScopes": changedScopes])
+                // A no-op replay without scopes used to invalidate every watched
+                // message. Explicit scopes (including duplicate repair) still run.
+                if !changedScopes.isEmpty || sqlite3_total_changes(db) != beforeImport {
+                    let scopes = changedScopes
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(
+                            name: Notification.Name("GoldgramArchiveChanged"),
+                            object: NSNumber(value: accountId),
+                            userInfo: scopes.isEmpty ? nil : ["inlineScopes": scopes])
+                    }
                 }
                 finish(counts)
             } catch {
@@ -5366,6 +5374,25 @@ enum GoldgramLiveResumePolicy {
 }
 // END GOLDGRAM_LIVE_RESUME_POLICY_V1
 
+// Main-queue, per Live run. Only old archive work consumes these slots.
+// New packets and HTTPS never consult this gate. No new timers or wakeups.
+struct GoldgramLiveMaintenance {
+    private var lastSweep: TimeInterval?
+    private var lastReplay: TimeInterval?
+
+    mutating func admitSweep(at now: TimeInterval) -> Bool {
+        if let last = lastSweep, now >= last && now - last < 30 { return false }
+        lastSweep = now
+        return true
+    }
+
+    mutating func admitReplay(at now: TimeInterval) -> Bool {
+        if let last = lastReplay, now >= last && now - last < 12 { return false }
+        lastReplay = now
+        return true
+    }
+}
+
 enum GoldgramLiveRoutePolicy {
     static let f3Host = "179.253.88.30"
     static let newF3Host = "48.102.7.19"
@@ -5493,7 +5520,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
     // Enabled only after a successful feature advertisement from V216.
     // This keeps V215 and the same account/pin working unchanged.
     private var proofCapable = false
-    private var lastInlineSweep: TimeInterval = 0
+    private var maintenance = GoldgramLiveMaintenance()
     private var runToken: UInt64 = 0
     // Only the Main queue mutates the transport state; URLSession's challenge
     // delegate uses this lock solely for the expected certificate hash.
@@ -5973,7 +6000,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
         foregroundRecoveries = 0
         lastStatus = "Live не запущен"
         proofCapable = false
-        lastInlineSweep = 0
+        maintenance = GoldgramLiveMaintenance()
         lanFailures = 0
         lanPinRetryAt = 0
         localRetryAt = 0
@@ -6259,17 +6286,14 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
                     GoldgramArchiveReader.runJournalAutoclearIfDue(
                         forAccount: NSNumber(value: account))
                     // #235: new data still reconciles from its own COMMIT.
-                    // The optional historical sweep must not compete with
-                    // every catch-up packet. Keep it alive on idle
-                    // polls and at most once per 30s during sustained backlog.
+                    // Idle replies and catch-up share the same historical budget.
                     let advanced = nextEdits > edits || nextDeletes > deletions || nextProofs > proofs
                     let sweepNow = ProcessInfo.processInfo.systemUptime
-                    if (!advanced && rows.isEmpty) || sweepNow - self.lastInlineSweep >= 30 {
-                        self.lastInlineSweep = sweepNow
+                    if self.maintenance.admitSweep(at: sweepNow) {
                         GoldgramHistoryStore.notifyPreviouslyImportedInline(accountId: account)
                         // Empty responses already replay before commitCursor. During
                         // sustained traffic give deferred work a bounded turn too.
-                        if !rows.isEmpty {
+                        if !rows.isEmpty && self.maintenance.admitReplay(at: sweepNow) {
                             GoldgramHistoryStore.replayPhone8Unknown(accountId: account) { _ in
                                 // This local pass must never own network cursor progress.
                             }
@@ -6300,6 +6324,12 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
                     }
                 }
                 if rows.isEmpty {
+                    // There are no new records to commit. Preserve all server
+                    // cursors, including advancement over filtered proof rows.
+                    guard self.maintenance.admitReplay(at: ProcessInfo.processInfo.systemUptime) else {
+                        commitCursor([:])
+                        return
+                    }
                     GoldgramHistoryStore.replayPhone8Unknown(
                         accountId: account, completion: commitCursor)
                     return
