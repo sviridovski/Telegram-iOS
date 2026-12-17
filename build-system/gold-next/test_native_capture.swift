@@ -128,6 +128,14 @@ struct NativeCaptureFixture {
             wifi: false, routes: liveRoutes, now: 1_000, localRetryAt: 0,
             remoteRetryAt: [liveRoutes[1]: 1_120, liveRoutes[2]: 1_120]) == liveRoutes[3])
         precondition(routePolicy.localRetrySeconds == 120)
+        precondition(routePolicy.preferLAN(defaultWiFi: true, overlay: false, wifiPath: false))
+        precondition(routePolicy.preferLAN(defaultWiFi: false, overlay: true, wifiPath: true))
+        precondition(!routePolicy.preferLAN(defaultWiFi: false, overlay: true, wifiPath: false))
+        precondition(!routePolicy.preferLAN(defaultWiFi: false, overlay: false, wifiPath: true))
+        precondition(routePolicy.lanRetryDelay(failures: 1, pinMismatch: false) == 12)
+        precondition(routePolicy.lanRetryDelay(failures: 2, pinMismatch: false) == 30)
+        precondition(routePolicy.lanRetryDelay(failures: 3, pinMismatch: false) == 120)
+        precondition(routePolicy.lanRetryDelay(failures: 1, pinMismatch: true) == 600)
         precondition(routePolicy.localPinRetrySeconds == 600)
         precondition(liveRoutes == ["192.168.1.102:8873", "48.102.7.19:443", "179.253.88.30:443", "194.87.235.144:443"])
         for endpoint in liveRoutes {
@@ -945,6 +953,27 @@ struct NativeCaptureFixture {
         GoldgramArchiveReader.setJournalRetention(
             forAccount: NSNumber(value: account), category: 3, hours: 0)
         print("Goldgram #233: separate journal clear/retention and preserved baseline OK")
+
+        // Live 120: exercise the real importer, including receipt replay and the cap.
+        do {
+            var batch120: [[String: Any]] = []
+            for n in 1...120 {
+                var packet = unknownEdit
+                packet["peer_kind"] = "PeerUser"
+                packet["chat_id"] = "941200"
+                packet["message_id"] = String(n)
+                packet["edit_event_id"] = "edit:live120-\(n)"
+                packet["telegram_sent_at"] = first
+                batch120.append(packet)
+            }
+            let oversized = try bridgeResult(batch120 + [batch120[0]])
+            precondition(oversized["invalid"] == 1)
+            let accepted = try bridgeResult(batch120)
+            precondition(accepted["edits"] == 120 && accepted["imported"] == 120)
+            let repeated = try bridgeResult(batch120)
+            precondition(repeated["duplicates"] == 120)
+            precondition(row("SELECT COUNT(*) FROM revisions WHERE peer_kind=0 AND peer_id=941200") == ["240"])
+        }
 
         // Simulate the existing account-clear cascade on the same SQLite.
         precondition(sqlite3_exec(db, "PRAGMA foreign_keys=ON; DELETE FROM dialogs;",

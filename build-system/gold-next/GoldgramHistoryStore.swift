@@ -1326,9 +1326,9 @@ fileprivate extension GoldgramHistoryStore {
     static func lastSavedRevision(
         db: OpaquePointer, peerId: Int64, messageId: Int32,
         peerKind: Int32 = 0
-    ) throws -> (index: Int64, text: String)? {
+    ) throws -> (index: Int64, text: String, serverEdit: Int64?)? {
         let sql = """
-        SELECT version_index, content
+        SELECT version_index, content, server_edit_at
         FROM revisions
         WHERE peer_kind = ? AND peer_id = ? AND message_id = ?
         ORDER BY version_index DESC LIMIT 1;
@@ -1355,7 +1355,9 @@ fileprivate extension GoldgramHistoryStore {
             throw StorageError.sqlite(SQLITE_CORRUPT)
         }
         let content = String(decoding: UnsafeBufferPointer(start: bytes, count: byteCount), as: UTF8.self)
-        return (index, content)
+        let serverEdit: Int64? = sqlite3_column_type(stmt, 2) == SQLITE_NULL
+            ? nil : sqlite3_column_int64(stmt, 2)
+        return (index, content, serverEdit)
     }
 
     // #68: real edits only, received in TelegramCore.updateEditMessage.
@@ -4080,31 +4082,6 @@ private enum GoldgramPhone8Bridge {
             count: Int(sqlite3_column_bytes(stmt, 0))), as: UTF8.self)
     }
 
-    // Last revision and its trustworthy SERVER edit time (not import time).
-    private static func lastRevisionTime(db: OpaquePointer, scope: [Int64]) throws -> Int64? {
-        var stmt: OpaquePointer?
-        let sql = "SELECT server_edit_at FROM revisions WHERE peer_kind=? AND peer_id=? AND message_id=? ORDER BY version_index DESC LIMIT 1;"
-        let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
-        guard rc == SQLITE_OK, let stmt else {
-            if let stmt { sqlite3_finalize(stmt) }
-            throw GoldgramHistoryStore.StorageError.sqlite(rc)
-        }
-        defer { sqlite3_finalize(stmt) }
-        for (i, id) in scope.enumerated() {
-            guard sqlite3_bind_int64(stmt, Int32(i+1), id) == SQLITE_OK else {
-                throw GoldgramHistoryStore.StorageError.sqlite(SQLITE_ERROR)
-            }
-        }
-        let step = sqlite3_step(stmt)
-        if step == SQLITE_DONE { return nil }
-        guard step == SQLITE_ROW else {
-            throw GoldgramHistoryStore.StorageError.sqlite(step)
-        }
-        return sqlite3_column_type(stmt, 0) == SQLITE_NULL
-            ? nil : sqlite3_column_int64(stmt, 0)
-    }
-
-
     // P0: a first native observation can be an edit at index zero. Only prepend
     // an independently recorded Bridge baseline to a contiguous, strictly timed
     // edit chain. Caller owns the writer transaction. Never overwrite an edit.
@@ -4423,7 +4400,7 @@ private enum GoldgramPhone8Bridge {
                 WHEN sender_id IS NULL AND sender_kind IS NULL THEN 0
                 ELSE sender_kind END,
             sender_id = COALESCE(sender_id, ?)
-        WHERE peer_kind=? AND peer_id=? AND message_id=?;
+        WHERE peer_kind=? AND peer_id=? AND message_id=? AND sender_id IS NULL;
         """, db: db, ints: [sender] + scope)
     }
 
@@ -4456,7 +4433,10 @@ private enum GoldgramPhone8Bridge {
                 sent_at = COALESCE(sent_at, NULLIF(?, 0)),
                 reply_to_message_id = COALESCE(reply_to_message_id, NULLIF(?, 0)),
                 thread_id = COALESCE(thread_id, NULLIF(?, 0))
-            WHERE peer_kind=? AND peer_id=? AND message_id=?;
+            WHERE peer_kind=? AND peer_id=? AND message_id=?
+              AND ((sent_at IS NULL AND ?1>0)
+                OR (reply_to_message_id IS NULL AND ?2>0)
+                OR (thread_id IS NULL AND ?3>0));
         """, db: db, ints: [sent, replyId, topicTop] + scope)
     }
 
@@ -4606,7 +4586,7 @@ private enum GoldgramPhone8Bridge {
               let format = payload["format"] as? String,
               ["goldgram_bridge_test_v1", "goldgram_bridge_v2"].contains(format),
               let rows = payload["records"] as? [[String: Any]],
-              !rows.isEmpty, rows.count <= 50 else {
+              !rows.isEmpty, rows.count <= (format == "goldgram_bridge_v2" ? 120 : 50) else {
             finish(["invalid": 1]); return
         }
         // Never import into a different account even for otherwise valid rows.
@@ -4854,7 +4834,7 @@ private enum GoldgramPhone8Bridge {
                         let knownOriginal = try originalInArchive(db: db, scope: scope)
                         let previous = try GoldgramHistoryStore.lastSavedRevision(
                             db: db, peerId: peerId, messageId: id, peerKind: peerKind)
-                        let previousTime = try lastRevisionTime(db: db, scope: scope)
+                        let previousTime = previous?.serverEdit
                         // Classify the transition BEFORE any live archive mutation.
                         // If history diverges and order is not provable, retain the
                         // entire remote payload in the same DB for later resolution.
@@ -4891,12 +4871,14 @@ private enum GoldgramPhone8Bridge {
                             continue
                         }
                         let firstOriginal = knownOriginal == nil
-                        try GoldgramHistoryStore.archiveSQL(
-                            "INSERT OR IGNORE INTO dialogs(peer_kind,peer_id) VALUES(?,?);",
-                            db: db, ints: [Int64(peerKind), peerId])
-                        try GoldgramHistoryStore.archiveSQL(
-                            "INSERT OR IGNORE INTO messages(peer_kind,peer_id,message_id,first_seen_at,last_seen_at,original_observed,capture_provenance,original_text) VALUES(?,?,?,?,?,1,3,?);",
-                            db: db, ints: scope + [first, now], text: original)
+                        if firstOriginal {
+                            try GoldgramHistoryStore.archiveSQL(
+                                "INSERT OR IGNORE INTO dialogs(peer_kind,peer_id) VALUES(?,?);",
+                                db: db, ints: [Int64(peerKind), peerId])
+                            try GoldgramHistoryStore.archiveSQL(
+                                "INSERT OR IGNORE INTO messages(peer_kind,peer_id,message_id,first_seen_at,last_seen_at,original_observed,capture_provenance,original_text) VALUES(?,?,?,?,?,1,3,?);",
+                                db: db, ints: scope + [first, now], text: original)
+                        }
                         try mergeTrustedBridgeMetadata(row, db: db, scope: scope, now: now, parse: parse)
                         if firstOriginal {
                             try GoldgramHistoryStore.archiveSQL(
@@ -4954,11 +4936,17 @@ private enum GoldgramPhone8Bridge {
                         // transition. V1 cannot establish this and stays conservative.
                         let timedRepeat = latestAlreadySeen && newerServerEdit
                         if !latestAlreadySeen || timedRepeat {
-                            let current = try GoldgramHistoryStore.lastSavedRevision(
-                                db: db, peerId: peerId, messageId: id, peerKind: peerKind)
+                            // The archive writer owns this transaction. The baseline
+                            // insert at zero and the P0 shift are the only mutations
+                            // on the append path. Earlier-edit restoration exits above.
+                            let priorIndex = previous?.index ?? 0
+                            let increment: Int64 = repairedBaseline ? 2 : 1
+                            guard priorIndex <= Int64.max - increment else {
+                                throw GoldgramHistoryStore.StorageError.sqlite(SQLITE_TOOBIG)
+                            }
                             try GoldgramHistoryStore.archiveSQL(
                                 "INSERT INTO revisions(peer_kind,peer_id,message_id,version_index,observed_at,server_edit_at,revision_provenance,content) VALUES(?,?,?,?,?,NULLIF(?,0),3,?);",
-                                db: db, ints: scope + [(current?.index ?? 0) + 1,
+                                db: db, ints: scope + [priorIndex + increment,
                                                         observed, edited ?? 0], text: latest)
                         }
                         // If Swiftgram already saw this edit, do not create a
@@ -5385,6 +5373,22 @@ enum GoldgramLiveRoutePolicy {
     static let defaultLANHost = "192.168.1.102"
     static let localRetrySeconds: TimeInterval = 120
     static let localPinRetrySeconds: TimeInterval = 600
+
+    // A VPN can present the default route as .other. A Wi-Fi-only path
+    // indicates a candidate LAN, never authorisation for an unpinned peer.
+    static func preferLAN(defaultWiFi: Bool, overlay: Bool, wifiPath: Bool) -> Bool {
+        defaultWiFi || (overlay && wifiPath)
+    }
+
+    static func lanRetryDelay(failures: Int, pinMismatch: Bool) -> TimeInterval {
+        if pinMismatch { return localPinRetrySeconds }
+        switch failures {
+        case ...1: return 12
+        case 2: return 30
+        default: return localRetrySeconds
+        }
+    }
+
     static let labels = ["LAN", "F3 Cloud (основной)", "F3 Cloud (дополнительный)", "RUVDS (резерв)"]
 
     static func ipv4(_ host: String) -> [UInt8]? {
@@ -5499,6 +5503,8 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
     private var activePinnedSession: ObjectIdentifier?
     private var sessionHost: String?
     private var wifiAvailable = false
+    private var lanFailures = 0
+    private var lanPinRetryAt: TimeInterval = 0
     private var localRetryAt: TimeInterval = 0
     private var remoteRetryAt: [String: TimeInterval] = [:]
     private var retryNotBefore: TimeInterval = 0
@@ -5507,6 +5513,10 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
     private var certificateBlocked = false
     #if canImport(Network) && os(iOS)
     private var networkMonitor: NWPathMonitor?
+    private var wifiMonitor: NWPathMonitor?
+    private var defaultWiFi = false
+    private var overlayPath = false
+    private var wifiPath = false
     private let networkMonitorQueue = DispatchQueue(label: "goldgram.live.path", qos: .utility)
     private var previousNetworkSignature: String?
     private var networkChangeWork: DispatchWorkItem?
@@ -5533,20 +5543,49 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
             let signature = "\(path.status):\(path.usesInterfaceType(.wifi)):\(path.usesInterfaceType(.cellular)):\(path.usesInterfaceType(.other))"
             let available = path.status == .satisfied
             let wifi = available && path.usesInterfaceType(.wifi)
+            let overlay = available && path.usesInterfaceType(.other)
             DispatchQueue.main.async { [weak self] in
-                self?.networkPathChanged(signature: signature,
-                                         available: available, wifi: wifi)
+                guard let self else { return }
+                self.defaultWiFi = wifi
+                self.overlayPath = overlay
+                self.networkPathChanged(signature: signature, available: available,
+                    wifi: GoldgramLiveRoutePolicy.preferLAN(defaultWiFi: wifi,
+                        overlay: overlay, wifiPath: self.wifiPath))
             }
         }
+        let wireless = NWPathMonitor(requiredInterfaceType: .wifi)
+        wifiMonitor = wireless
+        wireless.pathUpdateHandler = { [weak self] path in
+            let ready = path.status == .satisfied && path.usesInterfaceType(.wifi)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.wifiPath = ready
+                let preferred = GoldgramLiveRoutePolicy.preferLAN(
+                    defaultWiFi: self.defaultWiFi, overlay: self.overlayPath, wifiPath: ready)
+                guard preferred != self.wifiAvailable else { return }
+                self.updateWiFiAvailability(preferred)
+                // Never cancel an active import or reset HTTP backoff for this hint.
+                guard let account = self.runningAccount,
+                      self.automaticRoutingEnabled(account: account) else { return }
+                self.poll()
+            }
+        }
+        wireless.start(queue: networkMonitorQueue)
         monitor.start(queue: networkMonitorQueue)
         #endif
     }
 
     #if canImport(Network) && os(iOS)
-    private func networkPathChanged(signature: String, available: Bool, wifi: Bool) {
-        let wasWiFi = wifiAvailable
+    private func updateWiFiAvailability(_ wifi: Bool) {
+        if wifi && !wifiAvailable {
+            lanFailures = 0
+            localRetryAt = lanPinRetryAt
+        }
         wifiAvailable = wifi
-        if wifi && !wasWiFi { localRetryAt = 0 }
+    }
+
+    private func networkPathChanged(signature: String, available: Bool, wifi: Bool) {
+        updateWiFiAvailability(wifi)
         let previous = previousNetworkSignature
         previousNetworkSignature = signature
         if previous == nil {
@@ -5645,9 +5684,10 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
             // On an unfamiliar Wi-Fi, 192.168.1.102 may not be our phone.
             // A failed TLS challenge sends no HTTP token. The next F3
             // connection independently requires the SAME pinned certificate.
-            localRetryAt = now + (pinMismatch
-                ? GoldgramLiveRoutePolicy.localPinRetrySeconds
-                : GoldgramLiveRoutePolicy.localRetrySeconds)
+            lanFailures = min(3, lanFailures + 1)
+            localRetryAt = now + GoldgramLiveRoutePolicy.lanRetryDelay(
+                failures: lanFailures, pinMismatch: pinMismatch)
+            if pinMismatch { lanPinRetryAt = localRetryAt }
             clearPinRejection()
             retryNotBefore = max(rateLimitedUntil, now + 2)
             renewSession(host: selectedHost(account: account))
@@ -5764,7 +5804,8 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
         guard isEnabled(account: account) else { return }
         // Keep server backoff and certificate blocks on explicit route edits.
         if runningAccount == account {
-            localRetryAt = 0
+            lanFailures = 0
+            localRetryAt = lanPinRetryAt
             remoteRetryAt.removeAll()
             if !certificateBlocked { renewSession(); poll() }
         } else {
@@ -5933,6 +5974,8 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
         lastStatus = "Live не запущен"
         proofCapable = false
         lastInlineSweep = 0
+        lanFailures = 0
+        lanPinRetryAt = 0
         localRetryAt = 0
         remoteRetryAt.removeAll()
         retryNotBefore = 0
@@ -6130,6 +6173,8 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
         let ticket = runToken
         var request = URLRequest(url: url)
         request.setValue(token, forHTTPHeaderField: "X-Goldgram-Token")
+        // Older bridges ignore this opt-in and retain their 40-record limit.
+        request.setValue("120", forHTTPHeaderField: "X-Goldgram-Max-Records")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         // Bound the initial local attempt so a dead LAN doesn't stall F3.
         if automaticRoutingEnabled(account: account),
@@ -6172,7 +6217,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
                       let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                       payload["format"] as? String == "goldgram_bridge_v2",
                       let rows = payload["records"] as? [[String: Any]],
-                      rows.count <= 40,
+                      rows.count <= 120,
                       let nextEdits = payload["next_edit_cursor"] as? Int,
                       let nextDeletes = payload["next_delete_cursor"] as? Int,
                       (payload["next_proof_cursor"] as? Int ?? proofs) >= proofs,
@@ -6197,6 +6242,11 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
                         return
                     }
                     // The importer callback follows the SQLite COMMIT.
+                    if host == self.automaticLANHost(account: account) {
+                        self.lanFailures = 0
+                        self.lanPinRetryAt = 0
+                        self.localRetryAt = 0
+                    }
                     self.consecutiveFailures = 0
                     self.retryNotBefore = 0
                     self.rateLimitedUntil = 0
@@ -6210,7 +6260,7 @@ final class GoldgramLiveBridge: NSObject, URLSessionTaskDelegate {
                         forAccount: NSNumber(value: account))
                     // #235: new data still reconciles from its own COMMIT.
                     // The optional historical sweep must not compete with
-                    // every 40-row catch-up packet. Keep it alive on idle
+                    // every catch-up packet. Keep it alive on idle
                     // polls and at most once per 30s during sustained backlog.
                     let advanced = nextEdits > edits || nextDeletes > deletions || nextProofs > proofs
                     let sweepNow = ProcessInfo.processInfo.systemUptime
