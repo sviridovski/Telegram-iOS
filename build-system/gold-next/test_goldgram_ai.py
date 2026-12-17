@@ -2547,7 +2547,7 @@ assert 'chatPanel.addArrangedSubview(chatHeader)' not in ou_screen
 print("OU Chat UI 3.0a: 21 presentation source checks passed")
 
 # OU Chat UI 3.0b: local drawer, guarded selection and lifecycle cleanup.
-assert "private final class DialogueDrawer:UIView, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate" in ou_screen
+assert "fileprivate final class DialogueDrawer:UIView, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate" in ou_screen
 assert "panel.widthAnchor.constraint(lessThanOrEqualToConstant:380)" in ou_screen
 assert "UIAccessibility.isReduceMotionEnabled" in ou_screen
 assert "item.title.localizedStandardContains(query)" in ou_screen

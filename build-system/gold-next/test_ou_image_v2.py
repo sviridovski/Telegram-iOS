@@ -57,14 +57,18 @@ private func verifyHistory() throws {
     try Data([0]).write(to:pending.appendingPathComponent("partial"))
     let second = entry(); try a.append(second,bytes:bytes)
     let pendingExists = FileManager.default.fileExists(atPath:pending.path); precondition(!pendingExists)
-    for _ in 2..<GoldgramOUImageV2.historyLimit { try a.append(entry(),bytes:bytes) }
-    let filled = try a.list(); precondition(filled.count == GoldgramOUImageV2.historyLimit)
-    do { try a.append(entry(),bytes:bytes); fatalError("limit bypassed") } catch {}
-    try a.remove(first)
-    let remaining = try a.list(); precondition(!remaining.contains(first) && remaining.count == 19)
-    do { _ = try a.read(first); fatalError("deleted record read") } catch {}
+    for _ in 2..<65 { try a.append(entry(),bytes:bytes) }
+    let filled = try a.list(); precondition(filled.count == 65)
+    let renamed = try a.rename(first,title:"  Моя работа  ")
+    precondition(renamed.title == "Моя работа" && renamed.prompt == first.prompt && renamed.id == first.id)
+    let exact = try a.read(renamed); precondition(exact == bytes)
+    let summaries = try a.summaries(); precondition(summaries.count == 65 && summaries.contains(where:{$0.id == first.id && $0.title == "Моя работа"}))
+    do { try a.remove(first); fatalError("stale metadata accepted") } catch {}
+    try a.remove(renamed)
+    let remaining = try a.list(); precondition(!remaining.contains(renamed) && remaining.count == 64)
+    do { _ = try a.read(renamed); fatalError("deleted record read") } catch {}
     try a.append(entry(),bytes:bytes)
-    let restored = try a.list(); precondition(restored.count == 20)
+    let restored = try a.list(); precondition(restored.count == 65)
     let live = restored[0], liveURL = try a.url(live)
     try Data([0]).write(to:liveURL)
     do { _ = try a.read(live); fatalError("corrupt length accepted") } catch {}
@@ -79,7 +83,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["swiftc","-O","-swift-version","5","-warnings-as-errors",str(path),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
 screen = src.split("private final class GoldgramOUImageStudioScreen:",1)[1].split("private final class GoldgramOUChatScreen:",1)[0]
-for term in ["self.referenceRevision == revision","GoldgramOUImageV2.editBody","PHPickerViewController","loadFileRepresentation","PHPhotoLibrary.requestAuthorization","UIActivityViewController(activityItems:[url]","history.append(entry,bytes:image.bytes)","history.remove(entry)","self.localWork == token","self.resultEntry = entry","reference = nil; referenceRevision = UUID()"]:
+for term in ["self.referenceRevision == revision","GoldgramOUImageV2.editBody","PHPickerViewController","loadFileRepresentation","PHPhotoLibrary.requestAuthorization","UIActivityViewController(activityItems:[url]","history.append(entry,bytes:bytes)","history.remove(entry)","self.localWork == token","self.resultEntry = entry","reference = nil; referenceRevision = UUID()"]:
     assert term in screen, term
 assert screen.count("task.resume()") == 1
 assert screen.count('request.httpMethod = "POST"') == 1

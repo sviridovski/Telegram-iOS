@@ -187,6 +187,7 @@ jobs:
             python3 build-system/gold-next/test_ou_image_draft.py
             python3 build-system/gold-next/test_ou_image_wire.py
             python3 build-system/gold-next/test_ou_image_v2.py
+            python3 build-system/gold-next/test_ou_image_v3.py
             swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramAuthorSearch.swift
             swiftc -frontend -parse submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/Sources/ChatMessageInteractiveMediaNode.swift
             swiftc -frontend -parse submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl/Sources/DCTMultiAnimationRendererImpl.swift

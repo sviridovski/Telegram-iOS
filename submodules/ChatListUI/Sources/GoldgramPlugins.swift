@@ -3983,7 +3983,6 @@ private enum GoldgramOUImageWire {
 private enum GoldgramOUImageV2 {
     static let editURL = "https://api.openuncensored.com/v1/images/edits"
     static let referenceLimit = 4 * 1024 * 1024
-    static let historyLimit = 20
     static let metadataLimit = 40 * 1024
     static let extensions = ["png","jpg","webp"]
     struct Entry: Codable, Equatable {
@@ -3994,7 +3993,12 @@ private enum GoldgramOUImageV2 {
         let size: String
         let ext: String
         let bytes: Int
+        var title: String? = nil
+        var displayTitle: String {
+            title ?? String(prompt.prefix(80))
+        }
         var valid: Bool {
+            (title.map { GoldgramOUImageV2.normalizedTitle($0) == $0 } ?? true) &&
             date.timeIntervalSince1970.isFinite && !model.isEmpty && model.utf8.count <= 160 &&
             !prompt.isEmpty && prompt.utf8.count <= 32000 && size.utf8.count <= 32 &&
             GoldgramOUImageV2.extensions.contains(ext) && (1...8*1024*1024).contains(bytes)
@@ -4008,12 +4012,49 @@ private enum GoldgramOUImageV2 {
         return try? JSONSerialization.data(withJSONObject:["model":model,"prompt":prompt,"size":size,"n":1,
             "response_format":"b64_json","images":["data:image/jpeg;base64,"+jpeg.base64EncodedString()]])
     }
+    static func normalizedTitle(_ raw: String) -> String? {
+        let value = raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !value.isEmpty, value.count <= 160, value.utf8.count <= 640,
+              !value.unicodeScalars.contains(where:{ CharacterSet.controlCharacters.contains($0) }) else { return nil }
+        return value
+    }
     static func scopeComponent(_ account: String) -> String? {
         guard !account.isEmpty, account.utf8.count <= 100 else { return nil }
         return account.utf8.map { String(format:"%02x",Int($0)) }.joined()
     }
 }
 // END GOLDGRAM_OU_IMAGE_EDIT_HISTORY_V2
+
+// BEGIN GOLDGRAM_OU_IMAGE_PROMPTS_V3
+private enum GoldgramOUImagePromptTools {
+    struct Preset {
+        let title: String
+        let suffix: String
+    }
+    static let presets: [Preset] = [
+        .init(title:"Фотореализм",suffix:"Фотореалистичное изображение, естественное освещение, реалистичные материалы и пропорции."),
+        .init(title:"Кинематографичный",suffix:"Кинематографичная композиция, выразительный свет, глубина кадра и согласованная цветокоррекция."),
+        .init(title:"Аниме",suffix:"Выразительная аниме-иллюстрация, чистые линии, продуманная палитра и композиция."),
+        .init(title:"Цифровой арт",suffix:"Детализированная цифровая иллюстрация, выразительная композиция и гармоничная палитра."),
+        .init(title:"Портрет",suffix:"Акцент на портрете, естественные пропорции, мягкий направленный свет, аккуратный фон."),
+        .init(title:"Постер",suffix:"Чёткая визуальная иерархия, читаемая композиция, надписи только по исходному запросу."),
+        .init(title:"Обои",suffix:"Выразительная композиция обоев, согласованные цвета и свободное пространство для элементов интерфейса.")
+    ]
+    static func improved(_ original: String, editing: Bool, limit: Int) -> String? {
+        let suffix = editing
+            ? "Сохрани исходные требования. Измени только указанные детали, сохрани остальные элементы, согласованность освещения и композиции."
+            : "Сохрани все исходные требования. Уточни композицию, освещение, детализацию и цветовую гармонию; не добавляй противоречащие запросу элементы."
+        return applying(original,suffix:suffix,limit:limit)
+    }
+    static func applying(_ original: String, suffix: String, limit: Int) -> String? {
+        let text = original.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !text.isEmpty, !suffix.isEmpty, limit > 0 else { return nil }
+        let value = text.hasSuffix(suffix) ? text : text+"\n\n"+suffix
+        guard value.unicodeScalars.count <= limit, value.utf8.count <= 4*limit else { return nil }
+        return value
+    }
+}
+// END GOLDGRAM_OU_IMAGE_PROMPTS_V3
 
 // BEGIN GOLDGRAM_OU_IMAGE_HISTORY_STORE_V2
 private struct GoldgramOUImageHistory {
@@ -4037,23 +4078,36 @@ private struct GoldgramOUImageHistory {
         do { return try fm.contentsOfDirectory(at:root,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey]) }
         catch let error as NSError where error.domain == NSCocoaErrorDomain && (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError) { return [] }
     }
-    func list() throws -> [GoldgramOUImageV2.Entry] {
-        let children = try children()
-        guard children.count <= GoldgramOUImageV2.historyLimit + 1 else { throw CocoaError(.fileReadCorruptFile) }
-        let dirs = children.filter { $0.lastPathComponent != ".pending" }
-        guard dirs.count <= GoldgramOUImageV2.historyLimit else { throw CocoaError(.fileReadCorruptFile) }
-        var entries: [GoldgramOUImageV2.Entry] = []
-        for dir in dirs {
-            let info = try dir.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
-            guard info.isDirectory == true, info.isSymbolicLink != true, let id = UUID(uuidString:dir.lastPathComponent), id.uuidString == dir.lastPathComponent else { throw CocoaError(.fileReadCorruptFile) }
-            let entry = try JSONDecoder().decode(GoldgramOUImageV2.Entry.self,from:bounded(dir.appendingPathComponent("entry.json"),max:GoldgramOUImageV2.metadataLimit))
-            guard entry.valid, entry.id == id else { throw CocoaError(.fileReadCorruptFile) }
-            entries.append(entry)
+    struct Summary {
+        let id: UUID
+        let title: String
+        let date: Date
+    }
+    static let workQueue = DispatchQueue(label:"Goldgram.OU.ImageHistory",qos:.utility)
+    func entry(id: UUID) throws -> GoldgramOUImageV2.Entry {
+        let dir = folder(id)
+        let info = try dir.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+        guard info.isDirectory == true, info.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
+        let entry = try JSONDecoder().decode(GoldgramOUImageV2.Entry.self,from:bounded(dir.appendingPathComponent("entry.json"),max:GoldgramOUImageV2.metadataLimit))
+        guard entry.valid, entry.id == id else { throw CocoaError(.fileReadCorruptFile) }
+        return entry
+    }
+    private func scan<T>(_ transform: (GoldgramOUImageV2.Entry) -> T) throws -> [T] {
+        var items: [T] = []
+        for dir in try children() where dir.lastPathComponent != ".pending" {
+            guard let id = UUID(uuidString:dir.lastPathComponent), id.uuidString == dir.lastPathComponent else { throw CocoaError(.fileReadCorruptFile) }
+            items.append(transform(try entry(id:id)))
         }
-        return entries.sorted { $0.date > $1.date }
+        return items
+    }
+    func list() throws -> [GoldgramOUImageV2.Entry] {
+        try scan { $0 }.sorted { $0.date > $1.date }
+    }
+    func summaries() throws -> [Summary] {
+        try scan { Summary(id:$0.id,title:$0.displayTitle,date:$0.date) }.sorted { $0.date > $1.date }
     }
     func append(_ entry: GoldgramOUImageV2.Entry, bytes: Data) throws {
-        guard entry.valid, bytes.count == entry.bytes, try list().count < GoldgramOUImageV2.historyLimit else { throw CocoaError(.fileWriteOutOfSpace) }
+        guard entry.valid, bytes.count == entry.bytes else { throw CocoaError(.fileWriteUnknown) }
         try fm.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.protectionKey:FileProtectionType.complete])
         var directory = root
         var values = URLResourceValues(); values.isExcludedFromBackup = true
@@ -4078,7 +4132,7 @@ private struct GoldgramOUImageHistory {
         try fm.moveItem(at:staged,to:final)
     }
     func url(_ entry: GoldgramOUImageV2.Entry) throws -> URL {
-        guard entry.valid, try list().contains(entry) else { throw CocoaError(.fileReadCorruptFile) }
+        guard entry.valid, try self.entry(id:entry.id) == entry else { throw CocoaError(.fileReadCorruptFile) }
         let url = folder(entry.id).appendingPathComponent("image."+entry.ext)
         let info = try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
         guard info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == entry.bytes else { throw CocoaError(.fileReadCorruptFile) }
@@ -4087,8 +4141,16 @@ private struct GoldgramOUImageHistory {
     func read(_ entry: GoldgramOUImageV2.Entry) throws -> Data {
         try bounded(url(entry),max:8*1024*1024)
     }
+    func rename(_ entry: GoldgramOUImageV2.Entry, title: String) throws -> GoldgramOUImageV2.Entry {
+        guard try self.entry(id:entry.id) == entry, let title = GoldgramOUImageV2.normalizedTitle(title) else { throw CocoaError(.fileWriteUnknown) }
+        var next = entry; next.title = title
+        let json = try JSONEncoder().encode(next)
+        guard next.valid, json.count <= GoldgramOUImageV2.metadataLimit else { throw CocoaError(.fileWriteUnknown) }
+        try json.write(to:folder(entry.id).appendingPathComponent("entry.json"),options:[.atomic,.completeFileProtection])
+        return next
+    }
     func remove(_ entry: GoldgramOUImageV2.Entry) throws {
-        guard try list().contains(entry) else { throw CocoaError(.fileReadCorruptFile) }
+        guard try self.entry(id:entry.id) == entry else { throw CocoaError(.fileReadCorruptFile) }
         try fm.removeItem(at:folder(entry.id))
     }
 }
@@ -4209,6 +4271,9 @@ private final class GoldgramOUImageStudioScreen: UIViewController, UITextViewDel
     private var lastDraft: GoldgramOUImageDraft.Request?
     private let referenceButton = UIButton(type:.system)
     private let historyButton = UIButton(type:.system)
+    private let presetButton = UIButton(type:.system)
+    private weak var rootContentStack:UIStackView?
+    private var historyDrawer:GoldgramOUChatScreen.DialogueDrawer?
     private let resultButton = UIButton(type:.system)
     private let referenceLabel = UILabel()
     private var catalogueAttempted = false
@@ -4312,6 +4377,10 @@ private final class GoldgramOUImageStudioScreen: UIViewController, UITextViewDel
         navigationItem.compactAppearance = appearance
         navigationItem.rightBarButtonItem = UIBarButtonItem(image:UIImage(systemName:"square.and.pencil"),style:.plain,target:self,action:#selector(clearDraft))
         navigationItem.rightBarButtonItem?.accessibilityLabel = "Очистить черновик"
+        navigationItem.leftItemsSupplementBackButton = true
+        let historyItem = UIBarButtonItem(image:UIImage(systemName:"line.3.horizontal"),style:.plain,target:self,action:#selector(showHistory))
+        historyItem.tintColor = .white; historyItem.accessibilityLabel = "История изображений"
+        navigationItem.leftBarButtonItems = [historyItem]
         let refresh = UIBarButtonItem(image:UIImage(systemName:"arrow.clockwise"),style:.plain,target:self,action:#selector(refreshCatalogue))
         refresh.accessibilityLabel = "Обновить модели изображений"
         if let clear = navigationItem.rightBarButtonItem { navigationItem.rightBarButtonItems = [clear,refresh] }
@@ -4391,7 +4460,9 @@ private final class GoldgramOUImageStudioScreen: UIViewController, UITextViewDel
         referenceButton.addTarget(self,action:#selector(referenceActions),for:.touchUpInside)
         historyButton.addTarget(self,action:#selector(showHistory),for:.touchUpInside)
         referenceLabel.font = .preferredFont(forTextStyle:.caption1); referenceLabel.textColor = .secondaryLabel; referenceLabel.numberOfLines = 0
-        let tools = UIStackView(arrangedSubviews:[referenceButton,historyButton])
+        GoldgramOUAppearance.button(presetButton); presetButton.setTitle("Промпт",for:.normal)
+        presetButton.addTarget(self,action:#selector(showPromptTools),for:.touchUpInside)
+        let tools = UIStackView(arrangedSubviews:[referenceButton,historyButton,presetButton])
         tools.axis = .horizontal; tools.distribution = .fillEqually; tools.spacing = 8
         let composer = UIStackView(arrangedSubviews:[referenceLabel,input,actions,tools])
         composer.axis = .vertical; composer.backgroundColor = UIColor(white:0.13,alpha:1)
@@ -4401,7 +4472,7 @@ private final class GoldgramOUImageStudioScreen: UIViewController, UITextViewDel
         composer.layoutMargins = UIEdgeInsets(top:2,left:6,bottom:4,right:6)
         let stack = UIStackView(arrangedSubviews:[status,scroll,composer])
         stack.axis = .vertical; stack.spacing = 8; stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
+        view.addSubview(stack); rootContentStack = stack
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor,constant:6),
             stack.leadingAnchor.constraint(equalTo:view.safeAreaLayoutGuide.leadingAnchor,constant:12),
@@ -4421,9 +4492,11 @@ private final class GoldgramOUImageStudioScreen: UIViewController, UITextViewDel
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        closeHistoryDrawer()
         if isMovingFromParent || navigationController?.topViewController !== self || navigationController?.isBeingDismissed == true { end(cancel:true); clearLocal() }
     }
     @objc private func backgrounded() {
+        closeHistoryDrawer()
         let interrupted = paid, refreshing = operation != nil && !paid
         end(cancel:true); clearLocal()
         if refreshing { catalogueNote = catalogue == nil ? "Каталог не проверен · модели из документации" : "Последний каталог"; feedback = "Обновление каталога остановлено." }
@@ -4434,11 +4507,14 @@ private final class GoldgramOUImageStudioScreen: UIViewController, UITextViewDel
         if !scopeCurrent() { invalidate() }
     }
     private func invalidate() {
+        closeHistoryDrawer()
         invalidated = true; end(cancel:true); clearLocal()
         if let presentedViewController { presentedViewController.dismiss(animated:false) }
         render()
     }
     private func clearLocal() {
+        closeHistoryDrawer()
+        title = "OU Image Studio"
         confirmation = nil
         prompt.resignFirstResponder(); prompt.text = ""; userBubble.text = nil; resultNote.text = nil
         previewImage.image = nil; previewImage.isHidden = true
@@ -4494,6 +4570,8 @@ private final class GoldgramOUImageStudioScreen: UIViewController, UITextViewDel
         prepareButton.accessibilityLabel = busy ? "Остановить запрос" : "Создать изображение"
         prepareButton.isEnabled = !invalidated && (busy || (initialKey != nil && availableModels.contains(model) && draft() != nil))
         referenceButton.isEnabled = !invalidated && !busy; historyButton.isEnabled = !invalidated && !busy
+        presetButton.isEnabled = !invalidated && !busy
+        navigationItem.leftBarButtonItems?.forEach { $0.isEnabled = !invalidated && (!busy || historyDrawer != nil) }
         referenceLabel.isHidden = reference == nil
         referenceLabel.text = reference == nil ? nil : "Редактирование · одно выбранное фото (до 1600 px)"
         resultButton.isHidden = result == nil
@@ -4503,7 +4581,37 @@ private final class GoldgramOUImageStudioScreen: UIViewController, UITextViewDel
         userBubble.superview?.isHidden = userBubble.text == nil
         resultNote.isHidden = resultNote.text == nil
     }
-    func textViewDidChange(_ textView: UITextView) { render() }
+    func textViewDidChange(_ textView: UITextView) {
+        // Typing changes only the composer, not the history or result view.
+        prepareButton.isEnabled = !invalidated && (busy || (initialKey != nil && availableModels.contains(model) && draft() != nil))
+        prepareButton.alpha = prepareButton.isEnabled ? 1 : 0.35
+        placeholder.isHidden = !(prompt.text ?? "").isEmpty
+    }
+    @objc private func showPromptTools() {
+        guard valid(), !busy, presentedViewController == nil else { return }
+        closeHistoryDrawer()
+        let sheet = UIAlertController(title:"Промпт и пресеты",message:"Локальные улучшения. Текст остаётся на устройстве до подтверждения генерации.",preferredStyle:.actionSheet)
+        sheet.addAction(UIAlertAction(title:"Улучшить промпт",style:.default) { [weak self] _ in
+            guard let self, self.valid(), !self.busy else { return }
+            self.applyPrompt(GoldgramOUImagePromptTools.improved(self.prompt.text ?? "",editing:self.reference != nil,limit:self.model.promptLimit))
+        })
+        for preset in GoldgramOUImagePromptTools.presets {
+            sheet.addAction(UIAlertAction(title:preset.title,style:.default) { [weak self] _ in
+                guard let self, self.valid(), !self.busy else { return }
+                self.applyPrompt(GoldgramOUImagePromptTools.applying(self.prompt.text ?? "",suffix:preset.suffix,limit:self.model.promptLimit))
+            })
+        }
+        sheet.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        sheet.popoverPresentationController?.sourceView = presetButton
+        sheet.popoverPresentationController?.sourceRect = presetButton.bounds
+        present(sheet,animated:true)
+    }
+    private func applyPrompt(_ value: String?) {
+        guard let value else { feedback = "Введите описание или сократите промпт до лимита модели."; render(); return }
+        prompt.text = value
+        feedback = "Промпт подготовлен локально. Проверьте текст и отправьте вручную."
+        render()
+    }
     func textView(_ textView:UITextView,shouldChangeTextIn range:NSRange,replacementText text:String) -> Bool {
         guard !invalidated, text.utf8.count <= 32000, let current = textView.text,
               let swiftRange = Range(range,in:current) else { return false }
@@ -4600,13 +4708,8 @@ private final class GoldgramOUImageStudioScreen: UIViewController, UITextViewDel
                     self.reference = nil; self.referenceRevision = UUID(); self.reconcileModel()
                     let entry = GoldgramOUImageV2.Entry(id:UUID(),date:Date(),model:draft.model,prompt:draft.prompt,size:draft.size,ext:image.ext,bytes:image.bytes.count)
                     self.resultEntry = nil
-                    if let history = self.historyStore {
-                        do { try history.append(entry,bytes:image.bytes); self.resultEntry = entry }
-                        catch { self.feedback = "История не сохранена: лимит 20 работ или ошибка хранения. Результат доступен до выхода." }
-                    }
                     self.resultNote.text = "Изображение готово · "+draft.model+"\nПредпросмотр до 1600 px; сохранение оригинала."
-                    if self.resultEntry != nil { self.feedback = "Готово · сохранено в истории. Точное списание проверяйте по балансу OU." }
-                    else if self.feedback.isEmpty { self.feedback = "История недоступна; сохраните результат вручную в Фото." }
+                    self.persistHistory(entry,bytes:image.bytes)
                 } else {
                     self.resultNote.text = "Изображение не получено."
                     self.feedback = GoldgramOUTransportFailure.paid(error ?? "Неверный или слишком большой ответ изображения.")
@@ -4699,9 +4802,27 @@ private final class GoldgramOUImageStudioScreen: UIViewController, UITextViewDel
     private func saveCurrentHistory() {
         guard valid(), !busy, resultEntry == nil, let result, let lastDraft, let history = historyStore else { return }
         let entry = GoldgramOUImageV2.Entry(id:UUID(),date:Date(),model:lastDraft.model,prompt:lastDraft.prompt,size:lastDraft.size,ext:result.ext,bytes:result.bytes.count)
-        do { try history.append(entry,bytes:result.bytes); resultEntry = entry; feedback = "Сохранено в истории." }
-        catch { feedback = "Не удалось сохранить в историю. Проверьте лимит 20 работ." }
-        render()
+        _ = history
+        persistHistory(entry,bytes:result.bytes)
+    }
+    private func persistHistory(_ entry: GoldgramOUImageV2.Entry, bytes: Data) {
+        guard valid(), !busy, let history = historyStore else {
+            feedback = "История недоступна; сохраните результат вручную в Фото."; render(); return
+        }
+        let token = UUID(); localWork = token; feedback = "Сохранение в историю…"; render()
+        GoldgramOUImageHistory.workQueue.async { [weak self] in
+            let saved = (try? history.append(entry,bytes:bytes)) != nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.localWork == token else { return }
+                self.localWork = nil
+                guard self.valid() else { self.invalidate(); return }
+                if saved {
+                    self.resultEntry = entry; self.title = entry.displayTitle
+                    self.feedback = "Сохранено в истории. Точное списание проверяйте по балансу OU."
+                } else { self.feedback = "Не удалось сохранить в историю. Проверьте свободное место; оригинал доступен до выхода." }
+                self.render()
+            }
+        }
     }
     private func savePhoto() {
         guard valid(), !busy, let result else { return }
@@ -4733,61 +4854,143 @@ private final class GoldgramOUImageStudioScreen: UIViewController, UITextViewDel
         if let entry = resultEntry, let history = historyStore, let saved = try? history.url(entry) { url = saved }
         else {
             // A failed history save must not silently export to an unprotected temporary file.
-            feedback = "Для отправки освободите место в истории или сохраните изображение в Фото."; render(); return
+            feedback = "Для отправки сохраните результат в историю или в Фото."; render(); return
         }
         let share = UIActivityViewController(activityItems:[url],applicationActivities:nil)
         share.popoverPresentationController?.sourceView = resultButton; share.popoverPresentationController?.sourceRect = resultButton.bounds
         present(share,animated:true)
     }
+    private func closeHistoryDrawer() {
+        guard let drawer = historyDrawer else { return }
+        historyDrawer = nil; drawer.endEditing(true); drawer.removeFromSuperview()
+        rootContentStack?.accessibilityElementsHidden = false
+    }
     @objc private func showHistory() {
-        guard valid(), !busy, let history = historyStore else { return }
-        let entries: [GoldgramOUImageV2.Entry]
-        do { entries = try history.list() } catch { feedback = "История не читается. Исходные файлы не изменены."; render(); return }
-        let sheet = UIAlertController(title:"История изображений · "+String(entries.count)+"/20",message:entries.isEmpty ? "Пока нет сохранённых изображений." : "Выберите работу. История хранится только на устройстве.",preferredStyle:.actionSheet)
-        for entry in entries {
-            let title = String(entry.prompt.prefix(48))+" · "+entry.model
-            sheet.addAction(UIAlertAction(title:title,style:.default) { [weak self] _ in self?.historyActions(entry) })
+        if historyDrawer != nil { closeHistoryDrawer(); return }
+        guard valid(), !busy, presentedViewController == nil, let history = historyStore else { return }
+        prompt.resignFirstResponder()
+        let token = UUID(); localWork = token; feedback = "Загрузка списка истории…"; render()
+        GoldgramOUImageHistory.workQueue.async { [weak self] in
+            let items = try? history.summaries()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.localWork == token else { return }
+                self.localWork = nil
+                guard self.valid(), self.presentedViewController == nil else { self.invalidate(); return }
+                guard let items else { self.feedback = "История не читается. Исходные файлы не изменены."; self.render(); return }
+                self.feedback = ""; self.render()
+                self.presentHistoryDrawer(items)
+            }
         }
-        sheet.addAction(UIAlertAction(title:"Закрыть",style:.cancel))
-        sheet.popoverPresentationController?.sourceView = historyButton; sheet.popoverPresentationController?.sourceRect = historyButton.bounds
-        present(sheet,animated:true)
     }
-    private func historyActions(_ entry: GoldgramOUImageV2.Entry) {
-        guard valid(), !busy, let history = historyStore else { return }
-        let alert = UIAlertController(title:entry.model,message:entry.prompt,preferredStyle:.alert)
-        alert.addAction(UIAlertAction(title:"Открыть",style:.default) { [weak self] _ in self?.openHistory(entry) })
-        alert.addAction(UIAlertAction(title:"Удалить",style:.destructive) { [weak self] _ in
-            guard let self,self.valid(), !self.busy else { return }
-            do {
-                try history.remove(entry)
-                if self.resultEntry == entry { self.resultEntry = nil; self.result = nil; self.lastDraft = nil; self.previewImage.image = nil; self.previewImage.isHidden = true; self.resultNote.text = nil; self.userBubble.text = nil }
-                self.feedback = "Изображение удалено из истории."
-            } catch { self.feedback = "Не удалось удалить изображение." }
-            self.render()
-        })
-        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
-        present(alert,animated:true)
+    private func presentHistoryDrawer(_ items:[GoldgramOUImageHistory.Summary]) {
+        guard valid(), !busy, historyDrawer == nil, presentedViewController == nil else { return }
+        let drawer = GoldgramOUChatScreen.DialogueDrawer(
+            items:items.map { .init(id:$0.id,title:$0.title,pinned:false,updated:$0.date) },
+            active:resultEntry?.id,imageMode:true,
+            onClose:{ [weak self] in self?.closeHistoryDrawer() },
+            onNew:{ [weak self] in
+                guard let self,self.valid(), !self.busy else { return }
+                self.clearLocal(); self.feedback = ""; self.render()
+            },
+            onSettings:{ [weak self] in self?.closeHistoryDrawer(); self?.showPromptTools() },
+            onChoose:{ [weak self] id in self?.closeHistoryDrawer(); self?.selectHistory(id,manage:false) },
+            onManage:{ [weak self] id in self?.closeHistoryDrawer(); self?.selectHistory(id,manage:true) })
+        drawer.translatesAutoresizingMaskIntoConstraints = false
+        historyDrawer = drawer; view.addSubview(drawer)
+        rootContentStack?.accessibilityElementsHidden = true
+        NSLayoutConstraint.activate([
+            drawer.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor),
+            drawer.leadingAnchor.constraint(equalTo:view.leadingAnchor),
+            drawer.trailingAnchor.constraint(equalTo:view.trailingAnchor)
+        ])
+        if #available(iOS 15.0, *) { drawer.bottomAnchor.constraint(equalTo:view.keyboardLayoutGuide.topAnchor).isActive = true }
+        else { drawer.bottomAnchor.constraint(equalTo:view.safeAreaLayoutGuide.bottomAnchor).isActive = true }
+        view.layoutIfNeeded(); drawer.animateIn()
     }
-    private func openHistory(_ entry: GoldgramOUImageV2.Entry) {
+    private func selectHistory(_ id: UUID, manage: Bool) {
         guard valid(), !busy, let history = historyStore else { return }
-        let token = UUID(); localWork = token; feedback = "Открытие изображения…"; render()
-        DispatchQueue.global(qos:.utility).async { [weak self] in
-            let image = (try? history.read(entry)).flatMap { GoldgramOUImageTransport.image($0) }
+        let token = UUID(); localWork = token; feedback = "Открытие истории…"; render()
+        GoldgramOUImageHistory.workQueue.async { [weak self] in
+            let entry = try? history.entry(id:id)
+            let image = manage ? nil : entry.flatMap { try? history.read($0) }.flatMap { GoldgramOUImageTransport.image($0) }
             DispatchQueue.main.async { [weak self] in
                 guard let self,self.localWork == token else { return }
                 self.localWork = nil
                 guard self.valid() else { self.invalidate(); return }
-                guard let image, image.ext == entry.ext, image.bytes.count == entry.bytes else { self.feedback = "Изображение не читается."; self.render(); return }
+                guard let entry else { self.feedback = "Запись не читается."; self.render(); return }
+                if manage { self.feedback = ""; self.render(); self.historyActions(entry); return }
+                guard let image, image.ext == entry.ext, image.bytes.count == entry.bytes else {
+                    self.feedback = "Изображение не читается."; self.render(); return
+                }
                 self.result = image; self.resultEntry = entry
-                self.lastDraft = GoldgramOUImageDraft.prepare(modelID:entry.model,prompt:entry.prompt,size:entry.size)
+                self.lastDraft = GoldgramOUImageDraft.prepare(modelID:entry.model,prompt:entry.prompt,size:entry.size,editing:GoldgramOUImageDraft.editModels.contains(where:{$0.id == entry.model}))
                 self.reference = nil; self.referenceRevision = UUID(); self.reconcileModel()
-                self.userBubble.text = entry.prompt
+                self.prompt.text = ""; self.userBubble.text = entry.prompt
                 self.previewImage.image = UIImage(cgImage:image.preview); self.previewImage.isHidden = false
+                self.title = entry.displayTitle
                 self.resultNote.text = "Из истории · "+entry.model; self.feedback = ""
                 self.render()
             }
         }
     }
+    private func historyActions(_ entry: GoldgramOUImageV2.Entry) {
+        guard valid(), !busy else { return }
+        let alert = UIAlertController(title:entry.displayTitle,message:entry.model,preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Открыть",style:.default) { [weak self] _ in self?.selectHistory(entry.id,manage:false) })
+        alert.addAction(UIAlertAction(title:"Переименовать",style:.default) { [weak self] _ in self?.renameHistory(entry) })
+        alert.addAction(UIAlertAction(title:"Удалить",style:.destructive) { [weak self] _ in self?.confirmDeleteHistory(entry) })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        present(alert,animated:true)
+    }
+    private func renameHistory(_ entry: GoldgramOUImageV2.Entry) {
+        guard valid(), !busy else { return }
+        let alert = UIAlertController(title:"Переименовать историю",message:"Название изменится, исходный промпт и изображение останутся прежними.",preferredStyle:.alert)
+        alert.addTextField { $0.text = entry.displayTitle; $0.clearButtonMode = .whileEditing }
+        alert.addAction(UIAlertAction(title:"Сохранить",style:.default) { [weak self,weak alert] _ in
+            guard let self,self.valid(), !self.busy, let title = GoldgramOUImageV2.normalizedTitle(alert?.textFields?.first?.text ?? "") else {
+                self?.feedback = "Название должно содержать от 1 до 160 символов."; self?.render(); return
+            }
+            self.mutateHistory(entry,title:title)
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        present(alert,animated:true)
+    }
+    private func confirmDeleteHistory(_ entry: GoldgramOUImageV2.Entry) {
+        guard valid(), !busy else { return }
+        let alert = UIAlertController(title:"Удалить историю?",message:"Изображение и промпт будут удалены из локальной истории OU. Копии в Фото и Telegram не удаляются.",preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Удалить",style:.destructive) { [weak self] _ in self?.mutateHistory(entry,title:nil) })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        present(alert,animated:true)
+    }
+    private func mutateHistory(_ entry: GoldgramOUImageV2.Entry,title: String?) {
+        guard valid(), !busy, let history = historyStore else { return }
+        let token = UUID(); localWork = token; feedback = "Обновление истории…"; render()
+        GoldgramOUImageHistory.workQueue.async { [weak self] in
+            var renamed: GoldgramOUImageV2.Entry?
+            var success = false
+            do {
+                if let title { renamed = try history.rename(entry,title:title) }
+                else { try history.remove(entry) }
+                success = true
+            } catch {}
+            let changed = renamed, completed = success
+            DispatchQueue.main.async { [weak self] in
+                guard let self,self.localWork == token else { return }
+                self.localWork = nil
+                guard self.valid() else { self.invalidate(); return }
+                if completed {
+                    if self.resultEntry?.id == entry.id {
+                        if let changed { self.resultEntry = changed; self.title = changed.displayTitle }
+                        else { self.clearLocal() }
+                    }
+                    self.feedback = title == nil ? "История удалена." : "История переименована."
+                } else { self.feedback = "Не удалось изменить историю. Исходная запись не перезаписана." }
+                self.render()
+                if completed { self.showHistory() }
+            }
+        }
+    }
+
 }
 
 private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate, UITextViewDelegate {
@@ -4923,7 +5126,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private weak var rootContentStack:UIStackView?
     private var dialogueDrawer:DialogueDrawer?
     // Local metadata only. The drawer owns no archive pages, prompts, credentials or requests.
-    private final class DialogueDrawer:UIView, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate {
+    fileprivate final class DialogueDrawer:UIView, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate {
         struct Item {
             let id:UUID
             let title:String
@@ -4932,6 +5135,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         }
         private let items:[Item]
         private let active:UUID?
+        private let imageMode:Bool
         private var sections:[(title:String,items:[Item])] = []
         private let list = UITableView(frame:.zero,style:.plain)
         private let search = UISearchBar()
@@ -4943,8 +5147,8 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         private let onSettings:()->Void
         private let onChoose:(UUID)->Void
         private let onManage:(UUID)->Void
-        init(items:[Item],active:UUID?,onClose:@escaping ()->Void,onNew:@escaping ()->Void,onSettings:@escaping ()->Void,onChoose:@escaping (UUID)->Void,onManage:@escaping (UUID)->Void) {
-            self.items = items; self.active = active
+        init(items:[Item],active:UUID?,imageMode:Bool = false,onClose:@escaping ()->Void,onNew:@escaping ()->Void,onSettings:@escaping ()->Void,onChoose:@escaping (UUID)->Void,onManage:@escaping (UUID)->Void) {
+            self.items = items; self.active = active; self.imageMode = imageMode
             self.onClose = onClose; self.onNew = onNew; self.onSettings = onSettings
             self.onChoose = onChoose; self.onManage = onManage
             super.init(frame:.zero)
@@ -4969,7 +5173,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                 panel.widthAnchor.constraint(lessThanOrEqualToConstant:380)
             ])
             let heading = UILabel()
-            heading.text = "OpenUncensored"; heading.font = .preferredFont(forTextStyle:.headline)
+            heading.text = imageMode ? "OU Image Studio" : "OpenUncensored"; heading.font = .preferredFont(forTextStyle:.headline)
             heading.textColor = .white; heading.adjustsFontForContentSizeCategory = true
             heading.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
             let close = UIButton(type:.system)
@@ -4978,14 +5182,14 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             close.widthAnchor.constraint(equalToConstant:44).isActive = true
             close.heightAnchor.constraint(equalToConstant:44).isActive = true
             let header = UIStackView(arrangedSubviews:[heading,close]); header.alignment = .center
-            search.searchBarStyle = .minimal; search.placeholder = "Поиск диалогов"; search.delegate = self
+            search.searchBarStyle = .minimal; search.placeholder = imageMode ? "Поиск изображений" : "Поиск диалогов"; search.delegate = self
             search.tintColor = .white
             if #available(iOS 13.0, *) { search.searchTextField.textColor = .white }
             let new = UIButton(type:.system)
             configure(new,title:"Новый чат",symbol:"square.and.pencil")
             new.addTarget(self,action:#selector(newTapped),for:.touchUpInside)
             let settings = UIButton(type:.system)
-            configure(settings,title:"Настройки OU",symbol:"gearshape")
+            configure(settings,title:imageMode ? "Пресеты и промпт" : "Настройки OU",symbol:imageMode ? "wand.and.stars" : "gearshape")
             settings.addTarget(self,action:#selector(settingsTapped),for:.touchUpInside)
             list.dataSource = self; list.delegate = self
             list.backgroundColor = .clear; list.separatorStyle = .none
@@ -5041,7 +5245,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                 groups[index].items.append(item)
             }
             sections = groups.filter { !$0.items.isEmpty }
-            empty.text = query.isEmpty ? "Диалогов пока нет" : "Ничего не найдено"
+            empty.text = query.isEmpty ? (imageMode ? "Изображений пока нет" : "Диалогов пока нет") : "Ничего не найдено"
             empty.isHidden = !sections.isEmpty
             list.reloadData()
         }
@@ -5058,7 +5262,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             cell.textLabel?.font = .preferredFont(forTextStyle:.body)
             cell.textLabel?.adjustsFontForContentSizeCategory = true; cell.textLabel?.numberOfLines = 2
             cell.textLabel?.textColor = .white
-            cell.imageView?.image = UIImage(systemName:item.id == active ? "checkmark.circle.fill" : (item.pinned ? "pin.fill" : "bubble.left"))
+            cell.imageView?.image = UIImage(systemName:item.id == active ? "checkmark.circle.fill" : (item.pinned ? "pin.fill" : (imageMode ? "photo" : "bubble.left")))
             cell.imageView?.tintColor = item.id == active ? .white : .secondaryLabel
             cell.accessoryType = .detailButton
             let highlight = UIView(); highlight.backgroundColor = UIColor(white:0.22,alpha:1); highlight.layer.cornerRadius = 10
