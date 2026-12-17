@@ -3892,6 +3892,243 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
 // This screen has no Telegram chat context, draft, history bridge or automatic send capability.
 @MainActor
 // Native second-provider chat. No JS bridge, Telegram content, or DeepSeek data transfer.
+// BEGIN GOLDGRAM_OU_IMAGE_DRAFT_V1
+private enum GoldgramOUImageDraft {
+    struct Model: Equatable {
+        let id: String
+        let title: String
+        let detail: String
+        let milliUSD: Int
+        let promptLimit: Int
+    }
+    // Documentation snapshot, not an authenticated or live availability check.
+    static let models: [Model] = [
+        .init(id:"z-image-turbo",title:"Z-Image Turbo",detail:"Быстрые фото",milliUSD:10,promptLimit:1500),
+        .init(id:"chroma",title:"Chroma",detail:"Универсальная генерация",milliUSD:10,promptLimit:1500),
+        .init(id:"qwen-image",title:"Qwen Image",detail:"Изображения с текстом",milliUSD:30,promptLimit:1500),
+        .init(id:"qwen-image-3-uncensored",title:"Qwen Image 3",detail:"Детализированные изображения",milliUSD:40,promptLimit:8000),
+        .init(id:"hidream-o1-dev",title:"HiDream O1 Dev",detail:"Высокое разрешение",milliUSD:20,promptLimit:8000),
+        .init(id:"juggernaut-xl",title:"Juggernaut XL",detail:"Фотореализм",milliUSD:13,promptLimit:8000),
+        .init(id:"cyberrealistic-xl",title:"CyberRealistic XL",detail:"Портреты",milliUSD:15,promptLimit:8000),
+        .init(id:"wai-illustrious",title:"WAI Illustrious",detail:"Аниме и иллюстрации",milliUSD:13,promptLimit:8000)
+    ]
+    static let sizes = ["1024x1024", "1024x1536", "1536x1024", "1024x1792", "1792x1024", "512x512", "auto"]
+    struct Request: Codable, Equatable {
+        let model: String
+        let prompt: String
+        let size: String
+        let n: Int
+        let response_format: String
+    }
+    static func prepare(modelID: String, prompt: String, size: String) -> Request? {
+        guard let model = models.first(where: { $0.id == modelID }), sizes.contains(size) else { return nil }
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.unicodeScalars.count <= model.promptLimit,
+              text.utf8.count <= 4 * model.promptLimit else { return nil }
+        return Request(model:model.id,prompt:text,size:size,n:1,response_format:"b64_json")
+    }
+}
+// END GOLDGRAM_OU_IMAGE_DRAFT_V1
+
+// IS-02 foundation: local composer only. No credentials, network or disk history.
+private final class GoldgramOUImageStudioScreen: UIViewController, UITextViewDelegate {
+    private let scopeValid: () -> Bool
+    private var model = GoldgramOUImageDraft.models[0]
+    private var size = GoldgramOUImageDraft.sizes[0]
+    private var invalidated = false
+    private let modelButton = UIButton(type:.system)
+    private let sizeButton = UIButton(type:.system)
+    private let prepareButton = UIButton(type:.system)
+    private let prompt = UITextView()
+    private let status = UILabel()
+    private let placeholder = UILabel()
+    private let userBubble = UILabel()
+    private let resultNote = UILabel()
+    private let conversation = UIStackView()
+    private let scroll = UIScrollView()
+
+    init(scopeValid: @escaping () -> Bool) {
+        self.scopeValid = scopeValid
+        super.init(nibName:nil,bundle:nil)
+    }
+    required init?(coder: NSCoder) { return nil }
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    private func valid() -> Bool {
+        !invalidated && UIApplication.shared.applicationState == .active &&
+        navigationController?.topViewController === self && viewIfLoaded?.window != nil && scopeValid()
+    }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        overrideUserInterfaceStyle = .dark
+        title = "OU Image Studio"
+        view.backgroundColor = .black
+        view.tintColor = GoldgramOUAppearance.accent
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = .black; appearance.shadowColor = .clear
+        appearance.titleTextAttributes = [.foregroundColor:UIColor.white]
+        navigationItem.standardAppearance = appearance
+        navigationItem.scrollEdgeAppearance = appearance
+        navigationItem.compactAppearance = appearance
+        navigationItem.rightBarButtonItem = UIBarButtonItem(image:UIImage(systemName:"square.and.pencil"),style:.plain,target:self,action:#selector(clearDraft))
+        navigationItem.rightBarButtonItem?.accessibilityLabel = "Очистить черновик"
+        for label in [status,placeholder,userBubble,resultNote] {
+            label.numberOfLines = 0; label.font = .preferredFont(forTextStyle:.body)
+            label.adjustsFontForContentSizeCategory = true
+        }
+        status.font = .preferredFont(forTextStyle:.footnote); status.textColor = .secondaryLabel
+        placeholder.text = "Опишите изображение…"; placeholder.textColor = .placeholderText
+        placeholder.isUserInteractionEnabled = false
+        userBubble.textColor = .label; userBubble.backgroundColor = UIColor(white:0.17,alpha:1)
+        userBubble.layer.cornerRadius = 16; userBubble.layer.masksToBounds = true
+        resultNote.textColor = .secondaryLabel
+        let introduction = UILabel()
+        introduction.text = "Изображения OU\nВыберите модель и опишите будущую картинку."
+        introduction.font = .preferredFont(forTextStyle:.title3)
+        introduction.adjustsFontForContentSizeCategory = true; introduction.numberOfLines = 0
+        introduction.textAlignment = .center
+        let bubbleRow = UIStackView(arrangedSubviews:[UIView(),userBubble])
+        bubbleRow.axis = .horizontal; bubbleRow.alignment = .center
+        userBubble.widthAnchor.constraint(lessThanOrEqualTo:bubbleRow.widthAnchor,multiplier:0.85).isActive = true
+        userBubble.setContentHuggingPriority(.required,for:.horizontal)
+        conversation.axis = .vertical; conversation.spacing = 14
+        conversation.addArrangedSubview(introduction)
+        conversation.addArrangedSubview(bubbleRow)
+        conversation.addArrangedSubview(resultNote)
+        conversation.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(conversation); scroll.keyboardDismissMode = .interactive
+        scroll.setContentCompressionResistancePriority(.defaultLow,for:.vertical)
+        NSLayoutConstraint.activate([
+            conversation.topAnchor.constraint(equalTo:scroll.contentLayoutGuide.topAnchor,constant:20),
+            conversation.leadingAnchor.constraint(equalTo:scroll.contentLayoutGuide.leadingAnchor,constant:8),
+            conversation.trailingAnchor.constraint(equalTo:scroll.contentLayoutGuide.trailingAnchor,constant:-8),
+            conversation.bottomAnchor.constraint(equalTo:scroll.contentLayoutGuide.bottomAnchor,constant:-12),
+            conversation.widthAnchor.constraint(equalTo:scroll.frameLayoutGuide.widthAnchor,constant:-16)
+        ])
+        GoldgramOUAppearance.editor(prompt)
+        prompt.backgroundColor = .clear; prompt.textColor = .label; prompt.tintColor = .white
+        prompt.delegate = self; prompt.accessibilityLabel = "Промпт изображения"
+        prompt.heightAnchor.constraint(equalToConstant:88).isActive = true
+        let input = UIView()
+        for item in [prompt as UIView,placeholder as UIView] { item.translatesAutoresizingMaskIntoConstraints = false; input.addSubview(item) }
+        NSLayoutConstraint.activate([
+            prompt.topAnchor.constraint(equalTo:input.topAnchor), prompt.bottomAnchor.constraint(equalTo:input.bottomAnchor),
+            prompt.leadingAnchor.constraint(equalTo:input.leadingAnchor), prompt.trailingAnchor.constraint(equalTo:input.trailingAnchor),
+            placeholder.leadingAnchor.constraint(equalTo:input.leadingAnchor,constant:14),
+            placeholder.trailingAnchor.constraint(lessThanOrEqualTo:input.trailingAnchor,constant:-10),
+            placeholder.topAnchor.constraint(equalTo:input.topAnchor,constant:12)
+        ])
+        GoldgramOUAppearance.button(modelButton); GoldgramOUAppearance.button(sizeButton)
+        modelButton.titleLabel?.numberOfLines = 2
+        modelButton.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        modelButton.addTarget(self,action:#selector(chooseModel),for:.touchUpInside)
+        sizeButton.addTarget(self,action:#selector(chooseSize),for:.touchUpInside)
+        prepareButton.setImage(UIImage(systemName:"arrow.up"),for:.normal)
+        prepareButton.accessibilityLabel = "Проверить запрос локально"
+        prepareButton.backgroundColor = .white; prepareButton.tintColor = .black
+        prepareButton.layer.cornerRadius = 22
+        prepareButton.widthAnchor.constraint(equalToConstant:44).isActive = true
+        prepareButton.heightAnchor.constraint(equalToConstant:44).isActive = true
+        prepareButton.addTarget(self,action:#selector(prepareDraft),for:.touchUpInside)
+        let actions = UIStackView(arrangedSubviews:[modelButton,sizeButton,prepareButton])
+        actions.axis = .horizontal; actions.spacing = 8; actions.alignment = .center
+        let composer = UIStackView(arrangedSubviews:[input,actions])
+        composer.axis = .vertical; composer.backgroundColor = UIColor(white:0.13,alpha:1)
+        composer.layer.cornerRadius = 24; composer.layer.borderWidth = 1
+        composer.layer.borderColor = UIColor(white:0.25,alpha:1).cgColor
+        composer.isLayoutMarginsRelativeArrangement = true
+        composer.layoutMargins = UIEdgeInsets(top:2,left:6,bottom:4,right:6)
+        let stack = UIStackView(arrangedSubviews:[status,scroll,composer])
+        stack.axis = .vertical; stack.spacing = 8; stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor,constant:6),
+            stack.leadingAnchor.constraint(equalTo:view.safeAreaLayoutGuide.leadingAnchor,constant:12),
+            stack.trailingAnchor.constraint(equalTo:view.safeAreaLayoutGuide.trailingAnchor,constant:-12)
+        ])
+        if #available(iOS 15.0, *) { stack.bottomAnchor.constraint(equalTo:view.keyboardLayoutGuide.topAnchor,constant:-6).isActive = true }
+        else { stack.bottomAnchor.constraint(equalTo:view.safeAreaLayoutGuide.bottomAnchor,constant:-6).isActive = true }
+        NotificationCenter.default.addObserver(self,selector:#selector(backgrounded),name:UIApplication.didEnterBackgroundNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(registryChanged),name:.goldgramPluginsChanged,object:nil)
+        render()
+    }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !scopeValid() { invalidate() } else { render() }
+    }
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isMovingFromParent || navigationController?.isBeingDismissed == true { clearLocal() }
+    }
+    @objc private func backgrounded() { clearLocal(); render() }
+    @objc private func registryChanged() {
+        if !scopeValid() { invalidate() }
+    }
+    private func invalidate() { invalidated = true; clearLocal(); render() }
+    private func clearLocal() {
+        prompt.resignFirstResponder(); prompt.text = ""; userBubble.text = nil; resultNote.text = nil
+    }
+    @objc private func clearDraft() {
+        guard valid() else { return }
+        clearLocal(); render()
+    }
+    private func render() {
+        guard isViewLoaded else { return }
+        let cost = String(format:"$%.3f",Double(model.milliUSD)/1000.0)
+        status.text = invalidated ? "Аккаунт или разрешения изменились. Откройте OU заново." :
+            "Предпросмотр · API ещё не подключён\n"+model.id+" · от "+cost+" / изображение · справочная цена"
+        modelButton.setTitle(model.title+" ▾",for:.normal)
+        sizeButton.setTitle(size+" ▾",for:.normal)
+        modelButton.isEnabled = !invalidated; sizeButton.isEnabled = !invalidated
+        prompt.isEditable = !invalidated
+        prepareButton.isEnabled = !invalidated && GoldgramOUImageDraft.prepare(modelID:model.id,prompt:prompt.text ?? "",size:size) != nil
+        prepareButton.alpha = prepareButton.isEnabled ? 1 : 0.35
+        placeholder.isHidden = !(prompt.text ?? "").isEmpty
+        userBubble.superview?.isHidden = userBubble.text == nil
+        resultNote.isHidden = resultNote.text == nil
+    }
+    func textViewDidChange(_ textView: UITextView) { render() }
+    func textView(_ textView:UITextView,shouldChangeTextIn range:NSRange,replacementText text:String) -> Bool {
+        guard !invalidated, text.utf8.count <= 32000, let current = textView.text,
+              let swiftRange = Range(range,in:current) else { return false }
+        return current.replacingCharacters(in:swiftRange,with:text).utf8.count <= 32000
+    }
+    @objc private func chooseModel() {
+        guard valid() else { return }
+        let sheet = UIAlertController(title:"Модель изображений",message:"Каталог из документации OU. Доступность по API-ключу не проверена.",preferredStyle:.actionSheet)
+        for choice in GoldgramOUImageDraft.models {
+            let cost = String(format:"$%.3f",Double(choice.milliUSD)/1000.0)
+            sheet.addAction(UIAlertAction(title:choice.title+" · "+cost,style:.default) { [weak self] _ in
+                guard let self,self.valid() else { return }; self.model = choice; self.render()
+            })
+        }
+        sheet.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        sheet.popoverPresentationController?.sourceView = modelButton
+        sheet.popoverPresentationController?.sourceRect = modelButton.bounds
+        present(sheet,animated:true)
+    }
+    @objc private func chooseSize() {
+        guard valid() else { return }
+        let sheet = UIAlertController(title:"Размер",message:"Общие размеры API; совместимость конкретной модели будет проверена при подключении.",preferredStyle:.actionSheet)
+        for choice in GoldgramOUImageDraft.sizes {
+            sheet.addAction(UIAlertAction(title:choice,style:.default) { [weak self] _ in
+                guard let self,self.valid() else { return }; self.size = choice; self.render()
+            })
+        }
+        sheet.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        sheet.popoverPresentationController?.sourceView = sizeButton
+        sheet.popoverPresentationController?.sourceRect = sizeButton.bounds
+        present(sheet,animated:true)
+    }
+    @objc private func prepareDraft() {
+        guard valid(), let request = GoldgramOUImageDraft.prepare(modelID:model.id,prompt:prompt.text ?? "",size:size) else { return }
+        userBubble.text = request.prompt
+        resultNote.text = "Локальный запрос готов · "+request.model+" · "+request.size+"\nИзображение не создано. Ничего не отправлено, списаний нет."
+        prompt.text = ""; prompt.resignFirstResponder(); render()
+    }
+}
+
 private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate, UITextViewDelegate {
     private let store: GoldgramPluginStore
     private let account: String
@@ -3934,6 +4171,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     private let settingsButton = UIButton(type:.system)
     private let telegramButton = UIButton(type:.system)
     private let financeButton = UIButton(type:.system)
+    private let imageStudioButton = UIButton(type:.system)
     private var metadataBusy = false
     private var metadataFailure = ""
     private var balanceFailure = ""
@@ -4331,6 +4569,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         settingsButton.addTarget(self,action:#selector(openCoreSettings),for:.touchUpInside)
         telegramButton.addTarget(self,action:#selector(openTelegramSettings),for:.touchUpInside)
         financeButton.addTarget(self,action:#selector(openOUFinance),for:.touchUpInside)
+        imageStudioButton.addTarget(self,action:#selector(openImageStudio),for:.touchUpInside)
         func tile(_ button: UIButton, _ title: String, _ symbol: String) {
             button.backgroundColor = GoldgramOUAppearance.panel; button.layer.cornerRadius = 16
             if #available(iOS 15.0, *) {
@@ -4345,6 +4584,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             button.heightAnchor.constraint(greaterThanOrEqualToConstant:84).isActive = true
         }
         tile(chatButton,"Чат с OU","bubble.left.and.bubble.right")
+        tile(imageStudioButton,"Изображения OU","photo.on.rectangle")
         chatButton.layer.borderWidth = 1; chatButton.layer.borderColor = accent.resolvedColor(with:traitCollection).cgColor
         tile(profilesButton,"Библиотека профилей","person.2")
         tile(historyButton,"История диалогов","clock.arrow.circlepath")
@@ -4374,7 +4614,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         }
         let dashboard = UIStackView(arrangedSubviews:[subtitle,balanceCard,modelCard])
         dashboard.axis = .vertical; dashboard.spacing = 12; dashboard.translatesAutoresizingMaskIntoConstraints = false
-        let tiles = [chatButton,profilesButton,historyButton,telegramButton,financeButton,refreshButton,keyButton,settingsButton]
+        let tiles = [chatButton,imageStudioButton,profilesButton,historyButton,telegramButton,financeButton,refreshButton,keyButton,settingsButton]
         let columns = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 1 : 2
         for offset in stride(from:0,to:tiles.count,by:columns) {
             let row = UIStackView(arrangedSubviews:Array(tiles[offset..<min(offset+columns,tiles.count)]))
@@ -4498,6 +4738,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         profilesButton.isEnabled = ready && !busy && profileBook != nil
         chatButton.isEnabled = ready && !busy; settingsButton.isEnabled = ready && !busy; telegramButton.isEnabled = ready && !busy
         financeButton.isEnabled = ready && !busy && hasKey && (expectedGrants.contains("gold.ai.usage") || expectedGrants.contains("gold.ai.balance"))
+        imageStudioButton.isEnabled = ready && !busy
         let telegramTitle = "Telegram · "+(core.telegram.provider == "ou" ? "OU" : "DeepSeek")
         if #available(iOS 15.0, *), var configuration = telegramButton.configuration { configuration.title = telegramTitle; telegramButton.configuration = configuration }
         else { telegramButton.setTitle(telegramTitle,for:.normal) }
@@ -4597,7 +4838,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     }
     private func updateChatChrome(ready:Bool,busy:Bool) {
         // Streaming updates must not reconstruct native menus on every chunk.
-        let controls = [clearButton,dialogTitleButton,chatHistoryButton,archivePagesButton,chatModelButton,chatProfileButton,contextButton,memoryButton,copyButton,financeButton,chatSettingsButton,chatButton,fileButton,templateButton,historyButton]
+        let controls = [clearButton,dialogTitleButton,chatHistoryButton,archivePagesButton,chatModelButton,chatProfileButton,contextButton,memoryButton,copyButton,financeButton,imageStudioButton,chatSettingsButton,chatButton,fileButton,templateButton,historyButton]
         let state = [showingChat,ready,busy]+controls.map { $0.isEnabled }
         guard chatChromeState != state else { return }
         chatChromeState = state
@@ -4653,6 +4894,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             UIMenu(title:"Инструменты",options:.displayInline,children:[
                 chatAction("Копировать последний ответ","doc.on.doc",copyButton),
                 chatAction("Финансы OU","chart.bar",financeButton),
+                chatAction("Изображения OU","photo.on.rectangle",imageStudioButton),
                 chatAction("Настройки OU","gearshape",chatSettingsButton),
                 chatAction("Центр OU","square.grid.2x2",chatButton),
                 switcher
@@ -5366,6 +5608,13 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             alert.addAction(UIAlertAction(title:"Копировать",style:.default) { _ in UIPasteboard.general.string = lines.joined(separator:"\n\n") })
             alert.addAction(UIAlertAction(title:"Закрыть",style:.cancel)); self.present(alert,animated:true)
         }
+    }
+    @objc private func openImageStudio() {
+        guard valid(), token == nil || metadataBusy, recallWork == nil, !archiveSearchBusy, fileSelection == nil, !fileReading else { return }
+        if metadataBusy { release() }
+        closeDialogueDrawer()
+        let screen = GoldgramOUImageStudioScreen(scopeValid: { [weak self] in self?.currentRecord() != nil })
+        navigationController?.pushViewController(screen,animated:true)
     }
     @objc private func toggleChat() {
         guard token == nil || metadataBusy, valid() else { return }
