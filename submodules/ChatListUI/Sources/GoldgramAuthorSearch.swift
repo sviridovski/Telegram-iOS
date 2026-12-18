@@ -39,12 +39,12 @@ private enum GoldgramThemePalette {
     static func rgb(_ role: String, theme: GoldgramThemePreference) -> UInt32? {
         guard theme == .gptDark else { return nil }
         switch role {
-        case "background": return 0x212121
-        case "surface": return 0x2F2F2F
-        case "text": return 0xEEEEEE
-        case "secondary", "tertiary": return 0x999999
-        case "separator": return 0x424242
-        case "accent": return 0xD4D4D4
+        case "background": return 0x000000
+        case "surface": return 0x101010
+        case "text", "secondary", "tertiary": return 0xFFFFFF
+        case "separator": return 0x303030
+        case "accent": return 0xFFFFFF
+        case "metric": return 0xA7F3B0
         case "danger": return 0xFF7878
         case "success": return 0x47D68B
         default: return nil
@@ -131,8 +131,8 @@ private final class GoldgramThemeSettingsScreen: UITableViewController {
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         section == 0
-            ? "Gold Edition сохраняет прежний стиль. GPT Dark — графитовая палитра. Выбор сохраняется на этом устройстве."
-            : "Движок 1.1: панель Goldgram, архив, локальный поиск и очистка архива. Остальные разделы подключаются постепенно; тема самого Telegram не меняется."
+            ? "Gold Edition сохраняет прежний стиль. GPT Dark — AMOLED-чёрный фон, белый текст и светло-зелёные счётчики. Выбор сохраняется на этом устройстве."
+            : "Движок 1.2: панель Goldgram, архив, локальный поиск и очистка архива. Остальные разделы подключаются постепенно; тема самого Telegram не меняется."
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
@@ -148,7 +148,7 @@ private final class GoldgramThemeSettingsScreen: UITableViewController {
         if indexPath.section == 0 {
             let theme = GoldgramThemePreference.allCases[indexPath.row]
             cell.textLabel?.text = theme == .gold ? "Gold Edition" : "GPT Dark"
-            cell.detailTextLabel?.text = theme == .gold ? "Оригинальное оформление" : "Графитовый минимализм"
+            cell.detailTextLabel?.text = theme == .gold ? "Оригинальное оформление" : "AMOLED-чёрный и белый текст"
             cell.imageView?.image = UIImage(systemName: theme == .gold ? "sparkles" : "moon.stars")
             cell.imageView?.tintColor = GoldgramThemeEngine.resolved("accent", fallback: .systemOrange)
             let selected = GoldgramThemePreference.load() == theme

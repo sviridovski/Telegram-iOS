@@ -344,10 +344,16 @@ private func runThemeChecks() {
     precondition(defaults.string(forKey: GoldgramThemePreference.key) == "future-unknown")
     defaults.set(Data([0,1]), forKey: GoldgramThemePreference.key)
     precondition(GoldgramThemePreference.load(defaults) == .gold)
-    let roles = ["background", "surface", "text", "secondary", "tertiary", "separator", "accent", "danger", "success"]
+    let roles = ["background", "surface", "text", "secondary", "tertiary", "separator", "accent", "metric", "danger", "success"]
     precondition(roles.allSatisfy { GoldgramThemePalette.rgb($0, theme: .gold) == nil })
     precondition(roles.allSatisfy { GoldgramThemePalette.rgb($0, theme: .gptDark) != nil })
     precondition(GoldgramThemePalette.rgb("unknown", theme: .gptDark) == nil)
+    precondition(GoldgramThemePalette.rgb("background", theme: .gptDark) == 0x000000)
+    precondition(GoldgramThemePalette.rgb("surface", theme: .gptDark) == 0x101010)
+    for role in ["text", "secondary", "tertiary", "accent"] {
+        precondition(GoldgramThemePalette.rgb(role, theme: .gptDark) == 0xFFFFFF)
+    }
+    precondition(GoldgramThemePalette.rgb("metric", theme: .gptDark) == 0xA7F3B0)
     func luminance(_ rgb: UInt32) -> Double {
         let shifts: [UInt32] = [16,8,0]
         let components: [Double] = shifts.map { Double((rgb >> $0) & 255) / 255.0 }
@@ -358,7 +364,7 @@ private func runThemeChecks() {
         return 0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2]
     }
     for bg in ["background", "surface"] {
-        for fg in ["text", "secondary", "accent", "danger", "success"] {
+        for fg in ["text", "secondary", "tertiary", "accent", "metric", "danger", "success"] {
             let a = luminance(GoldgramThemePalette.rgb(bg, theme: .gptDark)!)
             let b = luminance(GoldgramThemePalette.rgb(fg, theme: .gptDark)!)
             precondition((max(a,b)+0.05)/(min(a,b)+0.05) >= 4.5, "contrast \(bg) \(fg)")
@@ -387,7 +393,15 @@ assert "goldgramThemeColorForRole:" in theme_mx
 assert "self.goldgramPriorRootStyle" in theme_mx and "self.goldgramPriorRootBackground" in theme_mx
 assert "if (self.goldgramSection) return;" in theme_mx and "if (layoutChanged || themeChanged)" in theme_mx
 assert "identifier == 38" in theme_mx and "@[@38, @26, @3, @5, @6]" in theme_mx
-assert "Goldgram.Theme.v1" not in theme_mx and "0x212121" not in theme_mx
+assert "Goldgram.Theme.v1" not in theme_mx and "0x000000" not in theme_mx
+assert "mx_ui_source.count(metric_before) != 2" in theme_mx
+assert 'count.textColor = [self goldgramThemeColorForRole:@"metric" fallback:UIColor.labelColor];' in theme_mx
+assert "[bar configureWithOpaqueBackground]" in theme_mx
+assert "self.navigationItem.scrollEdgeAppearance = bar;" in theme_mx
+assert "self.navigationItem.scrollEdgeAppearance = self.goldgramPriorRootScrollAppearance;" in theme_mx
+assert "self.view.backgroundColor = self.goldgramPriorRootViewBackground;" in theme_mx
+assert "if (themeChanged) [self setupFooterView];" in theme_mx
+assert "self.navigationController.navigationBar" not in theme_mx
 assert "method_exchangeImplementations" not in theme and "UIAppearance.appearance" not in theme
 assert "DispatchSource" not in theme and "Timer(" not in theme
 print("Goldgram Theme Engine: one native provider, runtime fallback, local scope, existing layout preserved")

@@ -2345,7 +2345,12 @@ patch_260('@property(nonatomic, copy) NSDictionary *goldgramAppliedLayout;', '''
 @property(nonatomic, copy) NSString *goldgramAppliedTheme;
 @property(nonatomic, assign) BOOL goldgramDarkApplied;
 @property(nonatomic, assign) UIUserInterfaceStyle goldgramPriorRootStyle;
-@property(nonatomic, strong) UIColor *goldgramPriorRootBackground;''', 'theme root state')
+@property(nonatomic, strong) UIColor *goldgramPriorRootBackground;
+@property(nonatomic, strong) UIColor *goldgramPriorRootViewBackground;
+@property(nonatomic, strong) UINavigationBarAppearance *goldgramPriorRootStandardAppearance;
+@property(nonatomic, strong) UINavigationBarAppearance *goldgramPriorRootScrollAppearance;
+@property(nonatomic, strong) UINavigationBarAppearance *goldgramPriorRootCompactAppearance;
+@property(nonatomic, strong) UINavigationBarAppearance *goldgramPriorRootCompactScrollAppearance;''', 'theme root state')
 theme_root_methods = r'''
 - (NSString *)goldgramCurrentTheme {
   Class engine = NSClassFromString(@"GoldgramThemeEngine");
@@ -2368,15 +2373,48 @@ theme_root_methods = r'''
     if (!self.goldgramDarkApplied) {
       self.goldgramPriorRootStyle = self.overrideUserInterfaceStyle;
       self.goldgramPriorRootBackground = self.tableView.backgroundColor;
+      self.goldgramPriorRootViewBackground = self.view.backgroundColor;
+      self.goldgramPriorRootStandardAppearance = self.navigationItem.standardAppearance;
+      self.goldgramPriorRootScrollAppearance = self.navigationItem.scrollEdgeAppearance;
+      self.goldgramPriorRootCompactAppearance = self.navigationItem.compactAppearance;
+      if (@available(iOS 15.0, *)) {
+        self.goldgramPriorRootCompactScrollAppearance = self.navigationItem.compactScrollEdgeAppearance;
+      }
+      // Only this root navigation item: never change the shared host navigation bar.
+      UINavigationBarAppearance *bar = [UINavigationBarAppearance new];
+      [bar configureWithOpaqueBackground];
+      bar.backgroundColor = [self goldgramThemeColorForRole:@"background" fallback:UIColor.blackColor];
+      bar.titleTextAttributes = @{NSForegroundColorAttributeName:
+        [self goldgramThemeColorForRole:@"text" fallback:UIColor.whiteColor]};
+      bar.largeTitleTextAttributes = bar.titleTextAttributes;
+      bar.shadowColor = [self goldgramThemeColorForRole:@"separator" fallback:UIColor.separatorColor];
+      self.navigationItem.standardAppearance = bar;
+      self.navigationItem.scrollEdgeAppearance = bar;
+      self.navigationItem.compactAppearance = bar;
+      if (@available(iOS 15.0, *)) self.navigationItem.compactScrollEdgeAppearance = bar;
       self.goldgramDarkApplied = YES;
     }
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    self.tableView.backgroundColor = [self goldgramThemeColorForRole:@"background"
-                                             fallback:UIColor.systemGroupedBackgroundColor];
+    UIColor *background = [self goldgramThemeColorForRole:@"background"
+                                                fallback:UIColor.systemGroupedBackgroundColor];
+    self.view.backgroundColor = background;
+    self.tableView.backgroundColor = background;
   } else if (self.goldgramDarkApplied) {
     self.overrideUserInterfaceStyle = self.goldgramPriorRootStyle;
     self.tableView.backgroundColor = self.goldgramPriorRootBackground;
+    self.view.backgroundColor = self.goldgramPriorRootViewBackground;
+    self.navigationItem.standardAppearance = self.goldgramPriorRootStandardAppearance;
+    self.navigationItem.scrollEdgeAppearance = self.goldgramPriorRootScrollAppearance;
+    self.navigationItem.compactAppearance = self.goldgramPriorRootCompactAppearance;
+    if (@available(iOS 15.0, *)) {
+      self.navigationItem.compactScrollEdgeAppearance = self.goldgramPriorRootCompactScrollAppearance;
+    }
     self.goldgramPriorRootBackground = nil;
+    self.goldgramPriorRootViewBackground = nil;
+    self.goldgramPriorRootStandardAppearance = nil;
+    self.goldgramPriorRootScrollAppearance = nil;
+    self.goldgramPriorRootCompactAppearance = nil;
+    self.goldgramPriorRootCompactScrollAppearance = nil;
     self.goldgramDarkApplied = NO;
   }
   self.goldgramAppliedTheme = theme;
@@ -2414,6 +2452,17 @@ goldgram_theme_factory('- (UILabel *)goldgramDashboardHeading:', '- (UIStackView
 goldgram_theme_factory('- (UIButton *)goldgramDashboardLink:', '- (UIStackView *)goldgramDashboardSettingsList:')
 goldgram_theme_factory('- (UIStackView *)goldgramDashboardSettingsList:', '- (UIView *)goldgramDashboardTotalsCard:')
 goldgram_theme_factory('- (UIView *)goldgramDashboardTotalsCard:', '// Uses GoldgramArchiveReader.query(mode:totals)')
+# TH-03: only the two count factories (total card and edited/deleted tiles)
+# use the dedicated metric role. Do not recolor arbitrary text or alter counts.
+metric_before = 'count.textColor = [self goldgramThemeColorForRole:@"text" fallback:UIColor.labelColor];'
+metric_after = 'count.textColor = [self goldgramThemeColorForRole:@"metric" fallback:UIColor.labelColor];'
+if mx_ui_source.count(metric_before) != 2:
+    raise SystemExit('Goldgram Theme Engine: metric factory anchors changed')
+mx_ui_source = mx_ui_source.replace(metric_before, metric_after)
+patch_260('  versionLabel.textColor = [UIColor secondaryLabelColor];',
+    '''  versionLabel.textColor = self.goldgramSection ? UIColor.secondaryLabelColor :
+      [self goldgramThemeColorForRole:@"secondary" fallback:UIColor.secondaryLabelColor];''',
+    'theme root footer')
 patch_260('''      ? @[@"Сохранение истории", @"Исправление файлов", @"Язык", @"О Mx"]
       : @[@"History settings", @"File repair", @"Language", @"About Mx"];
   NSArray<NSString *> *symbols = @[@"archivebox", @"folder", @"globe", @"info.circle"];
@@ -2443,6 +2492,7 @@ patch_260('''    if (self.goldgramAppliedLayout != layout && ![self.goldgramAppl
       CGPoint offset = self.tableView.contentOffset;
       [self goldgramBuildDashboard];
       [self goldgramFitDashboard];
+      if (themeChanged) [self setupFooterView];
       [self.tableView layoutIfNeeded];
       if (!layoutChanged) [self.tableView setContentOffset:offset animated:NO];
     }
