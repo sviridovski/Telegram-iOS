@@ -59,27 +59,31 @@ let suite = "GoldgramLayoutTest-" + UUID().uuidString
 let defaults = UserDefaults(suiteName: suite)!
 defer { defaults.removePersistentDomain(forName: suite) }
 var layout = GoldgramLayoutPreferences.load(defaults)
-precondition(!layout.customDashboard && layout.visibleDashboard.count == 18 && layout.visibleMenu == [100])
+precondition(!layout.customDashboard && layout.visibleDashboard.count == 19 && layout.visibleMenu == [100])
 var oldLayout = layout
-oldLayout.dashboardOrder.removeAll { $0 == 33 || $0 == 34 || $0 == 35 || $0 == 36 || $0 == 37 }
+oldLayout.dashboardOrder.removeAll { $0 == 33 || $0 == 34 || $0 == 35 || $0 == 36 || $0 == 37 || $0 == 40 }
 oldLayout.normalize()
 precondition(!oldLayout.customDashboard && oldLayout.dashboardOrder[3] == 33 && oldLayout.dashboardOrder[4] == 34)
 var v266 = layout
-v266.dashboardOrder.removeAll { $0 == 34 || $0 == 35 || $0 == 36 || $0 == 37 }
+v266.dashboardOrder.removeAll { $0 == 34 || $0 == 35 || $0 == 36 || $0 == 37 || $0 == 40 }
 v266.normalize()
 precondition(!v266.customDashboard && v266.dashboardOrder[4] == 34)
 var v305 = layout
-v305.dashboardOrder.removeAll { $0 == 35 || $0 == 36 || $0 == 37 }
+v305.dashboardOrder.removeAll { $0 == 35 || $0 == 36 || $0 == 37 || $0 == 40 }
 v305.normalize()
 precondition(!v305.customDashboard && v305.dashboardOrder[5] == 35)
 var v396 = layout
-v396.dashboardOrder.removeAll { $0 == 36 || $0 == 37 }
+v396.dashboardOrder.removeAll { $0 == 36 || $0 == 37 || $0 == 40 }
 v396.normalize()
 precondition(!v396.customDashboard && v396.dashboardOrder[6] == 36)
 var v397 = layout
-v397.dashboardOrder.removeAll { $0 == 37 }
+v397.dashboardOrder.removeAll { $0 == 37 || $0 == 40 }
 v397.normalize()
 precondition(!v397.customDashboard && v397.dashboardOrder[7] == 37)
+var v435 = layout
+v435.dashboardOrder.removeAll { $0 == 40 }
+v435.normalize()
+precondition(!v435.customDashboard && v435.dashboardOrder[8] == 40)
 layout.dashboardOrder = [31, 31, 999, 29]
 layout.dashboardHidden = [20, 999, 20]
 layout.dashboardPinned = [31, 20, 999]
@@ -87,14 +91,14 @@ layout.menuOrder = [103, 100, 100, 888]
 layout.menuHidden = [101, 102]
 layout.save(defaults)
 let loaded = GoldgramLayoutPreferences.load(defaults)
-precondition(loaded.dashboardOrder.count == 18 && loaded.dashboardOrder.prefix(2).elementsEqual([31,29]))
+precondition(loaded.dashboardOrder.count == 19 && loaded.dashboardOrder.prefix(2).elementsEqual([31,29]))
 precondition(loaded.dashboardHidden == [20] && loaded.dashboardPinned == [31])
 precondition(!loaded.visibleDashboard.contains(20) && loaded.visibleMenu == [103,100])
 precondition(loaded.customDashboard)
 GoldgramLayoutPreferences().save(defaults)
 precondition(!GoldgramLayoutPreferences.load(defaults).customDashboard)
 defaults.set(Data("broken".utf8), forKey: GoldgramLayoutPreferences.key)
-precondition(GoldgramLayoutPreferences.load(defaults).visibleDashboard.count == 18)
+precondition(GoldgramLayoutPreferences.load(defaults).visibleDashboard.count == 19)
 print("Goldgram #260 dashboard and menu preferences: defaults, ordering, hide/pin, roundtrip, corruption fallback OK")
 }
 runLayoutChecks()
@@ -448,3 +452,87 @@ assert 'goldgramArchiveThemeColor(NSString' in mx_source
 assert 'icon.tintColor = [self goldgramThemeColorForRole:@"accent" fallback:tint]' in mx_source
 assert 'Goldgram.Theme.v1' not in archive_source
 print("Goldgram archive theme and viewport integration guards PASS")
+
+# Automation 1.0: production Foundation rules/store/bookmark policy, no UI substitute.
+automation_model = native.split("// BEGIN GOLDGRAM_AUTOMATION_MODEL_V1\n", 1)[1].split("// END GOLDGRAM_AUTOMATION_MODEL_V1", 1)[0]
+automation_checks = r'''
+private func runAutomationChecks() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("automation-v1.json")
+    var document = try GoldgramAutomationStore.read(url, account: 42)
+    precondition(document.rules.isEmpty)
+    var rule = GoldgramAutomationRule(id: UUID(), name: "Новости", keyword: "Джейлбрейк",
+        folder: "Новости", tag: "iOS", enabled: true)
+    precondition(rule.valid && rule.matches("новый джейлбрейк для iOS"))
+    precondition(!rule.matches("обновление телефона") && !rule.matches(""))
+    precondition(!rule.matches(String(repeating: "а", count: 10000) + "джейлбрейк"))
+    var invalid = rule; invalid.keyword = " "
+    precondition(!invalid.valid && !invalid.matches(" "))
+    invalid = rule; invalid.keyword = String(repeating: "x", count: 101)
+    precondition(!invalid.valid)
+    invalid = rule; invalid.folder = String(repeating: "x", count: 81)
+    precondition(!invalid.valid)
+    invalid = rule; invalid.tag = String(repeating: "x", count: 41)
+    precondition(!invalid.valid)
+    var literal = rule; literal.keyword = "a.*b"
+    precondition(literal.matches("A.*B") && !literal.matches("axxb"))
+    precondition(document.replace(expected: nil, with: rule))
+    precondition(!document.replace(expected: nil, with: rule))
+    let duplicate = GoldgramAutomationRule(id: UUID(), name: "новости", keyword: "x", folder: "", tag: "", enabled: true)
+    precondition(!document.replace(expected: nil, with: duplicate))
+    let original = rule
+    rule.enabled = false
+    precondition(!rule.matches("джейлбрейк") && document.replace(expected: original, with: rule))
+    precondition(!document.replace(expected: original, with: nil))
+    try GoldgramAutomationStore.write(document, to: url, account: 42)
+    let loaded = try GoldgramAutomationStore.read(url, account: 42)
+    precondition(loaded.rules == [rule])
+    do { _ = try GoldgramAutomationStore.read(url, account: 43); fatalError("cross-account read") } catch {}
+    do { try GoldgramAutomationStore.write(document, to: url, account: 43); fatalError("cross-account write") } catch {}
+    precondition(document.replace(expected: rule, with: nil) && document.rules.isEmpty)
+    for i in 0..<32 {
+        let next = GoldgramAutomationRule(id: UUID(), name: "Rule \(i)", keyword: "yes", folder: "", tag: "", enabled: true)
+        precondition(document.replace(expected: nil, with: next))
+    }
+    precondition(!document.replace(expected: nil, with: rule) && document.rules.count == 32)
+    try GoldgramAutomationStore.write(document, to: url, account: 42)
+    try Data("corrupt".utf8).write(to: url)
+    do { _ = try GoldgramAutomationStore.read(url, account: 42); fatalError("corrupt read") } catch {}
+    let unchanged = try Data(contentsOf: url)
+    precondition(unchanged == Data("corrupt".utf8))
+    try Data(repeating: 0, count: 128 * 1024 + 1).write(to: url)
+    do { _ = try GoldgramAutomationStore.read(url, account: 42); fatalError("oversized read") } catch {}
+    var personal = GoldgramPersonalData(account: 42)
+    let bookmark = GoldgramPersonalBookmark(peerKind: 2, peerId: 7, messageId: 8,
+        authorId: nil, title: "Channel", date: 1, archive: false, folder: "Existing", tags: ["keep"], note: "Keep me")
+    if case .saved = GoldgramAutomationBookmarkPolicy.apply(bookmark, to: &personal) {} else { fatalError("save") }
+    var changed = bookmark; changed.peerKind = 3; changed.folder = "Automation"; changed.tags = ["new"]; changed.note = ""
+    if case .alreadySaved = GoldgramAutomationBookmarkPolicy.apply(changed, to: &personal) {} else { fatalError("dedup") }
+    precondition(personal.bookmarks == [bookmark])
+    changed.messageId = -1
+    if case .rejected = GoldgramAutomationBookmarkPolicy.apply(changed, to: &personal) {} else { fatalError("invalid") }
+    precondition(personal.bookmarks == [bookmark])
+    print("Goldgram Automation: case-insensitive literal match, bounds, enabled, stale edits, account isolation, corruption, atomic roundtrip, dedup and preserved bookmark PASS")
+}
+try runAutomationChecks()
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp) / "main.swift"
+    source.write_text("import Foundation\n" + model + automation_model + automation_checks)
+    binary = Path(tmp) / "test"
+    subprocess.run(["swiftc", str(source), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+automation = native.split("private final class GoldgramAutomationScreen:", 1)[1]
+for guard in ('UIApplication.shared.applicationState == .active', 'navigationController?.topViewController === self',
+              'message.id == id, peer.id == id.peerId', 'GoldgramMediaEntry.eligible(message, verifiedPeer: peer)',
+              'GoldgramMediaEntry.autoRemoveAttributes(message).isEmpty', 'pluginPersonalSelection(context: self.context, message: message)',
+              'document.rules.contains(rule)', 'self.token == current', 'self.check(rule, id: id, confirmSave: true)',
+              'lookupTask.set(nil)', 'GoldgramPersonalUI.change(context)', 'GoldgramAutomationBookmarkPolicy.apply'):
+    assert guard in automation, guard
+assert 'getMessagesLoadIfNecessary' not in automation and 'goldgramUnifiedCall' not in automation
+assert 'Timer(' not in automation and 'asyncAfter' not in automation
+assert 'identifier:40 compact:NO' in mx_source and 'presentAutomationFromController:' in mx_source
+assert '40: "Gold Automation"' in native
+assert 'GoldgramAutomationScreen(context: self.context, messageId: id)' in native
+print("Goldgram Automation: exact selected message, revalidation, explicit confirmation, cancel and scope guards PASS")

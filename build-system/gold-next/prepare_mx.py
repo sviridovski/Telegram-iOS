@@ -2334,6 +2334,29 @@ mx_ui_path.write_text(mx_ui_source)
 print('Goldgram: own messages dashboard entry')
 
 
+# Gold Automation 1.0: opt-in manual rules, independent native screen.
+patch_260('NSArray *known = @[@29,@30,@31,@33,@34,@35,@36,@37,@0,@20,@24,@27,@28,@25,@21,@22,@4,@23];',
+    'NSArray *known = @[@29,@30,@31,@33,@34,@35,@36,@37,@40,@0,@20,@24,@27,@28,@25,@21,@22,@4,@23];', 'automation layout ids')
+patch_260('[@[@29, @33, @34, @35, @36, @37, @0, @25] containsObject:identifier]',
+    '[@[@29, @33, @34, @35, @36, @37, @40, @0, @25] containsObject:identifier]', 'automation wide tile')
+patch_260(media_tile_anchor_261, '''  [stack addArrangedSubview:[self goldgramDashboardTile:
+    @"Gold Automation"
+    subtitle:russian ? @"Локальные правила и личные закладки" : @"Local rules and personal bookmarks"
+    symbol:@"bolt.circle" tint:UIColor.systemGreenColor identifier:40 compact:NO]];
+''' + media_tile_anchor_261, 'automation tile')
+patch_260('  if (identifier == 37) {', '''  if (identifier == 40) {
+    Class bridge = NSClassFromString(@"GoldgramAuthorSearchBridge");
+    SEL action = NSSelectorFromString(@"presentAutomationFromController:");
+    if ([bridge respondsToSelector:action]) {
+      typedef void (*OpenAutomation)(id, SEL, UIViewController *);
+      ((OpenAutomation)[bridge methodForSelector:action])(bridge, action, self);
+    }
+    return;
+  }
+  if (identifier == 37) {''', 'automation route')
+mx_ui_path.write_text(mx_ui_source)
+print('Goldgram: local Automation dashboard entry')
+
 # Theme Engine 1.0: one native semantic provider, runtime-only Mx consumer.
 # Scope: root dashboard and theme settings. Preserve Gold/host fallback.
 patch_260('@interface NSObject (GoldgramBrowserFactory)', '''@interface NSObject (GoldgramThemeRuntimeAPI)
