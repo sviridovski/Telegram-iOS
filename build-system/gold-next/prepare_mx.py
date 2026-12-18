@@ -488,6 +488,9 @@ metadata_anchor = "NSData *decompressGzip(const void *input, size_t inputLen);"
 if header_source.count(metadata_anchor) != 1:
     raise SystemExit("Goldgram metadata C header anchor mismatch")
 metadata_header.write_text(header_source.replace(metadata_anchor, "NSData * _Null_unspecified decompressGzip(const void * _Null_unspecified input, size_t inputLen);\nvoid goldgramResolveNativeMetadata(NSDictionary * _Nonnull request, void (^ _Nonnull completion)(NSDictionary * _Nonnull response));"))
+# Theme Engine 1.1: existing bridge, native provider remains the sole palette.
+with metadata_header.open("a") as header:
+    header.write('\n#ifdef __cplusplus\nextern "C" {\n#endif\nid _Nullable goldgramArchiveThemeColor(NSString * _Nonnull role);\n#ifdef __cplusplus\n}\n#endif\n')
 # M16c: expose the legacy-SDK C11 gate through the existing tgapiC module.
 writer_gate_header = """
 // BEGIN GOLDGRAM_WRITER_GATE_HEADER
@@ -664,7 +667,7 @@ dashboard_methods = r'''
   UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol]];
   icon.translatesAutoresizingMaskIntoConstraints = NO;
   icon.contentMode = UIViewContentModeScaleAspectFit;
-  icon.tintColor = tint;
+  icon.tintColor = [self goldgramThemeColorForRole:@"accent" fallback:tint];
   [NSLayoutConstraint activateConstraints:@[
     [icon.widthAnchor constraintEqualToConstant:26],
     [icon.heightAnchor constraintEqualToConstant:26]

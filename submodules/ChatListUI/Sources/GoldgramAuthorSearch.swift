@@ -132,7 +132,7 @@ private final class GoldgramThemeSettingsScreen: UITableViewController {
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         section == 0
             ? "Gold Edition сохраняет прежний стиль. GPT Dark — графитовая палитра. Выбор сохраняется на этом устройстве."
-            : "Движок 1.0: панель Goldgram и этот экран. Остальные разделы подключаются постепенно; тема самого Telegram не меняется."
+            : "Движок 1.1: панель Goldgram, архив, локальный поиск и очистка архива. Остальные разделы подключаются постепенно; тема самого Telegram не меняется."
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)

@@ -37,6 +37,7 @@ enum GoldgramArchiveGrouping {
                let linkedId = (entry["linkedPeerId"] as? NSNumber)?.int64Value {
                 addSource(linkedKind, linkedId)
             }
+            group["folderKey"] = key
             group["sources"] = members
             group["lastEventAt"] = NSNumber(value: max((group["lastEventAt"] as? NSNumber)?.int64Value ?? 0,
                 (entry["lastMessageAt"] as? NSNumber)?.int64Value ?? 0))
@@ -56,3 +57,25 @@ enum GoldgramArchiveGrouping {
     }
 
 }
+
+// BEGIN GOLDGRAM_ARCHIVE_VIEWPORT_V1
+struct GoldgramArchiveViewportPolicy {
+    static func allowsLiveReset(paged: Bool, interacting: Bool, distanceFromTop: Double) -> Bool {
+        !paged && !interacting && distanceFromTop <= 44
+    }
+
+    static func restoredRow(key: String, previousIndex: Int, keys: [String]) -> Int? {
+        guard !keys.isEmpty else { return nil }
+        let fallback = min(max(0, previousIndex), keys.count - 1)
+        if keys[fallback] == key { return fallback }
+        // Offset pagination may briefly repeat an identity after concurrent inserts.
+        // Prefer the nearest occurrence, never an earlier duplicate by default.
+        var best: Int?
+        for index in keys.indices where keys[index] == key {
+            if let current = best, abs(current - fallback) <= abs(index - fallback) { continue }
+            best = index
+        }
+        return best ?? fallback
+    }
+}
+// END GOLDGRAM_ARCHIVE_VIEWPORT_V1

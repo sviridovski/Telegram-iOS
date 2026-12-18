@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 #import "Tweak.h"
 #import <dlfcn.h>
 
@@ -29,6 +30,17 @@ void goldgramResolveNativeMetadata(NSDictionary *request, void (^completion)(NSD
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         finish(@{@"status": @"unavailable", @"items": @[]});
     });
+}
+
+// Theme reads reuse the existing native provider. No duplicate settings/palette.
+@interface NSObject (GoldgramArchiveThemeContract)
++ (UIColor *)colorForRole:(NSString *)role;
+@end
+
+id goldgramArchiveThemeColor(NSString *role) {
+    Class engine = NSClassFromString(@"GoldgramThemeEngine");
+    id color = [engine respondsToSelector:@selector(colorForRole:)] ? [engine colorForRole:role] : nil;
+    return [color isKindOfClass:UIColor.class] ? color : nil;
 }
 
 // BEGIN GOLDGRAM_WRITER_GATE_C

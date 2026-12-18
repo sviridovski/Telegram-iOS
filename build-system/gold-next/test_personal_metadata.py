@@ -391,3 +391,46 @@ assert "Goldgram.Theme.v1" not in theme_mx and "0x212121" not in theme_mx
 assert "method_exchangeImplementations" not in theme and "UIAppearance.appearance" not in theme
 assert "DispatchSource" not in theme and "Timer(" not in theme
 print("Goldgram Theme Engine: one native provider, runtime fallback, local scope, existing layout preserved")
+
+# Theme Engine 1.1 and archive reading position: pure production policy fixture.
+grouping_source = (Path(__file__).parent / "GoldgramArchiveGrouping.swift").read_text()
+viewport_policy = grouping_source.split("// BEGIN GOLDGRAM_ARCHIVE_VIEWPORT_V1\n", 1)[1].split("// END GOLDGRAM_ARCHIVE_VIEWPORT_V1", 1)[0]
+viewport_checks = r'''
+for paged in [false, true] {
+    for interacting in [false, true] {
+        for distance in [-30.0, 0.0, 44.0, 44.1, 150.0] {
+            precondition(GoldgramArchiveViewportPolicy.allowsLiveReset(paged: paged, interacting: interacting, distanceFromTop: distance) == (!paged && !interacting && distance <= 44))
+        }
+    }
+}
+for size in [1, 30, 60, 120, 5000] {
+    let keys = (0..<size).map(String.init)
+    let selected = size / 2
+    precondition(GoldgramArchiveViewportPolicy.restoredRow(key: keys[selected], previousIndex: selected, keys: ["new"] + keys) == selected + 1)
+    precondition(GoldgramArchiveViewportPolicy.restoredRow(key: "removed", previousIndex: selected, keys: keys) == selected)
+    precondition(GoldgramArchiveViewportPolicy.restoredRow(key: "removed", previousIndex: size + 10, keys: keys) == size - 1)
+}
+precondition(GoldgramArchiveViewportPolicy.restoredRow(key: "x", previousIndex: 0, keys: []) == nil)
+precondition(GoldgramArchiveViewportPolicy.restoredRow(key: "x", previousIndex: 3, keys: ["x", "a", "b", "x"]) == 3)
+precondition(GoldgramArchiveViewportPolicy.restoredRow(key: "x", previousIndex: 4, keys: ["x", "a", "b", "x", "z"]) == 3)
+print("Goldgram archive viewport policy PASS")
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp) / "main.swift"
+    source.write_text("import Foundation\n" + viewport_policy + viewport_checks)
+    binary = Path(tmp) / "test"
+    subprocess.run(["swiftc", str(source), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+assert 'group["folderKey"] = key' in grouping_source
+assert 'guard self.canAutoRefreshArchive else { self.setPendingLiveRefresh(true); return }' in archive_source
+assert 'if live && code == "ok" && !self.canAutoRefreshArchive' in archive_source
+assert 'if !reset { hasLoadedAdditionalPage = true }' in archive_source
+assert 'self.reloadKeepingViewport(anchor)' in archive_source
+assert 'tableView.rectForRow(at: index).minY - anchor.delta' in archive_source
+assert 'generation += 1\n            inFlight = false\n            items = []; displayItems = []; hasMore = false\n            hasLoadedAdditionalPage = false' in archive_source
+assert 'goldgramArchiveThemeColor(role)' in archive_source and 'archiveAppearance.applyTable(self)' in archive_source
+assert 'appearance.applyTable(self)' in archive_source
+assert 'goldgramArchiveThemeColor(NSString' in mx_source
+assert 'icon.tintColor = [self goldgramThemeColorForRole:@"accent" fallback:tint]' in mx_source
+assert 'Goldgram.Theme.v1' not in archive_source
+print("Goldgram archive theme and viewport integration guards PASS")

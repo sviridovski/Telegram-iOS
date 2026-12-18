@@ -137,6 +137,59 @@ private struct GoldgramLocationLabReportRow: Decodable {
     let lateCallbacksIgnored: Int
 }
 
+// Scoped, per-screen snapshot of the native theme. Gold keeps original UIKit defaults.
+private struct GoldgramArchiveAppearance {
+    private let colors: [String: UIColor]
+    init() {
+        var palette: [String: UIColor] = [:]
+        for role in ["background", "surface", "text", "secondary", "separator", "accent", "danger", "success"] {
+            if let color = goldgramArchiveThemeColor(role) as? UIColor { palette[role] = color }
+        }
+        colors = palette
+    }
+    var enabled: Bool { colors["background"] != nil }
+    func color(_ role: String, _ fallback: UIColor) -> UIColor { colors[role] ?? fallback }
+    func apply(_ controller: UIViewController) {
+        guard enabled else { return }
+        controller.overrideUserInterfaceStyle = .dark
+        controller.view.backgroundColor = color("background", .systemBackground)
+        controller.view.tintColor = color("accent", .label)
+        let bar = UINavigationBarAppearance()
+        bar.configureWithOpaqueBackground()
+        bar.backgroundColor = color("background", .systemBackground)
+        bar.titleTextAttributes = [.foregroundColor: color("text", .label)]
+        bar.largeTitleTextAttributes = bar.titleTextAttributes
+        bar.shadowColor = color("separator", .separator)
+        controller.navigationItem.standardAppearance = bar
+        controller.navigationItem.scrollEdgeAppearance = bar
+        controller.navigationItem.compactAppearance = bar
+        controller.navigationItem.rightBarButtonItems?.forEach { $0.tintColor = color("accent", .label) }
+        controller.navigationItem.leftBarButtonItems?.forEach { $0.tintColor = color("accent", .label) }
+    }
+    func applyTable(_ controller: UITableViewController) {
+        guard enabled else { return }
+        apply(controller)
+        controller.tableView.backgroundColor = color("background", .systemGroupedBackground)
+        controller.tableView.separatorColor = color("separator", .separator)
+    }
+    func applyCell(_ cell: UITableViewCell) {
+        guard enabled else { return }
+        cell.backgroundColor = color("surface", .secondarySystemGroupedBackground)
+        cell.textLabel?.textColor = color("text", .label)
+        cell.detailTextLabel?.textColor = color("secondary", .secondaryLabel)
+        cell.tintColor = color("accent", .label)
+        cell.imageView?.tintColor = color("accent", .label)
+        let selected = UIView()
+        selected.backgroundColor = color("separator", .separator)
+        cell.selectedBackgroundView = selected
+    }
+    func icon(_ symbol: String, on cell: UITableViewCell, role: String = "accent") {
+        guard enabled else { return }
+        cell.imageView?.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .regular))
+        cell.imageView?.tintColor = color(role, .label)
+    }
+}
+
 @objc(GoldgramArchiveScreen)
 public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPickerDelegate, UISearchBarDelegate {
     private let category: Int
@@ -159,6 +212,9 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
     private var displayItems: [[String: Any]] = []
     private var hasMore = false
     private var inFlight = false
+    private var hasLoadedAdditionalPage = false
+    private var pendingLiveRefresh = false
+    private lazy var archiveAppearance = GoldgramArchiveAppearance()
     private var generation = 0
     private var openingMessage = false
     private var preserveListOnNextAppearance = false
@@ -1374,24 +1430,27 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
                 self.tableView.reloadData(); return
             }
             guard answer["status"] as? String == "ok" else {
+                let anchor = self.captureViewport()
                 self.status = answer["status"] as? String == "no_archive"
                     ? "Локальный архив ещё не создан" : "Не удалось выполнить поиск"
                 self.hasMore = false
-                self.tableView.reloadData(); return
+                self.reloadKeepingViewport(anchor); return
             }
             let page = answer["items"] as? [[String: Any]] ?? []
             self.archiveSearchOffset += page.count
             var keys = Set(self.items.map { Self.key($0) })
             let uniquePage = page.filter { keys.insert(Self.key($0)).inserted }
+            let anchor = reset ? nil : self.captureViewport()
             let displayOffset = self.items.count
             self.items.append(contentsOf: uniquePage)
             self.displayItems = self.items
             self.hasMore = (answer["hasMore"] as? Bool ?? false) && self.archiveSearchOffset <= 5000
             self.status = "Совпадений нет"
-            self.tableView.reloadData()
+            self.reloadKeepingViewport(anchor)
             self.decorate(uniquePage, accountId: active) { [weak self] enriched in
                 guard let self, self.generation == callGeneration,
                       GoldgramArchiveReader.activeAccountId()?.int64Value == active else { return }
+                let anchor = self.captureViewport()
                 for (index, row) in enriched.enumerated() {
                     let slot = displayOffset + index
                     guard self.items.indices.contains(slot),
@@ -1399,7 +1458,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
                     self.items[slot] = row
                 }
                 self.displayItems = self.items
-                self.tableView.reloadData()
+                self.reloadKeepingViewport(anchor)
             }
         }
     }
@@ -1423,7 +1482,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         NotificationCenter.default.addObserver(
             self, selector: #selector(didCommitLiveArchiveChange(_:)),
             name: Notification.Name("GoldgramArchiveChanged"), object: nil)
-        if isLocalSearch { setupArchiveSearch(); return }
+        if isLocalSearch { setupArchiveSearch(); archiveAppearance.applyTable(self); return }
         // #244: keep immediate refresh visible; move ALL former top-bar tools
         // into a single menu without changing their existing handlers.
         let refreshButton = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
@@ -1459,10 +1518,12 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         }
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 110
+        archiveAppearance.applyTable(self)
     }
 
     @objc private func refreshArchiveManually() {
-        // Reuse the existing read-only, selected-account and paging guards.
+        // Manual refresh intentionally returns to the newest page.
+        tableView.setContentOffset(CGPoint(x: tableView.contentOffset.x, y: -tableView.adjustedContentInset.top), animated: false)
         load(reset: true)
     }
 
@@ -1564,7 +1625,23 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
             }
             return
         }
+        // Purge is not ordinary Live growth: invalidate displayed rows and
+        // outstanding callbacks even while paged/hidden.
+        if note.userInfo?["journalPurge"] as? Bool == true {
+            liveRefreshWork?.cancel(); liveRefreshWork = nil
+            generation += 1
+            inFlight = false
+            items = []; displayItems = []; hasMore = false
+            hasLoadedAdditionalPage = false
+            preserveListOnNextAppearance = false
+            status = "Загрузка истории…"
+            setPendingLiveRefresh(false)
+            tableView.reloadData()
+            if view.window != nil { load(reset: true) }
+            return
+        }
         guard view.window != nil else { return }
+        guard canAutoRefreshArchive else { setPendingLiveRefresh(true); return }
         // #235: throttle, not a trailing debounce. Continuous packets must
         // not postpone the FIRST visible update until the backlog is empty.
         if liveRefreshWork != nil { return }
@@ -1578,11 +1655,12 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
             guard self.isViewLoaded, self.view.window != nil,
                   self.boundAccount == account,
                   GoldgramArchiveReader.activeAccountId()?.int64Value == account else { return }
+            guard self.canAutoRefreshArchive else { self.setPendingLiveRefresh(true); return }
             if self.inFlight {
                 self.scheduleLiveRefresh(account: account)
                 return
             }
-            self.load(reset: true)
+            self.load(reset: true, live: true)
         }
         liveRefreshWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(350), execute: work)
@@ -1650,7 +1728,71 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         }
     }
 
-    private func load(reset: Bool) {
+
+    // Capture the real visible row immediately before applying an async result,
+    // never the position at request time. The paging/status row is not an anchor.
+    private struct ViewportAnchor {
+        let key: String
+        let row: Int
+        let delta: CGFloat
+    }
+
+    private func viewportKey(_ row: [String: Any]) -> String {
+        if sources == nil && !isLocalSearch {
+            return row["folderKey"] as? String ?? Self.key(row)
+        }
+        return Self.key(row)
+    }
+
+    private func captureViewport() -> ViewportAnchor? {
+        guard !displayItems.isEmpty, isViewLoaded, view.window != nil else { return nil }
+        let visible = (tableView.indexPathsForVisibleRows ?? []).sorted()
+        guard let index = visible.first(where: { displayItems.indices.contains($0.row) })
+                ?? (visible.isEmpty ? nil : IndexPath(row: displayItems.count - 1, section: 0)) else { return nil }
+        return ViewportAnchor(key: viewportKey(displayItems[index.row]), row: index.row,
+                              delta: tableView.rectForRow(at: index).minY - tableView.contentOffset.y)
+    }
+
+    private func reloadKeepingViewport(_ anchor: ViewportAnchor?) {
+        guard let anchor,
+              let row = GoldgramArchiveViewportPolicy.restoredRow(key: anchor.key, previousIndex: anchor.row,
+                    keys: displayItems.map { viewportKey($0) }) else {
+            tableView.reloadData()
+            return
+        }
+        UIView.performWithoutAnimation {
+            tableView.reloadData()
+            tableView.layoutIfNeeded()
+            let index = IndexPath(row: row, section: 0)
+            if tableView.indexPathsForVisibleRows?.contains(index) != true {
+                tableView.scrollToRow(at: index, at: .top, animated: false)
+                tableView.layoutIfNeeded()
+            }
+            let minY = -tableView.adjustedContentInset.top
+            let maxY = max(minY, tableView.contentSize.height - tableView.bounds.height + tableView.adjustedContentInset.bottom)
+            let desired = tableView.rectForRow(at: index).minY - anchor.delta
+            let bounded = min(maxY, max(minY, desired))
+            if abs(tableView.contentOffset.y - bounded) > 0.5 {
+                tableView.setContentOffset(CGPoint(x: tableView.contentOffset.x, y: bounded), animated: false)
+            }
+        }
+    }
+
+    private var canAutoRefreshArchive: Bool {
+        GoldgramArchiveViewportPolicy.allowsLiveReset(paged: hasLoadedAdditionalPage,
+            interacting: tableView.isTracking || tableView.isDragging || tableView.isDecelerating,
+            distanceFromTop: Double(tableView.contentOffset.y + tableView.adjustedContentInset.top))
+    }
+
+    private func setPendingLiveRefresh(_ pending: Bool) {
+        guard pendingLiveRefresh != pending else { return }
+        pendingLiveRefresh = pending
+        let button = navigationItem.rightBarButtonItems?.last
+        button?.image = UIImage(systemName: pending ? "arrow.clockwise.circle.fill" : "arrow.clockwise")
+        button?.accessibilityLabel = pending ? "Есть новые записи — обновить архив" : "Обновить архив"
+    }
+
+    private func load(reset: Bool, live: Bool = false) {
         if isLocalSearch { loadArchiveSearch(reset: reset); return }
         if reset {
             generation += 1
@@ -1672,6 +1814,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         }
         boundAccount = active
         guard reset || items.count <= 5000 else { hasMore = false; return }
+        if !reset { hasLoadedAdditionalPage = true }
         inFlight = true
         let callGeneration = generation
         let startOffset = reset ? 0 : items.count
@@ -1695,9 +1838,15 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
             }
             self.inFlight = false
             let code = answer["status"] as? String ?? ""
+            // The reader may have moved down while this Live query was running.
+            if live && code == "ok" && !self.canAutoRefreshArchive {
+                self.setPendingLiveRefresh(true)
+                return
+            }
             guard code == "ok" else {
                 // A transient locked SQLite must not erase previously rendered
                 // information. A real absent archive does reset its view.
+                let anchor = code == "no_archive" ? nil : self.captureViewport()
                 if code == "no_archive" {
                     self.items = []; self.displayItems = []; self.hasMore = false
                     if self.sources == nil {
@@ -1706,21 +1855,24 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
                 }
                 self.status = code == "no_archive" ? "Локальный архив ещё не создан" :
                     code == "account_changed" ? "Аккаунт изменён" : "Не удалось прочитать SQLite-архив"
-                self.tableView.reloadData()
+                self.reloadKeepingViewport(anchor)
                 return
             }
             let page = answer["items"] as? [[String: Any]] ?? []
             // First paint does NOT wait for Telegram metadata or usernames.
             // Existing peer names are merged in when the native resolver replies.
+            let anchor = reset ? nil : self.captureViewport()
             if reset {
                 self.items = page
+                self.hasLoadedAdditionalPage = false
+                self.setPendingLiveRefresh(false)
             } else {
                 self.items.append(contentsOf: page)
             }
             self.rebuildDisplayItems()
             self.hasMore = (answer["hasMore"] as? Bool ?? false) && self.items.count <= 5000
             self.status = "Записей пока нет"
-            self.tableView.reloadData()
+            self.reloadKeepingViewport(anchor)
             if self.sources == nil, reset {
                 Self.fastFolderCache.setObject(self.items as NSArray,
                                                forKey: self.folderCacheKey(active))
@@ -1728,6 +1880,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
             self.decorate(page, accountId: active) { [weak self] enriched in
                 guard let self, self.generation == callGeneration,
                       GoldgramArchiveReader.activeAccountId()?.int64Value == active else { return }
+                let anchor = self.captureViewport()
                 // A second page can load while metadata is in flight. Only
                 // decorate matching identities; never append or re-order rows.
                 for (index, row) in enriched.enumerated() {
@@ -1741,7 +1894,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
                     Self.fastFolderCache.setObject(self.items as NSArray,
                                                    forKey: self.folderCacheKey(active))
                 }
-                self.tableView.reloadData()
+                self.reloadKeepingViewport(anchor)
             }
         }
     }
@@ -1755,10 +1908,12 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         cell.textLabel?.numberOfLines = 6
         cell.detailTextLabel?.numberOfLines = 5
         cell.detailTextLabel?.textColor = .secondaryLabel
+        archiveAppearance.applyCell(cell)
         if displayItems.indices.contains(indexPath.row) {
             let entry = displayItems[indexPath.row]
             if sources == nil && !isLocalSearch {
                 cell.textLabel?.text = entry["displayName"] as? String
+                archiveAppearance.icon(category == 3 ? "trash" : category == 4 ? "square.and.pencil" : category == 2 ? "bubble.left.and.bubble.right" : "person.crop.circle", on: cell)
                 if category == 3 {
                     let last = (entry["lastEventAt"] as? NSNumber)?.int64Value ?? 0
                     let time = last > 0 ? dateFormatter.string(from: Date(timeIntervalSince1970: Double(last) / 1000)) : "Время неизвестно"
@@ -1777,6 +1932,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
                 let removed = (entry["deleted"] as? NSNumber)?.boolValue == true
                 let edited = (entry["edited"] as? NSNumber)?.boolValue == true
                 let state = removed ? (edited ? "Удалено · изменено" : "Удалено") : "Изменено"
+                archiveAppearance.icon(removed ? "trash" : "square.and.pencil", on: cell)
                 let kind = (entry["peerKind"] as? NSNumber)?.int32Value ?? -1
                 let location = kind == 3 ? "Публикация" : (entry["channelId"] as? NSNumber) != nil ? "Обсуждение" : "Сообщение"
                 let receiptOnly = removed && original == nil && (latest == nil || latest == "[Содержимое не было получено]")
@@ -1797,6 +1953,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         } else if hasMore {
             cell.textLabel?.text = "Загрузить ещё"
             cell.detailTextLabel?.text = "Ещё записи архива"
+            archiveAppearance.icon("chevron.down.circle", on: cell)
         } else {
             cell.textLabel?.text = status
             cell.detailTextLabel?.text = "Локальная история текущего аккаунта"
@@ -1864,7 +2021,12 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
             let controller = UIViewController()
             controller.title = compare ? "Сравнение редакций" : "История редакций"
             controller.view.backgroundColor = .systemBackground
+            self.archiveAppearance.apply(controller)
             let text = UITextView(frame: .zero)
+            if self.archiveAppearance.enabled {
+                text.backgroundColor = self.archiveAppearance.color("background", .systemBackground)
+                text.textColor = self.archiveAppearance.color("text", .label)
+            }
             text.isEditable = false
             text.isSelectable = true
             text.font = UIFont.preferredFont(forTextStyle: .body)
@@ -2078,6 +2240,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
 
     private final class CleanupCenter: UITableViewController {
         let account: NSNumber
+        private lazy var appearance = GoldgramArchiveAppearance()
         init(account: NSNumber) {
             self.account = account
             super.init(style: .insetGrouped)
@@ -2090,6 +2253,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
             tableView.tintColor = .systemOrange
             tableView.rowHeight = UITableView.automaticDimension
             tableView.estimatedRowHeight = 58
+            appearance.applyTable(self)
         }
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
@@ -2154,6 +2318,11 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
             cell.imageView?.image = UIImage(systemName: symbol)
             cell.imageView?.tintColor = color
             cell.textLabel?.textColor = section == 3 || section == 5 ? .systemRed : .label
+            appearance.applyCell(cell)
+            if appearance.enabled && (section == 3 || section == 5) {
+                cell.textLabel?.textColor = appearance.color("danger", .systemRed)
+                cell.imageView?.tintColor = appearance.color("danger", .systemRed)
+            }
             let enabled = accountOK && section != 0
             cell.selectionStyle = enabled ? .default : .none
             cell.accessoryType = enabled ? .disclosureIndicator : .none
@@ -2176,6 +2345,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
 
     private final class LegacyTimerScreen: UITableViewController {
         let account: NSNumber
+        private lazy var appearance = GoldgramArchiveAppearance()
         let category: Int
         private let hours = [0, 12, 24, 48, 72, 168]
         private let ageBased: Bool
@@ -2192,6 +2362,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         override func viewDidLoad() {
             super.viewDidLoad()
             tableView.tintColor = .systemOrange
+            appearance.applyTable(self)
         }
         private var accountOK: Bool {
             GoldgramArchiveReader.activeAccountId()?.int64Value == account.int64Value
@@ -2204,6 +2375,7 @@ public final class GoldgramArchiveScreen: UITableViewController, UIDocumentPicke
         override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
             let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
             let value = choices[indexPath.row]
+            appearance.applyCell(cell)
             cell.textLabel?.text = ageBased ? GoldgramArchiveScreen.ageLabel(value) : GoldgramArchiveScreen.retentionLabel(value)
             cell.accessoryType = accountOK && currentHours == value ? .checkmark : .none
             cell.isUserInteractionEnabled = accountOK
