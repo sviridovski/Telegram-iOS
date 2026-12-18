@@ -501,8 +501,44 @@ private func runAutomationChecks() throws {
     do { _ = try GoldgramAutomationStore.read(url, account: 42); fatalError("corrupt read") } catch {}
     let unchanged = try Data(contentsOf: url)
     precondition(unchanged == Data("corrupt".utf8))
-    try Data(repeating: 0, count: 128 * 1024 + 1).write(to: url)
+    try Data(repeating: 0, count: 1024 * 1024 + 1).write(to: url)
     do { _ = try GoldgramAutomationStore.read(url, account: 42); fatalError("oversized read") } catch {}
+    // A real 1.0 document, without optional scan keys, must still decode.
+    let oldJSON = """
+    {"version":1,"account":42,"rules":[{"id":"00000000-0000-0000-0000-000000000001","name":"Old","keyword":"test","folder":"","tag":"","enabled":true}]}
+    """
+    var migrated = try JSONDecoder().decode(GoldgramAutomationRules.self, from: Data(oldJSON.utf8))
+    precondition(migrated.valid(for: 42) && migrated.monitored.isEmpty && migrated.found.isEmpty && migrated.interval == 300)
+    let values = GoldgramAutomationInterval.values
+    precondition(values.count == 145 && values.first == 60 && values.last == 43200)
+    precondition(values[1] == 300 && zip(values.dropFirst().dropLast(), values.dropFirst(2)).allSatisfy { $0.1 - $0.0 == 300 })
+    precondition(!values.contains(120) && GoldgramAutomationInterval.label(43200) == "12 ч")
+    let prior = migrated.rules[0]
+    var scoped = prior
+    scoped.source = GoldgramAutomationSource(kind: 2, peerId: 777, title: "Channel")
+    precondition(migrated.replace(expected: prior, with: scoped) && migrated.monitored == [scoped])
+    let hit = GoldgramAutomationHit(ruleId: scoped.id, kind: 2, peerId: 777, messageId: 8, author: "Author", date: 12345)
+    let otherPeer = GoldgramAutomationHit(ruleId: scoped.id, kind: 2, peerId: 778, messageId: 8, author: "Author", date: 12345)
+    precondition(!migrated.record(rule: scoped, incoming: [otherPeer], at: 12346, status: "checked"))
+    precondition(migrated.record(rule: scoped, incoming: [hit, hit], at: 12346, status: "checked"))
+    precondition(migrated.found == [hit] && migrated.checked(scoped)?.status == "checked")
+    precondition(migrated.record(rule: scoped, incoming: [hit], at: 12347, status: "partial") && migrated.found == [hit])
+    let many = (1...250).map { GoldgramAutomationHit(ruleId: scoped.id, kind: 2, peerId: 777, messageId: Int32($0 + 100), author: "Author", date: Int32(20000 + $0)) }
+    precondition(migrated.record(rule: scoped, incoming: many, at: 20300, status: "partial"))
+    precondition(migrated.found.count == 200 && migrated.found.first?.messageId == 350)
+    migrated.scanInterval = 43200
+    try GoldgramAutomationStore.write(migrated, to: url, account: 42)
+    let persisted = try GoldgramAutomationStore.read(url, account: 42)
+    precondition(persisted.interval == 43200 && persisted.found == migrated.found && persisted.rules == [scoped])
+    var disabled = scoped; disabled.enabled = false
+    precondition(migrated.replace(expected: scoped, with: disabled) && migrated.monitored.isEmpty)
+    precondition(!migrated.record(rule: scoped, incoming: [hit], at: 20400, status: "checked"))
+    precondition(migrated.found.count == 200)
+    var changedScope = disabled; changedScope.source = GoldgramAutomationSource(kind: 0, peerId: 777, title: "User")
+    precondition(migrated.replace(expected: disabled, with: changedScope) && migrated.found.isEmpty && migrated.checks?.isEmpty == true)
+    var badInterval = migrated; badInterval.scanInterval = 120
+    precondition(!badInterval.valid(for: 42))
+    print("Goldgram Automation 2.0: legacy migration, exact source, interval grid, dedup and bound, isolated checks, disabled and changed rule, persistence PASS")
     var personal = GoldgramPersonalData(account: 42)
     let bookmark = GoldgramPersonalBookmark(peerKind: 2, peerId: 7, messageId: 8,
         authorId: nil, title: "Channel", date: 1, archive: false, folder: "Existing", tags: ["keep"], note: "Keep me")
@@ -530,8 +566,26 @@ for guard in ('UIApplication.shared.applicationState == .active', 'navigationCon
               'document.rules.contains(rule)', 'self.token == current', 'self.check(rule, id: id, confirmSave: true)',
               'lookupTask.set(nil)', 'GoldgramPersonalUI.change(context)', 'GoldgramAutomationBookmarkPolicy.apply'):
     assert guard in automation, guard
-assert 'getMessagesLoadIfNecessary' not in automation and 'goldgramUnifiedCall' not in automation
-assert 'Timer(' not in automation and 'asyncAfter' not in automation
+manual = automation.split("private func check(_ rule:", 1)[1]
+assert 'getMessagesLoadIfNecessary' not in manual and 'goldgramUnifiedCall' not in automation
+assert 'Timer(' not in manual and 'asyncAfter' not in manual
+monitor = native.split("private final class GoldgramAutomationMonitor:", 1)[1].split("private final class GoldgramAutomationIntervalScreen:", 1)[0]
+for guard in ('UIApplication.shared.applicationState == .active', 'UIApplication.shared.isProtectedDataAvailable',
+              'UIApplication.willResignActiveNotification', 'UIApplication.didBecomeActiveNotification',
+              'task.set(nil)', 'wake?.cancel()', 'document.monitored', 'document.monitored.contains(rule)',
+              'location: SearchMessagesLocation = .peer(peerId: peer.id', 'query: rule.keyword', 'limit: 50',
+              'page == 0', 'result.goldgramRemoteUnavailable', 'rule.matches(message.text)',
+              'GoldgramMediaEntry.autoRemoveAttributes(message).isEmpty', 'pluginPersonalSelection(context: context, message: message)',
+              'message.id.peerId == peer.id', 'self.generation == token', 'document.record(rule: rule', 'arm(30)'):
+    assert guard in monitor, guard
+for forbidden in ('goldgramUnifiedCall', '.general(', 'getMessagesLoadIfNecessary', 'Timer(', 'beginBackgroundTask'):
+    assert forbidden not in monitor, forbidden
+for guard in ('automationOnly: true', 'GoldgramAutomationIntervalScreen(selected:', 'document.found', 'hit.author',
+              'messageId: hit.messageId', 'latest.found.contains(hit)', 'latest.rules.contains(rule)',
+              'getMessagesLoadIfNecessary([id]', 'allowLoad: false', 'nativeNestedSearchJump', 'nativeJump'):
+    assert guard in automation, guard
+assert 'GoldgramAutomationMonitor.shared.bind(context)' in native
+print("Goldgram Automation 2.0: exact scoped foreground scheduler, cancel, bounded search, protection, source picker, list, exact user-authorized jump PASS")
 assert 'identifier:40 compact:NO' in mx_source and 'presentAutomationFromController:' in mx_source
 assert '40: "Gold Automation"' in native
 assert 'GoldgramAutomationScreen(context: self.context, messageId: id)' in native

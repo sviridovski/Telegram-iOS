@@ -376,6 +376,11 @@ public final class GoldgramAuthorSearchBridge: NSObject {
 
     public static func bindPrimary(context: AccountContext?) {
         self.primaryContext = context
+        if Thread.isMainThread {
+            GoldgramAutomationMonitor.shared.bind(context)
+        } else {
+            DispatchQueue.main.async { GoldgramAutomationMonitor.shared.bind(self.primaryContext) }
+        }
     }
 
     public static func isCurrentAccount(_ context: AccountContext) -> Bool {
@@ -1066,6 +1071,7 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
     private let choose: (EnginePeer?) -> Void
     private let chooseMedia: ((EnginePeer?, [EnginePeer]) -> Void)?
     private let intelligenceOnly:Bool
+    private let automationOnly: Bool
     private let query = UISearchBar()
     private let disposable = MetaDisposable()
     private var peers: [EnginePeer] = []
@@ -1075,11 +1081,12 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
     private var loaded = false
     private var partial = false
 
-    init(context: AccountContext, intelligenceOnly:Bool = false, choose: @escaping (EnginePeer?) -> Void) {
+    init(context: AccountContext, intelligenceOnly:Bool = false, automationOnly: Bool = false, choose: @escaping (EnginePeer?) -> Void) {
         self.context = context
         self.choose = choose
         self.chooseMedia = nil
         self.intelligenceOnly = intelligenceOnly
+        self.automationOnly = automationOnly
         super.init(style: .insetGrouped)
     }
 
@@ -1088,6 +1095,7 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
         self.choose = { _ in }
         self.chooseMedia = chooseMedia
         self.intelligenceOnly = false
+        self.automationOnly = false
         super.init(style: .insetGrouped)
     }
     required init?(coder: NSCoder) { return nil }
@@ -1116,6 +1124,9 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
             }
             if self.intelligenceOnly {
                 candidates = candidates.filter { GoldgramIntelligenceEntry.channelRejection($0) == nil }
+            }
+            if self.automationOnly {
+                candidates = candidates.filter { GoldgramAutomationMonitor.acceptsSource($0) }
             }
             if self.chooseMedia != nil {
                 candidates = candidates.filter { GoldgramMediaEntry.acceptsPeer($0) }
@@ -1155,13 +1166,13 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
         let term = (query.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         filtered = peers.filter {
             term.isEmpty || $0.compactDisplayTitle.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil ||
-                ((chooseMedia != nil || intelligenceOnly) && (($0.addressName ?? "").range(of: term.trimmingCharacters(in: CharacterSet(charactersIn: "@")), options: [.caseInsensitive]) != nil ||
+                ((chooseMedia != nil || intelligenceOnly || automationOnly) && (($0.addressName ?? "").range(of: term.trimmingCharacters(in: CharacterSet(charactersIn: "@")), options: [.caseInsensitive]) != nil ||
                     String($0.id.id._internalGetInt64Value()).contains(term)))
         }
         tableView.reloadData()
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        (intelligenceOnly ? 0 : 1) + filtered.count
+        (intelligenceOnly || automationOnly ? 0 : 1) + filtered.count
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         !loaded ? "Загружаю список диалогов…" :
@@ -1169,9 +1180,21 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
         (intelligenceOnly ? "Только обычные каналы с подпиской. Защищённые каналы исключены." : "Только доступные облачные диалоги текущего аккаунта.")
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = UITableViewCell(style: chooseMedia == nil ? .default : .subtitle, reuseIdentifier: nil)
-        if intelligenceOnly {
-            cell.textLabel?.text = filtered[indexPath.row].compactDisplayTitle
+        let cell = UITableViewCell(style: chooseMedia == nil && !automationOnly ? .default : .subtitle, reuseIdentifier: nil)
+        if intelligenceOnly || automationOnly {
+            let peer = filtered[indexPath.row]
+            cell.textLabel?.text = peer.compactDisplayTitle
+            if automationOnly {
+                let kind: String
+                switch peer {
+                case .user: kind = "Личный чат"
+                case .legacyGroup: kind = "Группа"
+                case let .channel(channel):
+                    if case .group = channel.info { kind = "Супергруппа" } else { kind = "Канал" }
+                default: kind = "Диалог"
+                }
+                cell.detailTextLabel?.text = kind + " · " + (peer.addressName.map { "@" + $0 } ?? "ID \(peer.id.id._internalGetInt64Value())")
+            }
             return cell
         }
         cell.textLabel?.text = indexPath.row == 0 ? "Все диалоги" : filtered[indexPath.row - 1].compactDisplayTitle
@@ -1211,6 +1234,11 @@ private final class GoldgramUnifiedDialogPicker: UITableViewController, UISearch
         return cell
     }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        if automationOnly {
+            guard GoldgramAuthorSearchBridge.isCurrentAccount(context), filtered.indices.contains(indexPath.row),
+                  GoldgramAutomationMonitor.acceptsSource(filtered[indexPath.row]) else { return }
+            choose(filtered[indexPath.row]); navigationController?.popViewController(animated: true); return
+        }
         if intelligenceOnly {
             guard GoldgramAuthorSearchBridge.isCurrentAccount(context),filtered.indices.contains(indexPath.row),
                   GoldgramIntelligenceEntry.channelRejection(filtered[indexPath.row]) == nil else { return }
@@ -6490,6 +6518,41 @@ private final class GoldgramPersonalCard: UITableViewController {
 }
 
 // BEGIN GOLDGRAM_AUTOMATION_MODEL_V1
+private struct GoldgramAutomationSource: Codable, Equatable, Hashable {
+    let kind: Int32
+    let peerId: Int64
+    let title: String
+    var valid: Bool { (0...2).contains(kind) && peerId > 0 && !title.isEmpty && title.count <= 180 && title.utf8.count <= 720 }
+}
+
+private enum GoldgramAutomationInterval {
+    static let values = [60] + Array(stride(from: 300, through: 43200, by: 300))
+    static let standard = 300
+    static func label(_ seconds: Int) -> String {
+        let hours = seconds / 3600, minutes = (seconds % 3600) / 60
+        if hours == 0 { return "\(minutes) мин" }
+        return minutes == 0 ? "\(hours) ч" : "\(hours) ч \(minutes) мин"
+    }
+}
+
+private struct GoldgramAutomationHit: Codable, Equatable, Hashable {
+    let ruleId: UUID
+    let kind: Int32
+    let peerId: Int64
+    let messageId: Int32
+    let author: String
+    let date: Int32
+    var key: String { "\(ruleId.uuidString):\(kind):\(peerId):\(messageId)" }
+    var valid: Bool { (0...2).contains(kind) && peerId > 0 && messageId > 0 && date > 0 && !author.isEmpty && author.count <= 180 && author.utf8.count <= 720 }
+}
+
+private struct GoldgramAutomationCheck: Codable, Equatable {
+    let ruleId: UUID
+    let date: Int64
+    let status: String
+    var valid: Bool { date > 0 && ["checked", "partial", "unavailable"].contains(status) }
+}
+
 private struct GoldgramAutomationRule: Codable, Equatable {
     let id: UUID
     var name: String
@@ -6497,6 +6560,7 @@ private struct GoldgramAutomationRule: Codable, Equatable {
     var folder: String
     var tag: String
     var enabled: Bool
+    var source: GoldgramAutomationSource? = nil
 
     var valid: Bool {
         func bounded(_ value: String, limit: Int, required: Bool) -> Bool {
@@ -6506,7 +6570,7 @@ private struct GoldgramAutomationRule: Codable, Equatable {
         return bounded(name, limit: 50, required: true) &&
             bounded(keyword, limit: 100, required: true) &&
             bounded(folder, limit: 80, required: false) &&
-            bounded(tag, limit: 40, required: false)
+            bounded(tag, limit: 40, required: false) && (source?.valid ?? true)
     }
 
     static let maxTextBytes = 16384
@@ -6521,13 +6585,50 @@ private struct GoldgramAutomationRules: Codable {
     let version: Int
     let account: Int64
     var rules: [GoldgramAutomationRule]
+    // Optional keys preserve decoding of the 436 format without resetting rules.
+    var scanInterval: Int? = nil
+    var hits: [GoldgramAutomationHit]? = nil
+    var checks: [GoldgramAutomationCheck]? = nil
+    static let hitLimit = 200
+    var interval: Int { scanInterval ?? GoldgramAutomationInterval.standard }
+    var found: [GoldgramAutomationHit] { hits ?? [] }
+    var monitored: [GoldgramAutomationRule] { rules.filter { $0.enabled && $0.source != nil } }
     init(account: Int64) { version = 1; self.account = account; rules = [] }
 
     func valid(for account: Int64) -> Bool {
-        version == 1 && self.account == account && account > 0 &&
-            rules.count <= Self.limit && rules.allSatisfy { $0.valid } &&
+        guard version == 1 && self.account == account && account > 0 &&
+            rules.count <= Self.limit && rules.allSatisfy({ $0.valid }) &&
             Set(rules.map { $0.id }).count == rules.count &&
-            Set(rules.map { $0.name.lowercased() }).count == rules.count
+            Set(rules.map { $0.name.lowercased() }).count == rules.count &&
+            GoldgramAutomationInterval.values.contains(interval),
+            found.count <= Self.hitLimit, Set(found.map { $0.key }).count == found.count else { return false }
+        let byId = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
+        let list = checks ?? []
+        return list.count <= Self.limit && Set(list.map { $0.ruleId }).count == list.count &&
+            list.allSatisfy { $0.valid && byId[$0.ruleId]?.source != nil } &&
+            found.allSatisfy { hit in
+                hit.valid && byId[hit.ruleId]?.source?.kind == hit.kind && byId[hit.ruleId]?.source?.peerId == hit.peerId
+            }
+    }
+
+    func checked(_ rule: GoldgramAutomationRule) -> GoldgramAutomationCheck? {
+        checks?.first { $0.ruleId == rule.id }
+    }
+
+    mutating func record(rule: GoldgramAutomationRule, incoming: [GoldgramAutomationHit], at: Int64, status: String) -> Bool {
+        guard monitored.contains(rule), let source = rule.source, incoming.allSatisfy({
+            $0.valid && $0.ruleId == rule.id && $0.kind == source.kind && $0.peerId == source.peerId
+        }) else { return false }
+        var candidate = self
+        var dedup = Dictionary(uniqueKeysWithValues: found.map { ($0.key, $0) })
+        for hit in incoming { dedup[hit.key] = hit }
+        candidate.hits = Array(dedup.values.sorted {
+            $0.date != $1.date ? $0.date > $1.date : $0.key < $1.key
+        }.prefix(Self.hitLimit))
+        candidate.checks = (checks ?? []).filter { $0.ruleId != rule.id } + [GoldgramAutomationCheck(ruleId: rule.id, date: at, status: status)]
+        guard candidate.valid(for: account) else { return false }
+        self = candidate
+        return true
     }
 
     // Reject stale edits and duplicate names; leave the original document intact on failure.
@@ -6538,6 +6639,12 @@ private struct GoldgramAutomationRules: Codable {
         if let expected {
             guard let index = rules.firstIndex(where: { $0.id == expected.id }), rules[index] == expected else { return false }
             if let rule { candidate.rules[index] = rule } else { candidate.rules.remove(at: index) }
+            if rule?.source != expected.source || rule?.keyword != expected.keyword || rule == nil {
+                candidate.hits = found.filter { $0.ruleId != expected.id }
+                candidate.checks = (checks ?? []).filter { $0.ruleId != expected.id }
+            } else if rule?.enabled != expected.enabled {
+                candidate.checks = (checks ?? []).filter { $0.ruleId != expected.id }
+            }
         } else if let rule {
             candidate.rules.append(rule)
         }
@@ -6549,7 +6656,7 @@ private struct GoldgramAutomationRules: Codable {
 
 private enum GoldgramAutomationStore {
     enum Failure: Error { case invalid, tooLarge }
-    private static let byteLimit = 128 * 1024
+    private static let byteLimit = 1024 * 1024
     static func url(account: Int64) throws -> URL {
         try GoldgramPersonalStore.url(account: account).deletingLastPathComponent()
             .appendingPathComponent("automation-v1.json")
@@ -6596,19 +6703,246 @@ private enum GoldgramAutomationBookmarkPolicy {
 }
 // END GOLDGRAM_AUTOMATION_MODEL_V1
 
-// Only an explicit menu action admits one ordinary message. No archive queries,
-// arbitrary message IDs from a rule, listeners to delivery, polling or background work.
+// One account-bound foreground scheduler for all opt-in sources. No delivery hooks,
+// external services, background assertions, archive reads or automatic message actions.
+private final class GoldgramAutomationMonitor: NSObject {
+    static let shared = GoldgramAutomationMonitor()
+    static let changed = Notification.Name("GoldgramAutomationMonitorChanged")
+    private weak var context: AccountContext?
+    private var wake: DispatchWorkItem?
+    private let task = MetaDisposable()
+    private var generation: UInt64 = 0
+
+    private override init() {
+        super.init()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(suspend), name: UIApplication.willResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(resume), name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+        center.addObserver(self, selector: #selector(suspend), name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+    }
+
+    static func acceptsSource(_ peer: EnginePeer) -> Bool {
+        guard GoldgramUnifiedIdentity.sources(peer.id) != nil, GoldgramMediaEntry.acceptsPeer(peer) else { return false }
+        if case let .channel(channel) = peer { return channel.participationStatus == .member }
+        return true
+    }
+
+    static func source(_ peer: EnginePeer) -> GoldgramAutomationSource? {
+        guard acceptsSource(peer), let kind = (GoldgramUnifiedIdentity.sources(peer.id)?.first?["peerKind"] as? NSNumber)?.int32Value else { return nil }
+        let title = peer.compactDisplayTitle
+        return GoldgramAutomationSource(kind: kind, peerId: peer.id.id._internalGetInt64Value(),
+            title: String((title.isEmpty ? "Диалог" : title).prefix(180)))
+    }
+
+    static func identity(_ source: GoldgramAutomationSource, messageId: Int32 = 1) -> EngineMessage.Id? {
+        guard source.valid else { return nil }
+        return GoldgramUnifiedIdentity.message(["peerKind": NSNumber(value: source.kind),
+            "peerId": NSNumber(value: source.peerId), "messageId": NSNumber(value: messageId)])
+    }
+
+    static func eligible(_ message: EngineMessage, peer: EnginePeer, context: AccountContext) -> Bool {
+        message.id.peerId == peer.id && acceptsSource(peer) &&
+            (message.enginePeers[peer.id].map { acceptsSource($0) } ?? true) &&
+            GoldgramMediaEntry.eligible(message, verifiedPeer: peer) &&
+            GoldgramMediaEntry.autoRemoveAttributes(message).isEmpty &&
+            GoldgramAuthorSearchBridge.pluginPersonalSelection(context: context, message: message) != nil
+    }
+
+    func bind(_ next: AccountContext?) {
+        guard context !== next else { return }
+        suspend()
+        context = next
+        resume()
+    }
+
+    func configurationChanged(_ context: AccountContext) {
+        guard GoldgramAuthorSearchBridge.isCurrentAccount(context) else { return }
+        if self.context !== context { bind(context) } else { resume() }
+    }
+
+    private var usable: AccountContext? {
+        guard let context, GoldgramAuthorSearchBridge.isCurrentAccount(context),
+              UIApplication.shared.applicationState == .active, UIApplication.shared.isProtectedDataAvailable else { return nil }
+        return context
+    }
+
+    @objc private func suspend() {
+        generation &+= 1
+        wake?.cancel(); wake = nil
+        task.set(nil)
+    }
+
+    @objc private func resume() {
+        suspend()
+        schedule()
+    }
+
+    private func arm(_ seconds: TimeInterval, _ body: @escaping () -> Void) {
+        wake?.cancel()
+        let token = generation
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == token, self.usable != nil else { return }
+            self.wake = nil
+            body()
+        }
+        wake = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+    }
+
+    private func schedule() {
+        guard let context = usable else { return }
+        let account = GoldgramPersonalUI.account(context)
+        guard let url = try? GoldgramAutomationStore.url(account: account),
+              let document = try? GoldgramAutomationStore.read(url, account: account) else { return }
+        let now = Int64(Date().timeIntervalSince1970)
+        let due = document.monitored.map { rule -> (GoldgramAutomationRule, Int64) in
+            let last = document.checked(rule)?.date ?? 0
+            return (rule, last > now ? now : last + Int64(document.interval))
+        }.min { $0.1 < $1.1 }
+        guard let (rule, next) = due else { return } // No timer when no active source.
+        if next > now {
+            arm(TimeInterval(next - now)) { [weak self] in self?.schedule() }
+        } else {
+            // Queue the work rather than reentering the rule editor or signal callback.
+            arm(0) { [weak self] in self?.start(rule) }
+        }
+    }
+
+    private func start(_ rule: GoldgramAutomationRule) {
+        guard let context = usable, let source = rule.source, let id = Self.identity(source) else { return }
+        let account = GoldgramPersonalUI.account(context)
+        guard let url = try? GoldgramAutomationStore.url(account: account),
+              let document = try? GoldgramAutomationStore.read(url, account: account),
+              document.monitored.contains(rule) else { schedule(); return }
+        // First pass checks recent indexed matches in the selected dialog. Subsequent
+        // successful/partial checks use a ten-minute overlap to catch indexing delays.
+        // An unavailable check deliberately falls back to the bounded recent search.
+        let since: Int32? = document.checked(rule).flatMap { check in
+            guard check.status != "unavailable", check.date <= Int64(Date().timeIntervalSince1970) else { return nil }
+            return Int32(exactly: max(1, check.date - 600))
+        }
+        generation &+= 1
+        let current = generation
+        arm(30) { [weak self] in self?.finish(rule, hits: [], status: "unavailable", token: current) }
+        let signal = context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: id.peerId)) |> take(1) |> deliverOnMainQueue
+        task.set(signal.start(next: { [weak self] peer in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == current, self.usable === context else { return }
+                guard let peer, peer.id == id.peerId, Self.acceptsSource(peer) else {
+                    self.finish(rule, hits: [], status: "unavailable", token: current); return
+                }
+                self.scan(rule, source: source, peer: peer, context: context, since: since, page: 0, state: nil, collected: [], token: current)
+            }
+        }))
+    }
+
+    private func scan(_ rule: GoldgramAutomationRule, source: GoldgramAutomationSource, peer: EnginePeer,
+                      context: AccountContext, since: Int32?, page: Int, state: SearchMessagesState?, collected: [GoldgramAutomationHit], token: UInt64) {
+        guard generation == token, usable === context else { return }
+        let location: SearchMessagesLocation = .peer(peerId: peer.id, fromId: nil, tags: nil,
+            reactions: nil, threadId: nil, minDate: since, maxDate: nil)
+        let signal = context.engine.messages.searchMessages(location: location, query: rule.keyword, state: state, limit: 50)
+            |> take(1) |> deliverOnMainQueue
+        task.set(signal.start(next: { [weak self] result, nextState in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == token, self.usable === context else { return }
+                var byKey: [String: GoldgramAutomationHit] = [:]
+                for hit in collected { byKey[hit.key] = hit }
+                // Telegram may return accumulated pages. Do not retain message bodies.
+                for raw in result.messages.prefix(100) {
+                    let message = EngineMessage(raw)
+                    guard Self.eligible(message, peer: peer, context: context),
+                          message.timestamp > 0, since == nil || message.timestamp >= since!, rule.matches(message.text) else { continue }
+                    let name = message.author?.compactDisplayTitle ?? "Автор неизвестен"
+                    let hit = GoldgramAutomationHit(ruleId: rule.id, kind: source.kind, peerId: source.peerId,
+                        messageId: message.id.id, author: String((name.isEmpty ? "Автор неизвестен" : name).prefix(180)), date: message.timestamp)
+                    if hit.valid { byKey[hit.key] = hit }
+                }
+                let hits = Array(byKey.values)
+                if result.goldgramRemoteUnavailable {
+                    self.finish(rule, hits: hits, status: "unavailable", token: token)
+                } else if result.completed {
+                    self.finish(rule, hits: hits, status: result.messages.count > 100 ? "partial" : "checked", token: token)
+                } else if page == 0 && state != nextState {
+                    self.scan(rule, source: source, peer: peer, context: context, since: since, page: 1, state: nextState, collected: hits, token: token)
+                } else {
+                    self.finish(rule, hits: hits, status: "partial", token: token)
+                }
+            }
+        }))
+    }
+
+    private func finish(_ rule: GoldgramAutomationRule, hits: [GoldgramAutomationHit], status: String, token: UInt64) {
+        guard generation == token, let context = usable else { return }
+        suspend()
+        let account = GoldgramPersonalUI.account(context)
+        do {
+            let url = try GoldgramAutomationStore.url(account: account)
+            var document = try GoldgramAutomationStore.read(url, account: account)
+            if document.record(rule: rule, incoming: hits, at: Int64(Date().timeIntervalSince1970), status: status) {
+                try GoldgramAutomationStore.write(document, to: url, account: account)
+                NotificationCenter.default.post(name: Self.changed, object: nil, userInfo: ["account": NSNumber(value: account)])
+            }
+            schedule()
+        } catch {
+            // Fail closed on storage failure; no tight retry or reset of existing rules.
+            NotificationCenter.default.post(name: Self.changed, object: nil, userInfo: ["account": NSNumber(value: account)])
+        }
+    }
+}
+
+private final class GoldgramAutomationIntervalScreen: UITableViewController {
+    private let selected: Int
+    private let choose: (Int) -> Void
+    init(selected: Int, choose: @escaping (Int) -> Void) {
+        self.selected = selected; self.choose = choose
+        super.init(style: .insetGrouped)
+        title = "Частота проверки"
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { GoldgramAutomationInterval.values.count }
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        let value = GoldgramAutomationInterval.values[indexPath.row]
+        cell.textLabel?.text = GoldgramAutomationInterval.label(value)
+        cell.accessoryType = value == selected ? .checkmark : .none
+        cell.backgroundColor = GoldgramThemeEngine.resolved("surface", fallback: .secondarySystemGroupedBackground)
+        cell.textLabel?.textColor = GoldgramThemeEngine.resolved("text", fallback: .label)
+        cell.tintColor = GoldgramThemeEngine.resolved("accent", fallback: .label)
+        return cell
+    }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.backgroundColor = GoldgramThemeEngine.resolved("background", fallback: .systemGroupedBackground)
+        if let index = GoldgramAutomationInterval.values.firstIndex(of: selected) {
+            tableView.reloadData()
+            if tableView.numberOfRows(inSection: 0) > index {
+                tableView.scrollToRow(at: IndexPath(row: index, section: 0), at: .middle, animated: false)
+            }
+        }
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard GoldgramAutomationInterval.values.indices.contains(indexPath.row) else { return }
+        choose(GoldgramAutomationInterval.values[indexPath.row])
+        navigationController?.popViewController(animated: true)
+    }
+}
+
+// Manual selected-message action remains separate from the opt-in monitor.
 private final class GoldgramAutomationScreen: UITableViewController {
     private let context: AccountContext
     private let messageId: EngineMessage.Id?
     private var rules: [GoldgramAutomationRule] = []
+    private var document: GoldgramAutomationRules?
     private var readFailed = false
     private var busy = false
     private var token: UInt64 = 0
     private let lookupTask = MetaDisposable()
+    private var openTimeout: DispatchWorkItem?
     private var active: Bool {
         GoldgramAuthorSearchBridge.isCurrentAccount(context) &&
-            UIApplication.shared.applicationState == .active &&
+            UIApplication.shared.applicationState == .active && UIApplication.shared.isProtectedDataAvailable &&
             navigationController?.topViewController === self && viewIfLoaded?.window != nil
     }
     private var account: Int64 { GoldgramPersonalUI.account(context) }
@@ -6619,7 +6953,7 @@ private final class GoldgramAutomationScreen: UITableViewController {
         title = "Gold Automation"
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    deinit { lookupTask.dispose(); NotificationCenter.default.removeObserver(self) }
+    deinit { openTimeout?.cancel(); lookupTask.dispose(); NotificationCenter.default.removeObserver(self) }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -6644,6 +6978,18 @@ private final class GoldgramAutomationScreen: UITableViewController {
             navigationItem.rightBarButtonItem?.accessibilityLabel = "Новое правило"
         }
         NotificationCenter.default.addObserver(self, selector: #selector(invalidate), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(monitorChanged(_:)), name: GoldgramAutomationMonitor.changed, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshOnResume), name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    @objc private func monitorChanged(_ notification: Notification) {
+        guard messageId == nil, active, !busy, presentedViewController == nil,
+              (notification.userInfo?["account"] as? NSNumber)?.int64Value == account else { return }
+        reloadRules()
+    }
+
+    @objc private func refreshOnResume() {
+        if active, presentedViewController == nil { reloadRules() }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -6657,6 +7003,7 @@ private final class GoldgramAutomationScreen: UITableViewController {
     @objc private func invalidate() {
         token &+= 1
         lookupTask.set(nil)
+        openTimeout?.cancel(); openTimeout = nil
         busy = false
     }
     private func readRules() throws -> GoldgramAutomationRules {
@@ -6665,28 +7012,43 @@ private final class GoldgramAutomationScreen: UITableViewController {
     }
     private func reloadRules() {
         rules.removeAll()
+        document = nil
         readFailed = false
         do {
             let result = try readRules()
+            document = result
             rules = messageId == nil ? result.rules : result.rules.filter { $0.enabled }
         } catch { readFailed = true }
         navigationItem.rightBarButtonItem?.isEnabled = !readFailed && rules.count < GoldgramAutomationRules.limit
         tableView.reloadData()
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { 1 }
+    override func numberOfSections(in tableView: UITableView) -> Int { messageId == nil ? 3 : 1 }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        if messageId == nil && section == 0 { return 1 }
+        if messageId == nil && section == 2 { return max(1, document?.found.count ?? 0) }
         return max(1, rules.count)
     }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        messageId == nil ? "Мои правила" : "Выберите включённое правило"
+        if messageId != nil { return "Выберите включённое правило" }
+        switch section {
+        case 0: return "Настройки автопоиска"
+        case 1: return "Мои правила"
+        default: return "Найденные сообщения (\(document?.found.count ?? 0))"
+        }
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         if readFailed { return "Правила недоступны. Данные не перезаписываются." }
-        if messageId == nil {
-            return "До 32 правил. Когда: ручной запуск. Если: текст содержит фразу без учёта регистра. Тогда: добавить ссылку в личное избранное. Для запуска удерживайте обычный результат Telegram в расширенном поиске → Gold Automation. Фоновых правил пока нет."
+        if messageId != nil { return "Проверяется только выбранное доступное сообщение Telegram. Сохранение ссылки — после подтверждения. Текст не копируется, старые закладки не изменяются." }
+        switch section {
+        case 0: return "Проверки идут и вне этой вкладки, пока приложение активно. iOS может приостановить их при блокировке или в фоне. Запрос отправляется обычному поиску Telegram."
+        case 1: return "До 32 правил. Выберите один источник для автоматического поиска фразы без учёта регистра. Без источника правило работает только вручную."
+        default: return "До 200 последних уникальных совпадений по правилам. Первая проверка — до 100 результатов Telegram, дальнейшие — новые сообщения с запасом 10 минут. При большом потоке и задержке индексации возможны пропуски. Текст сообщений не сохраняется."
         }
-        return "Проверяется только выбранное доступное сообщение Telegram. Сохранение ссылки — после подтверждения. Текст не копируется, старые закладки не изменяются."
+    }
+
+    private func dateLabel(_ timestamp: Int64) -> String {
+        DateFormatter.localizedString(from: Date(timeIntervalSince1970: Double(timestamp)), dateStyle: .short, timeStyle: .short)
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
@@ -6699,6 +7061,26 @@ private final class GoldgramAutomationScreen: UITableViewController {
         cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
         cell.textLabel?.numberOfLines = 0
         cell.detailTextLabel?.numberOfLines = 0
+        if messageId == nil && indexPath.section == 0 {
+            cell.textLabel?.text = "Частота обновления"
+            cell.detailTextLabel?.text = document.map { GoldgramAutomationInterval.label($0.interval) } ?? "Недоступно"
+            cell.detailTextLabel?.textColor = GoldgramThemeEngine.resolved("accent", fallback: .systemGreen)
+            cell.accessoryType = .disclosureIndicator
+            return cell
+        }
+        if messageId == nil && indexPath.section == 2 {
+            guard let document, document.found.indices.contains(indexPath.row) else {
+                cell.textLabel?.text = "Пока нет совпадений"
+                cell.detailTextLabel?.text = "Добавьте правило и выберите диалог"
+                cell.selectionStyle = .none; return cell
+            }
+            let hit = document.found[indexPath.row]
+            let rule = document.rules.first { $0.id == hit.ruleId }
+            cell.textLabel?.text = hit.author
+            cell.detailTextLabel?.text = "\(dateLabel(Int64(hit.date))) · \(rule?.source?.title ?? "Диалог")\n«\(rule?.keyword ?? "")» · \(rule?.name ?? "")"
+            cell.accessoryType = .disclosureIndicator
+            return cell
+        }
         guard rules.indices.contains(indexPath.row) else {
             cell.textLabel?.text = readFailed ? "Не удалось прочитать правила" : "Нет правил"
             cell.detailTextLabel?.text = messageId == nil ? "Нажмите +, чтобы создать правило" : "Создайте и включите правило в панели Gold Automation"
@@ -6709,13 +7091,29 @@ private final class GoldgramAutomationScreen: UITableViewController {
         cell.textLabel?.text = rule.name
         let folder = rule.folder.isEmpty ? "Без папки" : rule.folder
         let tag = rule.tag.isEmpty ? "" : " · #\(rule.tag)"
-        cell.detailTextLabel?.text = "\(rule.enabled ? "Включено" : "Выключено") · содержит «\(rule.keyword)»\nИзбранное → \(folder)\(tag)"
+        if messageId == nil {
+            let mode = rule.source?.title ?? "Только вручную"
+            var status = rule.source == nil ? "Выберите источник" : "Ожидает проверки"
+            if let checked = document?.checked(rule) {
+                let result = checked.status == "checked" ? "Проверено" : checked.status == "partial" ? "Частичная проверка" : "Telegram или диалог недоступен"
+                status = "\(result): \(dateLabel(checked.date))"
+            }
+            cell.detailTextLabel?.text = "\(rule.enabled ? "Включено" : "Выключено") · «\(rule.keyword)»\n\(mode) · \(status)"
+        } else {
+            cell.detailTextLabel?.text = "\(rule.enabled ? "Включено" : "Выключено") · содержит «\(rule.keyword)»\nИзбранное → \(folder)\(tag)"
+        }
         cell.accessoryType = .disclosureIndicator
         return cell
     }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard active, !busy, presentedViewController == nil, rules.indices.contains(indexPath.row) else { return }
+        guard active, !busy, !readFailed, presentedViewController == nil else { return }
+        if messageId == nil && indexPath.section == 0 { chooseInterval(); return }
+        if messageId == nil && indexPath.section == 2 {
+            if let document, document.found.indices.contains(indexPath.row) { openHit(document.found[indexPath.row]) }
+            return
+        }
+        guard rules.indices.contains(indexPath.row) else { return }
         let rule = rules[indexPath.row]
         if let messageId { check(rule, id: messageId, confirmSave: false) }
         else { options(rule) }
@@ -6726,7 +7124,13 @@ private final class GoldgramAutomationScreen: UITableViewController {
         edit(nil)
     }
     private func options(_ rule: GoldgramAutomationRule) {
-        let sheet = UIAlertController(title: rule.name, message: "Локальное правило", preferredStyle: .alert)
+        let sheet = UIAlertController(title: rule.name, message: rule.source?.title ?? "Ручное правило", preferredStyle: .alert)
+        sheet.addAction(UIAlertAction(title: rule.source == nil ? "Выбрать чат / канал" : "Изменить источник", style: .default) { [weak self] _ in self?.chooseSource(rule) })
+        if rule.source != nil {
+            sheet.addAction(UIAlertAction(title: "Оставить только ручной режим", style: .default) { [weak self] _ in
+                var value = rule; value.source = nil; self?.save(expected: rule, value: value)
+            })
+        }
         sheet.addAction(UIAlertAction(title: "Изменить", style: .default) { [weak self] _ in self?.edit(rule) })
         sheet.addAction(UIAlertAction(title: rule.enabled ? "Выключить" : "Включить", style: .default) { [weak self] _ in
             var value = rule; value.enabled.toggle(); self?.save(expected: rule, value: value)
@@ -6739,7 +7143,7 @@ private final class GoldgramAutomationScreen: UITableViewController {
     private func edit(_ old: GoldgramAutomationRule?) {
         guard active else { return }
         let alert = UIAlertController(title: old == nil ? "Новое правило" : "Изменить правило",
-            message: "Когда: ручной запуск. Если: текст содержит фразу. Тогда: сохранить ссылку в избранное.", preferredStyle: .alert)
+            message: "Укажите фразу. После сохранения выберите диалог для автопоиска. Папка и тег относятся к ручному сохранению в избранное.", preferredStyle: .alert)
         alert.addTextField { $0.placeholder = "Название"; $0.text = old?.name }
         alert.addTextField { $0.placeholder = "Ключевая фраза"; $0.text = old?.keyword }
         alert.addTextField { $0.placeholder = "Папка (необязательно)"; $0.text = old?.folder }
@@ -6748,24 +7152,186 @@ private final class GoldgramAutomationScreen: UITableViewController {
             guard let self, self.active, let fields = alert?.textFields, fields.count == 4 else { return }
             let values = fields.map { ($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             let rule = GoldgramAutomationRule(id: old?.id ?? UUID(), name: values[0], keyword: values[1],
-                folder: values[2], tag: values[3], enabled: old?.enabled ?? true)
-            self.save(expected: old, value: rule)
+                folder: values[2], tag: values[3], enabled: old?.enabled ?? true, source: old?.source)
+            if self.save(expected: old, value: rule), old == nil { self.chooseSource(rule) }
         })
         alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
         presentPrompt(alert)
     }
-    private func save(expected: GoldgramAutomationRule?, value: GoldgramAutomationRule?) {
-        guard active, messageId == nil else { return }
+    @discardableResult
+    private func save(expected: GoldgramAutomationRule?, value: GoldgramAutomationRule?) -> Bool {
+        guard active, messageId == nil else { return false }
         do {
             var document = try readRules()
             guard document.replace(expected: expected, with: value), active else {
                 report("Проверьте название, фразу и длину полей. Правило могло измениться, либо достигнут лимит 32.")
-                reloadRules(); return
+                reloadRules(); return false
             }
             try GoldgramAutomationStore.write(document, to: GoldgramAutomationStore.url(account: account), account: account)
+            GoldgramAutomationMonitor.shared.configurationChanged(context)
             reloadRules()
-        } catch { report("Не удалось сохранить правило. Существующие данные не изменены."); reloadRules() }
+            return true
+        } catch { report("Не удалось сохранить правило. Существующие данные не изменены."); reloadRules(); return false }
     }
+
+    private func afterAlert(_ body: @escaping () -> Void) {
+        guard active else { return }
+        if let prior = presentedViewController as? UIAlertController {
+            if prior.isBeingDismissed, let coordinator = prior.transitionCoordinator,
+               coordinator.animate(alongsideTransition: nil, completion: { _ in body() }) { return }
+            prior.dismiss(animated: true, completion: body)
+        } else if presentedViewController == nil { body() }
+    }
+
+    private func afterPicker(_ body: @escaping () -> Void) {
+        // The reused picker pops itself after selection.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if let coordinator = self.navigationController?.transitionCoordinator,
+               coordinator.animate(alongsideTransition: nil, completion: { _ in body() }) { return }
+            body()
+        }
+    }
+
+    private func chooseSource(_ rule: GoldgramAutomationRule) {
+        afterAlert { [weak self] in
+            guard let self, self.active else { return }
+            let alert = UIAlertController(title: "Автопоиск в диалоге", message: "Выберите конкретный чат, канал или группу. Gold Automation будет периодически отправлять фразу в обычный поиск Telegram и сохранять только ссылки, авторов и даты найденных сообщений.", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Выбрать источник", style: .default) { [weak self] _ in
+                self?.afterAlert { [weak self] in
+                    guard let self, self.active else { return }
+                    let picker = GoldgramUnifiedDialogPicker(context: self.context, automationOnly: true, choose: { [weak self] peer in
+                        guard let self, let peer, let source = GoldgramAutomationMonitor.source(peer) else { return }
+                        self.afterPicker { [weak self] in
+                            var value = rule; value.source = source
+                            self?.save(expected: rule, value: value)
+                        }
+                    })
+                    self.navigationController?.pushViewController(picker, animated: true)
+                }
+            })
+            alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+            self.presentPrompt(alert)
+        }
+    }
+
+    private func chooseInterval() {
+        guard let document else { return }
+        let picker = GoldgramAutomationIntervalScreen(selected: document.interval) { [weak self] value in
+            self?.afterPicker { [weak self] in
+                guard let self, self.active, GoldgramAutomationInterval.values.contains(value) else { return }
+                do {
+                    var current = try self.readRules()
+                    current.scanInterval = value
+                    try GoldgramAutomationStore.write(current, to: GoldgramAutomationStore.url(account: self.account), account: self.account)
+                    GoldgramAutomationMonitor.shared.configurationChanged(self.context)
+                    self.reloadRules()
+                } catch { self.report("Не удалось сохранить частоту проверки.") }
+            }
+        }
+        navigationController?.pushViewController(picker, animated: true)
+    }
+
+    private func openHit(_ hit: GoldgramAutomationHit) {
+        guard active, !busy, messageId == nil, let fresh = try? readRules(), fresh.found.contains(hit),
+              let rule = fresh.rules.first(where: { $0.id == hit.ruleId }), let source = rule.source,
+              let id = GoldgramAutomationMonitor.identity(source, messageId: hit.messageId) else {
+            report("Ссылка больше недоступна."); return
+        }
+        busy = true; token &+= 1
+        let current = token
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self, self.token == current, self.busy else { return }
+            self.invalidate(); self.report("Не удалось проверить сообщение вовремя.")
+        }
+        openTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: timeout)
+        lookupHit(hit, rule: rule, id: id, current: current, allowLoad: true)
+    }
+
+    private func lookupHit(_ hit: GoldgramAutomationHit, rule: GoldgramAutomationRule, id: EngineMessage.Id, current: UInt64, allowLoad: Bool) {
+        guard active, busy, token == current else { return }
+        let signal = context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: id),
+            TelegramEngine.EngineData.Item.Peer.Peer(id: id.peerId)) |> take(1) |> deliverOnMainQueue
+        lookupTask.set(signal.start(next: { [weak self] message, peer in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.active, self.busy, self.token == current else { return }
+                guard let peer, peer.id == id.peerId, GoldgramAutomationMonitor.acceptsSource(peer) else {
+                    self.invalidate(); self.report("Диалог недоступен или защищён."); return
+                }
+                if let message, message.id == id {
+                    var matchingRule = rule; matchingRule.enabled = true
+                    guard GoldgramAutomationMonitor.eligible(message, peer: peer, context: self.context),
+                          matchingRule.matches(message.text), let latest = try? self.readRules(),
+                          latest.found.contains(hit), latest.rules.contains(rule) else {
+                        self.invalidate(); self.report("Сообщение изменено, удалено или защищено."); return
+                    }
+                    self.invalidate()
+                    self.jumpHit(id)
+                    return
+                }
+                guard allowLoad else { self.invalidate(); self.report("Сообщение больше недоступно."); return }
+                // A user tap authorizes exactly one normal Telegram message load.
+                self.lookupTask.set((self.context.engine.messages.getMessagesLoadIfNecessary([id], strategy: .cloud(skipLocal: false))
+                    |> deliverOnMainQueue).start(next: { [weak self] result in
+                    if case .result = result {
+                        DispatchQueue.main.async { [weak self] in
+                            self?.lookupHit(hit, rule: rule, id: id, current: current, allowLoad: false)
+                        }
+                    }
+                }, error: { [weak self] _ in
+                    guard let self, self.token == current else { return }
+                    self.invalidate(); self.report("Telegram не разрешил открыть сообщение.")
+                }))
+            }
+        }))
+    }
+
+    private func jumpHit(_ id: EngineMessage.Id) {
+        guard active, let navigation = navigationController,
+              let presenter = navigation.presentingViewController, let jump = GoldgramAuthorSearchBridge.nativeJump else {
+            report("Не удалось открыть сообщение."); return
+        }
+        var root = presenter
+        var visited = Set<ObjectIdentifier>()
+        while let parent = root.presentingViewController {
+            guard visited.insert(ObjectIdentifier(root)).inserted else { return }
+            root = parent
+        }
+        var chain: [UIViewController] = []
+        var cursor = root.presentedViewController
+        while let modal = cursor {
+            guard chain.count < 8, !chain.contains(where: { $0 === modal }) else { return }
+            chain.append(modal)
+            if modal === navigation { break }
+            cursor = modal.presentedViewController
+        }
+        guard chain.last === navigation, navigation.presentedViewController == nil,
+              root.viewIfLoaded?.window != nil,
+              chain.count == 1 || GoldgramAuthorSearchBridge.nativeNestedSearchJump != nil else {
+            report("Не удалось определить окно Goldgram."); return
+        }
+        let snapshot = navigation.view.snapshotView(afterScreenUpdates: false)
+        root.dismiss(animated: true) { [weak self] in
+            guard let self else { return }
+            var opened = false
+            if GoldgramAuthorSearchBridge.isCurrentAccount(self.context), UIApplication.shared.applicationState == .active,
+               root.presentedViewController == nil, navigation.presentingViewController == nil {
+                if chain.count > 1, let nested = GoldgramAuthorSearchBridge.nativeNestedSearchJump {
+                    opened = nested(self.context, id, navigation, root, snapshot, [], chain)
+                } else {
+                    opened = jump(self.context, id, navigation, root, snapshot)
+                }
+            }
+            if !opened {
+                GoldgramAuthorSearchBridge.restoreSearchPresentation(root: root, chain: chain,
+                    valid: { GoldgramAuthorSearchBridge.isCurrentAccount(self.context) }) { [weak self] restored in
+                        if restored { self?.report("Не удалось открыть сообщение.") }
+                    }
+            }
+        }
+    }
+
     private func test(_ rule: GoldgramAutomationRule) {
         guard active else { return }
         let alert = UIAlertController(title: "Проверка правила", message: "Введите пример текста. Эта проверка ничего не сохраняет.", preferredStyle: .alert)
@@ -6784,6 +7350,9 @@ private final class GoldgramAutomationScreen: UITableViewController {
 
     private func check(_ rule: GoldgramAutomationRule, id: EngineMessage.Id, confirmSave: Bool) {
         guard active, !busy, messageId == id else { return }
+        if let source = rule.source, GoldgramAutomationMonitor.identity(source)?.peerId != id.peerId {
+            report("Правило настроено на другой диалог."); return
+        }
         guard let document = try? readRules(), document.rules.contains(rule), rule.enabled else {
             report("Правило изменилось или выключено. Выберите его заново."); reloadRules(); return
         }
