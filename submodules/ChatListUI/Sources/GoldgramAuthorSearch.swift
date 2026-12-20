@@ -3114,6 +3114,404 @@ private enum GoldgramOwnBatchPolicy {
 }
 // END GOLDGRAM_OWN_BATCH_POLICY_V1
 
+// BEGIN GOLDGRAM_PUBLIC_AUTHOR_INPUT
+private struct GoldgramPublicSource: Hashable {
+    let name: String
+    let post: Int32?
+
+    static func username(_ raw: String) -> String? {
+        let value = raw.hasPrefix("@") ? String(raw.dropFirst()) : raw
+        guard (1...32).contains(value.utf8.count),
+              value.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }),
+              value.utf8.contains(where: { (65...90).contains($0) || (97...122).contains($0) }) else { return nil }
+        return value.lowercased()
+    }
+    static func userID(_ raw: String) -> Int64? {
+        guard raw.utf8.allSatisfy({ (48...57).contains($0) }), let id = Int64(raw),
+              id > 0, id < (Int64(1) << 52) else { return nil }
+        return id
+    }
+    static func parse(_ raw: String) -> [Self]? {
+        guard raw.utf8.count <= 2048 else { return nil }
+        var result: [Self] = []
+        for part in raw.components(separatedBy: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;"))) where !part.isEmpty {
+            var value = part
+            for prefix in ["https://t.me/", "http://t.me/", "t.me/"] where value.lowercased().hasPrefix(prefix) {
+                value = String(value.dropFirst(prefix.count)); break
+            }
+            if value.hasSuffix("/") { value.removeLast() }
+            let pieces = value.components(separatedBy: "/")
+            guard pieces.count <= 2, let name = username(pieces[0]), !["c","s","joinchat","addlist","share","proxy"].contains(name) else { return nil }
+            var post: Int32?
+            if pieces.count == 2 {
+                guard let id = Int32(pieces[1]), id > 0, String(id) == pieces[1] else { return nil }
+                post = id
+            }
+            let item = Self(name: name, post: post)
+            if !result.contains(item) { result.append(item) }
+            guard result.count <= 10 else { return nil }
+        }
+        return result.isEmpty ? nil : result
+    }
+}
+// END GOLDGRAM_PUBLIC_AUTHOR_INPUT
+
+private final class GoldgramPublicAuthorScreen: UITableViewController {
+    private let context: AccountContext
+    private let work = MetaDisposable()
+    private var deadline: DispatchWorkItem?
+    private var serial = 0
+    private var running = false
+    private var authorText = ""
+    private let onSources: (String) -> Void
+    private var sourcesText = ""
+    private var keyword = ""
+    private var since: Int32?
+    private let period = UISegmentedControl(items: ["Всё время", "Сегодня", "7 дней", "30 дней"])
+    private var target: EnginePeer.Id?
+    private var sources: [GoldgramPublicSource] = []
+    private var index = 0
+    private var status = "Задайте автора и публичные источники."
+    private var notes: [String] = []
+    private struct Hit {
+        let message: EngineMessage
+        let title: String
+    }
+    private var hits: [Hit] = []
+    private var seen = Set<EngineMessage.Id>()
+    private var active: Bool {
+        GoldgramAuthorSearchBridge.isCurrentAccount(context) && UIApplication.shared.applicationState == .active &&
+            navigationController?.topViewController === self && viewIfLoaded?.window != nil
+    }
+    init(context: AccountContext, previousSources: String, onSources: @escaping (String) -> Void) {
+        self.context = context
+        self.sourcesText = previousSources; self.onSources = onSources
+        super.init(style: .insetGrouped)
+        title = "Публичный поиск"
+    }
+    required init?(coder: NSCoder) { return nil }
+    deinit { deadline?.cancel(); work.dispose(); NotificationCenter.default.removeObserver(self) }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        if GoldgramThemePreference.load() == .gptDark { overrideUserInterfaceStyle = .dark }
+        tableView.backgroundColor = GoldgramThemeEngine.resolved("background", fallback: .systemGroupedBackground)
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 84
+        period.selectedSegmentIndex = 0
+        period.addTarget(self, action: #selector(changePeriod), for: .valueChanged)
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 54))
+        period.frame = header.bounds.insetBy(dx: 16, dy: 10)
+        period.autoresizingMask = [.flexibleWidth]
+        header.addSubview(period)
+        tableView.tableHeaderView = header
+        NotificationCenter.default.addObserver(self, selector: #selector(stop), name: UIApplication.willResignActiveNotification, object: nil)
+    }
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated); stop()
+    }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated); tableView.reloadData()
+    }
+    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        guard GoldgramAuthorSearchBridge.isCurrentAccount(context) else { return 0 }
+        return section == 0 ? 2 : hits.count
+    }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard GoldgramAuthorSearchBridge.isCurrentAccount(context) else { return nil }
+        return section == 0 ? "Автор и источники" : "Сообщения (\(hits.count))"
+    }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        guard GoldgramAuthorSearchBridge.isCurrentAccount(context) else { return nil }
+        if section == 0 { return status + "\n" + notes.joined(separator: "\n") }
+        return "До 10 открытых источников, до 200 результатов Telegram на каждый. Для канала ищем в связанной группе, включая обычные сообщения. Ссылка на новость ограничивает поиск её обсуждением. Доступ и полнота зависят от Telegram."
+    }
+    override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        cell.backgroundColor = GoldgramThemeEngine.resolved("surface", fallback: .secondarySystemGroupedBackground)
+        cell.textLabel?.textColor = GoldgramThemeEngine.resolved("text", fallback: .label)
+        cell.detailTextLabel?.textColor = GoldgramThemeEngine.resolved("secondary", fallback: .secondaryLabel)
+        cell.textLabel?.numberOfLines = 2
+        cell.detailTextLabel?.numberOfLines = 0
+        guard GoldgramAuthorSearchBridge.isCurrentAccount(context) else { return cell }
+        if path.section == 0 {
+            if path.row == 0 {
+                cell.textLabel?.text = authorText.isEmpty ? "Указать @ник или ID" : authorText
+                cell.detailTextLabel?.text = sourcesText.isEmpty ? "Публичные группы, каналы и ссылки на новости" : sourcesText + (keyword.isEmpty ? "" : "\nФраза «\(keyword)»")
+                cell.accessoryType = .disclosureIndicator
+            } else {
+                cell.textLabel?.text = running ? "Остановить" : "Искать"
+                cell.textLabel?.textColor = running ? .systemRed : GoldgramThemeEngine.resolved("accent", fallback: .systemBlue)
+            }
+        } else if hits.indices.contains(path.row) {
+            let item = hits[path.row], m = item.message
+            let date = DateFormatter.localizedString(from: Date(timeIntervalSince1970: Double(m.timestamp)), dateStyle: .short, timeStyle: .short)
+            cell.textLabel?.text = item.title
+            cell.detailTextLabel?.text = (m.author?.compactDisplayTitle ?? authorText) + " · " + date + "\n" + (m.text.isEmpty ? "Медиа" : String(m.text.prefix(220)))
+            cell.accessoryType = .disclosureIndicator
+        }
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
+        tableView.deselectRow(at: path, animated: true)
+        guard active else { return }
+        if path.section == 0 {
+            if path.row == 0 { stop(); edit() }
+            else if running { stop() }
+            else if authorText.isEmpty { edit() }
+            else { start() }
+        } else if hits.indices.contains(path.row) {
+            let item = hits[path.row]
+            stop()
+            jumpHit(item.message.id)
+        }
+    }
+    private func edit() {
+        let alert = UIAlertController(title: "Поиск по автору", message: "Через запятую укажите @группу, @канал или t.me/канал/123. Для числового ID нужен известный аккаунту профиль.", preferredStyle: .alert)
+        for (placeholder, value) in [("@ник или Telegram ID", authorText), ("@group, t.me/channel/123", sourcesText), ("Слово или фраза (необязательно)", keyword)] {
+            alert.addTextField { field in
+                field.placeholder = placeholder; field.text = value
+                field.autocapitalizationType = .none; field.autocorrectionType = .no
+            }
+        }
+        alert.addAction(UIAlertAction(title: "Искать", style: .default) { [weak self, weak alert] _ in
+            guard let self, self.active, let fields = alert?.textFields, fields.count == 3 else { return }
+            let values = fields.map { ($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+            self.authorText = values[0]; self.sourcesText = values[1]; self.keyword = values[2]; self.start()
+        })
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        present(alert, animated: true)
+    }
+    private func cancelRequest() {
+        serial &+= 1; deadline?.cancel(); deadline = nil; work.set(nil)
+    }
+    @objc private func stop() {
+        guard running else { return }
+        finish("Остановлено. Сохранены результаты текущего сеанса.")
+    }
+    private func finish(_ message: String) {
+        cancelRequest(); running = false; status = message; tableView.reloadData()
+    }
+    private func beginRequest() -> Int {
+        cancelRequest()
+        let token = serial
+        let timer = DispatchWorkItem { [weak self] in
+            guard let self, self.serial == token, self.running else { return }
+            if self.target == nil { self.finish("Telegram не ответил при проверке автора.") }
+            else { self.advance("Время ожидания истекло") }
+        }
+        deadline = timer; DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: timer)
+        return token
+    }
+    // Always advance on a new stack frame, even for synchronous local peer reads.
+    private func receive(_ token: Int, _ action: @escaping (GoldgramPublicAuthorScreen) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.serial == token, self.running, self.active else { return }
+            self.cancelRequest(); action(self)
+        }
+    }
+    private func resolve(_ name: String, done: @escaping (GoldgramPublicAuthorScreen, EnginePeer?) -> Void) {
+        let token = beginRequest()
+        work.set((context.engine.peers.resolvePeerByName(name: name, referrer: nil, ageLimit: 0) |> deliverOnMainQueue).start(next: { [weak self] result in
+            if case let .result(peer) = result { self?.receive(token) { done($0, peer) } }
+        }))
+    }
+    private func readPeer(_ id: EnginePeer.Id, done: @escaping (GoldgramPublicAuthorScreen, EnginePeer?) -> Void) {
+        let token = beginRequest()
+        work.set((context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: id)) |> take(1) |> deliverOnMainQueue).start(next: { [weak self] peer in
+            self?.receive(token) { done($0, peer) }
+        }))
+    }
+    @objc private func changePeriod() {
+        stop(); hits.removeAll(); seen.removeAll(); notes.removeAll()
+        status = "Период изменён. Нажмите «Искать»."
+        tableView.reloadData()
+    }
+    private func start() {
+        guard active else { return }
+        cancelRequest(); hits.removeAll(); seen.removeAll(); notes.removeAll(); index = 0; target = nil
+        guard let list = GoldgramPublicSource.parse(sourcesText), keyword.count <= 100 else {
+            finish("Проверьте источники (1–10 публичных имён или ссылок) и длину фразы (до 100 символов)."); return
+        }
+        let now = Date()
+        switch period.selectedSegmentIndex {
+        case 1: since = Int32(clamping: Int64(Calendar.current.startOfDay(for: now).timeIntervalSince1970))
+        case 2, 3: since = Int32(clamping: Int64(now.timeIntervalSince1970) - (period.selectedSegmentIndex == 2 ? 7 : 30) * 86400)
+        default: since = nil
+        }
+        onSources(sourcesText)
+        sources = list; running = true; status = "Проверяю профиль…"; tableView.reloadData()
+        if let number = GoldgramPublicSource.userID(authorText) {
+            let id = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(number))
+            readPeer(id) { screen, peer in
+                guard let peer, peer.id == id else { screen.finish("ID не найден в аккаунте. Укажите @ник."); return }
+                screen.acceptAuthor(peer)
+            }
+        } else if let name = GoldgramPublicSource.username(authorText) {
+            resolve(name) { screen, peer in screen.acceptAuthor(peer) }
+        } else { finish("Введите корректный @ник или положительный ID.") }
+    }
+    private func acceptAuthor(_ peer: EnginePeer?) {
+        guard let peer, case .user = peer else { finish("Профиль пользователя не найден. Проверьте @ник."); return }
+        target = peer.id
+        notes = [peer.compactDisplayTitle + " · ID " + String(peer.id.id._internalGetInt64Value())]
+        nextSource()
+    }
+    private func advance(_ result: String) {
+        guard running, sources.indices.contains(index) else { return }
+        cancelRequest()
+        let item = sources[index]
+        notes.append("@" + item.name + (item.post.map { "/" + String($0) } ?? "") + " — " + result)
+        index += 1; nextSource()
+    }
+    private static func accessible(_ peer: EnginePeer) -> Bool {
+        guard case let .channel(channel) = peer, channel.participationStatus != .kicked,
+              !(peer.addressName ?? "").isEmpty, GoldgramMediaEntry.acceptsPeer(peer) else { return false }
+        return true
+    }
+    private func nextSource() {
+        guard running, active else { return }
+        guard sources.indices.contains(index) else { finish("Поиск завершён. Найдено уникальных сообщений — \(hits.count)."); return }
+        let item = sources[index]
+        status = "Проверяю \(index + 1) из \(sources.count) · @\(item.name)…"; tableView.reloadData()
+        resolve(item.name) { screen, peer in
+            guard let peer, Self.accessible(peer), case let .channel(channel) = peer else {
+                screen.advance("Нет доступа к публичному источнику"); return
+            }
+            if case .group = channel.info {
+                guard item.post == nil else { screen.advance("Для группы укажите только @имя"); return }
+                screen.search(peer, thread: nil, title: peer.compactDisplayTitle, state: nil, page: 0, count: 0)
+            } else if let post = item.post {
+                screen.discussion(peer, post: post, exact: true)
+            } else {
+                screen.recent(peer)
+            }
+        }
+    }
+    private func recent(_ channel: EnginePeer) {
+        let token = beginRequest()
+        let location: SearchMessagesLocation = .peer(peerId: channel.id, fromId: nil, tags: nil, reactions: nil, threadId: nil, minDate: nil, maxDate: nil)
+        work.set((context.engine.messages.goldgramMediaSearch(location: location, query: "", state: nil, limit: 30, recentHistory: true)
+            |> take(1) |> deliverOnMainQueue).start(next: { [weak self] result, _ in
+            self?.receive(token) { screen in
+                guard !result.goldgramRemoteUnavailable else { screen.advance("История недоступна"); return }
+                for raw in result.messages.prefix(30) where raw.id.peerId == channel.id {
+                    guard raw.attributes.contains(where: { ($0 as? ReplyThreadMessageAttribute)?.commentsPeerId != nil }),
+                          screen.eligible(EngineMessage(raw), peer: channel) else { continue }
+                    screen.discussion(channel, post: raw.id.id, exact: false); return
+                }
+                screen.advance("У последних 30 публикаций нет доступного обсуждения. Укажите ссылку на новость.")
+            }
+        }))
+    }
+    private func discussion(_ channel: EnginePeer, post: Int32, exact: Bool) {
+        let token = beginRequest()
+        let id = EngineMessage.Id(peerId: channel.id, namespace: Namespaces.Message.Cloud, id: post)
+        work.set((context.engine.messages.fetchChannelReplyThreadMessage(messageId: id, atMessageId: nil)
+            |> take(1) |> deliverOnMainQueue).start(next: { [weak self] thread in
+            self?.receive(token) { screen in
+                guard thread.channelMessageId == id, thread.isChannelPost, !thread.isNotAvailable,
+                      thread.threadId > 0, thread.threadId <= Int64(Int32.max) else {
+                    screen.advance("Ветка обсуждения не подтверждена"); return
+                }
+                screen.readPeer(thread.peerId) { owner, group in
+                    guard let group, group.id == thread.peerId, Self.accessible(group),
+                          case let .channel(data) = group, case .group = data.info else {
+                        owner.advance("Нет доступа к публичной группе обсуждения"); return
+                    }
+                    let title = exact ? channel.compactDisplayTitle + " · новость №" + String(post) : group.compactDisplayTitle + " · обсуждения @" + owner.sources[owner.index].name
+                    owner.search(group, thread: exact ? thread.threadId : nil, title: title, state: nil, page: 0, count: 0)
+                }
+            }
+        }, error: { [weak self] _ in self?.receive(token) { $0.advance("Обсуждение недоступно") } }))
+    }
+    private func eligible(_ m: EngineMessage, peer: EnginePeer) -> Bool {
+        guard m.id.peerId == peer.id, Self.accessible(peer), GoldgramMediaEntry.eligible(m, verifiedPeer: peer),
+              GoldgramMediaEntry.autoRemoveAttributes(m).isEmpty,
+              m._asMessage().textEntitiesAttribute?.entities.contains(where: { $0.type == .Spoiler }) != true,
+              GoldgramAuthorSearchBridge.pluginPersonalSelection(context: context, message: m) != nil else { return false }
+        return true
+    }
+    private func search(_ peer: EnginePeer, thread: Int64?, title: String, state: SearchMessagesState?, page: Int, count: Int) {
+        guard let target else { finish("Автор недоступен."); return }
+        let token = beginRequest()
+        let location: SearchMessagesLocation = .peer(peerId: peer.id, fromId: target, tags: nil, reactions: nil,
+            threadId: thread, minDate: since, maxDate: nil)
+        work.set((context.engine.messages.goldgramMediaSearch(location: location, query: keyword, state: state, limit: 100)
+            |> take(1) |> deliverOnMainQueue).start(next: { [weak self] result, next in
+            self?.receive(token) { screen in
+                guard !result.goldgramRemoteUnavailable else { screen.advance("Telegram не вернул результаты · найдено ранее \(count)"); return }
+                var matched = 0
+                for raw in result.messages.prefix(200) {
+                    let message = EngineMessage(raw)
+                    guard message.author?.id == target, message.timestamp >= (screen.since ?? 0), screen.eligible(message, peer: peer),
+                          screen.keyword.isEmpty || message.text.localizedCaseInsensitiveContains(screen.keyword) else { continue }
+                    if let thread {
+                        guard Int64(raw.id.id) != thread, raw.threadId == thread || raw.attributes.contains(where: {
+                            ($0 as? ReplyMessageAttribute)?.threadMessageId?.id == Int32(thread)
+                        }) else { continue }
+                    }
+                    matched += 1
+                    if screen.seen.insert(message.id).inserted { screen.hits.append(Hit(message: message, title: title)) }
+                }
+                screen.hits.sort { $0.message.timestamp > $1.message.timestamp }
+                if !result.completed && page == 0 && state != next {
+                    screen.search(peer, thread: thread, title: title, state: next, page: 1, count: matched)
+                } else {
+                    screen.advance("Совпадений \(matched)" + (result.completed ? "" : " · неполная выдача"))
+                }
+            }
+        }))
+    }
+    private func report(_ message: String) { GoldgramPersonalUI.error(self, message) }
+    private func jumpHit(_ id: EngineMessage.Id) {
+        guard active, let navigation = navigationController,
+              let presenter = navigation.presentingViewController, let jump = GoldgramAuthorSearchBridge.nativeJump else {
+            report("Не удалось открыть сообщение."); return
+        }
+        var root = presenter
+        var visited = Set<ObjectIdentifier>()
+        while let parent = root.presentingViewController {
+            guard visited.insert(ObjectIdentifier(root)).inserted else { return }
+            root = parent
+        }
+        var chain: [UIViewController] = []
+        var cursor = root.presentedViewController
+        while let modal = cursor {
+            guard chain.count < 8, !chain.contains(where: { $0 === modal }) else { return }
+            chain.append(modal)
+            if modal === navigation { break }
+            cursor = modal.presentedViewController
+        }
+        guard chain.last === navigation, navigation.presentedViewController == nil,
+              root.viewIfLoaded?.window != nil,
+              chain.count == 1 || GoldgramAuthorSearchBridge.nativeNestedSearchJump != nil else {
+            report("Не удалось определить окно Goldgram."); return
+        }
+        let snapshot = navigation.view.snapshotView(afterScreenUpdates: false)
+        root.dismiss(animated: true) { [weak self] in
+            guard let self else { return }
+            var opened = false
+            if GoldgramAuthorSearchBridge.isCurrentAccount(self.context), UIApplication.shared.applicationState == .active,
+               root.presentedViewController == nil, navigation.presentingViewController == nil {
+                if chain.count > 1, let nested = GoldgramAuthorSearchBridge.nativeNestedSearchJump {
+                    opened = nested(self.context, id, navigation, root, snapshot, [], chain)
+                } else {
+                    opened = jump(self.context, id, navigation, root, snapshot)
+                }
+            }
+            if !opened {
+                GoldgramAuthorSearchBridge.restoreSearchPresentation(root: root, chain: chain,
+                    valid: { GoldgramAuthorSearchBridge.isCurrentAccount(self.context) }) { [weak self] restored in
+                        if restored { self?.report("Не удалось открыть сообщение.") }
+                    }
+            }
+        }
+    }
+
+}
+// END GOLDGRAM_PUBLIC_AUTHOR_SCREEN
+
 private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearchBarDelegate {
     private let ownMessagesMode: Bool
     private var ownSelection = Set<EngineMessage.Id>()
@@ -3508,10 +3906,20 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
         } else { dateButton.setTitle("Выбрать даты…", for: .normal) }
         mediaButton.setTitle("Тип: " + mediaTitles[mediaMode], for: .normal)
     }
+    private var recentPublicSources = ""
     @objc private func selectAuthor() {
         guard accountOK else { return }
         input.resignFirstResponder()
         let sheet = UIAlertController(title: "Автор", message: nil, preferredStyle: .actionSheet)
+        if !ownMessagesMode && intelligenceChannel == nil && comparisonChannels.isEmpty {
+            sheet.addAction(UIAlertAction(title: "Публичные группы и комментарии", style: .default) { [weak self] _ in
+                guard let self, self.accountOK else { return }
+                let screen = GoldgramPublicAuthorScreen(context: self.context, previousSources: self.recentPublicSources) { [weak self] sources in
+                    self?.recentPublicSources = sources
+                }
+                self.navigationController?.pushViewController(screen, animated: true)
+            })
+        }
         sheet.addAction(UIAlertAction(title: "Выбрать по имени или @username", style: .default) { [weak self = self] _ in
             guard let self else { return }
             let picker = GoldgramAuthorSearchScreen(context: self.context, chatId: nil, authorSelection: { [weak self = self] peer in

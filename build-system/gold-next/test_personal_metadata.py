@@ -590,3 +590,42 @@ assert 'identifier:40 compact:NO' in mx_source and 'presentAutomationFromControl
 assert '40: "Gold Automation"' in native
 assert 'GoldgramAutomationScreen(context: self.context, messageId: id)' in native
 print("Goldgram Automation: exact selected message, revalidation, explicit confirmation, cancel and scope guards PASS")
+
+# Public author search, using the same input parser as UIKit.
+public_model = native.split("// BEGIN GOLDGRAM_PUBLIC_AUTHOR_INPUT\n", 1)[1].split("// END GOLDGRAM_PUBLIC_AUTHOR_INPUT", 1)[0]
+public_checks = r"""
+private func checkPublicInputs() {
+    precondition(GoldgramPublicSource.username("@Alice_1") == "alice_1")
+    precondition(GoldgramPublicSource.username("@@alice") == nil)
+    precondition(GoldgramPublicSource.userID("12345678901") == 12345678901)
+    for value in ["-10", "0", "+42", "4503599627370496", "user", ""] {
+        precondition(GoldgramPublicSource.userID(value) == nil)
+    }
+    let items = GoldgramPublicSource.parse("@NewsGroup, t.me/newsgroup https://t.me/NewsFeed/123")
+    precondition(items == [GoldgramPublicSource(name: "newsgroup", post: nil), GoldgramPublicSource(name: "newsfeed", post: 123)])
+    for value in ["", "t.me/c/123/456", "t.me/+secret", "t.me/joinchat/invite", "https://example.org/a", "t.me/test/0", "t.me/test/-1", "t.me/test/2147483648", "t.me/test/1?comment=7", "@@name"] {
+        precondition(GoldgramPublicSource.parse(value) == nil, value)
+    }
+    precondition(GoldgramPublicSource.parse((1...11).map { "@group" + String($0) }.joined(separator: ",")) == nil)
+    print("Public author inputs PASS")
+}
+checkPublicInputs()
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp) / "main.swift"
+    source.write_text("import Foundation\n" + public_model + public_checks)
+    binary = Path(tmp) / "test"
+    subprocess.run(["swiftc", str(source), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+public_screen = native.split("private final class GoldgramPublicAuthorScreen:", 1)[1].split("// END GOLDGRAM_PUBLIC_AUTHOR_SCREEN", 1)[0]
+for guard in ("resolvePeerByName", "case .user = peer", "peer.id == id", "channel.participationStatus != .kicked",
+              "message.author?.id == target", "m.id.peerId == peer.id", "thread.channelMessageId == id",
+              "thread.isChannelPost", "group.id == thread.peerId", "fromId: target", "threadId: thread",
+              "raw.threadId == thread", "result.goldgramRemoteUnavailable", "GoldgramMediaEntry.eligible",
+              "pluginPersonalSelection", "screen.seen.insert(message.id)", "screen.since", "self.serial == token",
+              "UIApplication.willResignActiveNotification", "nativeNestedSearchJump", "jumpHit(item.message.id)"):
+    assert guard in public_screen, guard
+for forbidden in ("joinChannel", "sendMessage(", ".general(", "goldgramUnifiedCall", "DeepSeek", "UserDefaults", "URLSession"):
+    assert forbidden not in public_screen, forbidden
+assert "Публичные группы и комментарии" in native
+print("Public author scope, discussion, exact identity, cancellation, limits and jump guards PASS")
