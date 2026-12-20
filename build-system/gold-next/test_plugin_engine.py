@@ -39,6 +39,17 @@ goldWorkerMain();
 const sample = """ + json.dumps(example) + """;
 const grants = ['settings.read','events','ui.read'];
 (async ()=>{
+const studioExample = """ + json.dumps(source.split('static let sample = #"""\n',1)[1].split('\n"""#',1)[0]) + """;
+const studioGrants = ['ui.read','ui.mutate','chat.read'];
+await self.onmessage({data:{source:studioExample,grants:studioGrants,event:'plugin.start'}});
+assert.equal(result.floating.id,'links');
+await self.onmessage({data:{source:studioExample,grants:studioGrants,event:'floating.tap',context:{draft:'https://example.org https://example.org'}}});
+assert.equal(result.output.text,'https://example.org');
+await self.onmessage({data:{source:studioExample,grants:studioGrants,event:'floating.tap',context:{draft:'empty'}}});
+assert.equal(result.output.text,'Ссылок нет');
+await self.onmessage({data:{source:studioExample,grants:[],event:'plugin.start'}});
+assert.ok(result.error);
+console.log('Gold Studio worker sample: registration, dedup, empty draft and denied access PASS');
 await self.onmessage({data:{source:sample,grants,event:'plugin.start'}});
 assert.equal(result.settings.name,'Goldgram'); assert.equal(result.sections[0].items.length,6);
 await self.onmessage({data:{source:sample,grants,event:'settings.action',key:'test',settings:{name:'Test',enabled:true}}});
@@ -795,6 +806,7 @@ print("Goldgram native plugin update policy passed (13 checks)")
     with tempfile.TemporaryDirectory() as tmp:
         p = pathlib.Path(tmp)
         (p/"main.swift").write_text("import Foundation\nprivate struct GoldgramPluginManifest {"+manifest+stub+"\nprivate enum GoldgramPluginUpdate {"+rules+checks)
+        studio_stub, studio_rules, studio_manifest = stub, rules, manifest
         subprocess.run(["swiftc",str(p/"main.swift"),"-o",str(p/"update-test")],check=True,timeout=90)
         subprocess.run([str(p/"update-test")],check=True,timeout=30)
 
@@ -962,3 +974,39 @@ print("Workspace UI routing, registry, Profile Engine V2, editor and scoped merg
 assert "if isWorkspaceEditor && indexPath.section == 0 { return workspaceEditorCell() }" in source
 assert "GoldgramWorkspaceChoiceScreen(title:" in source
 assert "GoldgramWorkspaceEditorLayout.savedID" in source
+
+studio = source.split("// BEGIN GOLDGRAM_STUDIO_MODEL\n",1)[1].split("// END GOLDGRAM_STUDIO_MODEL",1)[0]
+studio_ui = source.split("private final class GoldgramPluginStudio:",1)[1].split("// END GOLDGRAM_STUDIO_UI",1)[0]
+for guard in ('account:"", presenter:nil', 'GoldgramPluginRun.reserve', 'current.code == original.code',
+              'GoldgramPluginUpdate.replacement', 'checked == code', 'source.text == code',
+              'GoldgramAIQueryLease.acquire', 'GoldgramAIQueryLease.release', 'GoldgramPluginNetwork(config:c',
+              'GoldgramPluginStore.validatedSections', 'UIApplication.willResignActiveNotification', 'goldgramAIAllowed'):
+    assert guard in studio_ui, guard
+for forbidden in ('skipRequestConfirmation:', 'URLSession', 'UIPasteboard', 'evaluateJavaScript', 'enabled = true'):
+    assert forbidden not in studio_ui, forbidden
+if sys.platform == "darwin":
+    studio_checks = r'''
+private func studioTest() throws {
+    let code = GoldgramStudioModel.sample
+    precondition(GoldgramStudioModel.issue(code, base:nil) == nil)
+    precondition(GoldgramStudioModel.issue(code, base:code) != nil)
+    precondition(GoldgramStudioModel.issue(code.replacingOccurrences(of:"1.0.0",with:"1.0.1"), base:code) == nil)
+    precondition(GoldgramStudioModel.issue("// @permission.network.fetch required\n" + code, base:nil) != nil)
+    precondition(GoldgramStudioModel.issue("// @permission.clipboard optional\n" + code, base:nil) != nil)
+    precondition(GoldgramStudioModel.issue("bad", base:nil) != nil)
+    for reason in ["stop","length"] {
+        let choice: [String:Any] = ["finish_reason":reason,"message":["content":"```js\n"+code+"\n```"]]
+        let data = try JSONSerialization.data(withJSONObject:["choices":[choice]])
+        let parsed = GoldgramStudioModel.parse(String(decoding:data,as:UTF8.self))
+        if reason == "stop" { precondition(parsed == code) } else { precondition(parsed == nil) }
+    }
+    print("Gold Studio manifest, permissions, update and response checks PASS")
+}
+try studioTest()
+'''
+    with tempfile.TemporaryDirectory() as tmp:
+        p = pathlib.Path(tmp)
+        # Reuse the production manifest and update rules with the same record stub.
+        (p/"main.swift").write_text("import Foundation\nprivate struct GoldgramPluginManifest {"+studio_manifest+studio_stub+"\nprivate enum GoldgramPluginUpdate {"+studio_rules+studio+studio_checks)
+        subprocess.run(["swiftc",str(p/"main.swift"),"-o",str(p/"studio-test")],check=True,timeout=90)
+        subprocess.run([str(p/"studio-test")],check=True,timeout=30)

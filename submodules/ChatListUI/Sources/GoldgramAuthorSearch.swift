@@ -1428,7 +1428,7 @@ private struct GoldgramAIQueryFilters {
 }
 
 // All callers are UIKit main-thread actions. Separate namespace, one AI-search operation per account.
-private enum GoldgramAIQueryLease {
+enum GoldgramAIQueryLease {
     private static var slots: [String: String] = [:]
     static func acquire(_ account: String) -> String? {
         guard slots[account] == nil else { return nil }
