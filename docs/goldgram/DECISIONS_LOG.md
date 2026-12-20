@@ -1,5 +1,15 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 20.12.2026 · #439 · Gold Studio
+
+[Код 542d6d216243781fcf62a2fa2737605d69e268e3](https://github.com/sviridovski/Telegram-iOS/commit/542d6d216243781fcf62a2fa2737605d69e268e3) поверх #438 одним коммитом. [#439 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50677237040). IPA, время, кэш #439 и проверка на iPhone пока не подтверждены.
+
+[#438 SUCCESS за 27 мин 41 с](https://github.com/sviridovski/Telegram-iOS/actions/runs/50638681687), [IPA #438](https://github.com/sviridovski/Telegram-iOS/actions/runs/50638681687/artifacts/17371858985). Mx проверен и переиспользован, восстановление и сохранение кэша Bazel успешны, точное совпадение ключа не подтверждено. Установка подтверждена до #436. Открыта приёмка #437 (правила по ключевым словам в активном приложении) и #438 (поиск автора в заданных публичных источниках, без глобального обнаружения групп).
+
+GoldgramPlugins.swift содержит GoldgramStudioModel и GoldgramPluginStudio. Общая блокировка GoldgramAIQueryLease с AI-поиском. Используются GoldgramPluginNetwork и существующие настройки DeepSeek (AI-поиск с ключом, иначе нативный профиль). После подтверждения передаются инструкции, задача, код и ошибка, без автоматического добавления переписки. Пробный GoldgramPluginRun получает синтетический контекст, временную запись и только обязательные права, без сети. Обновление через GoldgramPluginUpdate сохраняет настройки, данные и предыдущий код, сбрасывает права. GoldAPI 1.4.0 и GGAPI 5 без изменений.
+
+Локально test_plugin_engine.py завершился с кодом 0. Node проверил регистрацию кнопки, удаление дублей, пустой черновик и отказ в доступе. Swift-фикстуры для разбора ответа, ограничений прав и обновления версии добавлены для macOS. Локально Xcode недоступен. Платный запрос не отправлялся. SQLite, Ghost, Collector, Live Bridge, CI и ключи кэша без изменений.
+
 ## 20.12.2026 · #438 · Поиск по автору в публичных группах и обсуждениях
 
 [Код bdec00d5093525f5aced4fe938c1f6ca73f8cd65](https://github.com/sviridovski/Telegram-iOS/commit/bdec00d5093525f5aced4fe938c1f6ca73f8cd65) поверх #437. [#438 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50638681687). Сборка и тест на устройстве ещё не подтверждены. #437 Gold Automation 2.0 [CI SUCCESS за 33 мин 08 с](https://github.com/sviridovski/Telegram-iOS/actions/runs/50387239584), кэш Mx прошёл проверку, пересборка Mx пропущена, [IPA #437](https://github.com/sviridovski/Telegram-iOS/actions/runs/50387239584/artifacts/17278356982) доступна на момент проверки. Установка подтверждена до #436 включительно.

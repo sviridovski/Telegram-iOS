@@ -1,5 +1,13 @@
 # PRIORITY ROADMAP — Goldgram
 
+## 20.12.2026 · #439 · Gold Studio
+
+[Код 542d6d216243781fcf62a2fa2737605d69e268e3](https://github.com/sviridovski/Telegram-iOS/commit/542d6d216243781fcf62a2fa2737605d69e268e3) поверх #438 одним коммитом. [#439 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50677237040). IPA, время, кэш #439 и проверка на iPhone пока не подтверждены.
+
+Goldgram → Плагины → AI Студия. Создание локальных JS-плагинов по описанию, редактор, проверка запуска и первого действия на тестовых данных, просмотр разрешений, отдельное подтверждение установки. После установки плагин выключен. Для совместимого плагина открыть «Обновление плагина» → «Доработать в AI Студии».
+
+Следующий шаг — сверить CI, затем проверить пример, генерацию, доработку и откат на устройстве.
+
 ## 20.12.2026 · #438 · Поиск по автору в публичных группах и обсуждениях
 
 [Код bdec00d5093525f5aced4fe938c1f6ca73f8cd65](https://github.com/sviridovski/Telegram-iOS/commit/bdec00d5093525f5aced4fe938c1f6ca73f8cd65) поверх #437. [#438 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50638681687). Сборка и тест на устройстве ещё не подтверждены. #437 Gold Automation 2.0 [CI SUCCESS за 33 мин 08 с](https://github.com/sviridovski/Telegram-iOS/actions/runs/50387239584), кэш Mx прошёл проверку, пересборка Mx пропущена, [IPA #437](https://github.com/sviridovski/Telegram-iOS/actions/runs/50387239584/artifacts/17278356982) доступна на момент проверки. Установка подтверждена до #436 включительно.
