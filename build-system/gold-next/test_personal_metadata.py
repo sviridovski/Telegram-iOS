@@ -629,3 +629,49 @@ for forbidden in ("joinChannel", "sendMessage(", ".general(", "goldgramUnifiedCa
     assert forbidden not in public_screen, forbidden
 assert "Публичные группы и комментарии" in native
 print("Public author scope, discussion, exact identity, cancellation, limits and jump guards PASS")
+
+# Topic discovery: the AI proposes keywords only. Telegram supplies real peers.
+discovery = native.split("// BEGIN GOLD_DISCOVERY_V1\n",1)[1].split("// END GOLD_DISCOVERY_V1",1)[0]
+finder = native.split("private final class GoldChannelFinder:",1)[1].split("private final class GoldgramIntelligenceHome:",1)[0]
+for guard in ('searchRemotePeers(query:phrase,scope:.everywhere)', 'case .broadcast = channel.info', '.isScam', '.isFake',
+              'resolved.id == peer.id', 'GoldgramMediaEntry.eligible', 'pluginPersonalSelection',
+              'goldgramMediaSearch', 'recentHistory:true', 'GoldgramAIQueryLease.acquire',
+              'GoldgramPublicAuthorScreen.openPublic', 'UIApplication.willResignActiveNotification',
+              'GoldDiscoveryPolicy.suspicious(posts)','self.serial == token', 'fresh.isOn && item.member',
+              'russian.isOn && !item.russian', 'clean.isOn && item.spam'):
+    assert guard in finder, guard
+assert finder.count('n.fetch(') == 1
+assert '"role":"user","content":topic' in finder
+for forbidden in ('joinChannel', 'sendMessage(', 'URLSession', 'UserDefaults','skipRequestConfirmation:'):
+    assert forbidden not in finder, forbidden
+assert 'button("Подбор каналов"' in native
+discovery_checks = r"""
+private func checkDiscovery() throws {
+    let topics = ["Прошивки","прошивки","@made_up","https://t.me/fake","Android ROM","iOS","Firmware","ignored"]
+    let raw = String(decoding:try JSONEncoder().encode(topics),as:UTF8.self)
+    let choices:[String:Any] = ["choices":[["finish_reason":"stop","message":["content":raw]]]]
+    let result = String(decoding:try JSONSerialization.data(withJSONObject:choices),as:UTF8.self)
+    precondition(GoldDiscoveryPolicy.plan(result) == ["прошивки","android rom","ios","firmware"])
+    precondition(GoldDiscoveryPolicy.plan(result.replacingOccurrences(of:"stop",with:"length")).isEmpty)
+    precondition(GoldDiscoveryPolicy.plain("Найди каналы всё о прошивках").contains("прошивки"))
+    precondition(GoldDiscoveryPolicy.plain("Найди канал о военных новостях").contains("военные новости"))
+    precondition(GoldDiscoveryPolicy.relevant("Вышла новая прошивка",terms:["прошивки"]))
+    precondition(!GoldDiscoveryPolicy.relevant("биос",terms:["ios"]))
+    let repeated = "Публикуем один и тот же текст для проверки повторов"
+    precondition(GoldDiscoveryPolicy.suspicious(Array(repeating:repeated,count:5)))
+    precondition(GoldDiscoveryPolicy.suspicious(["#реклама","Промокод","новость","ещё","текст"]))
+    precondition(!GoldDiscoveryPolicy.suspicious(["#реклама","новость","ещё","текст"]))
+    precondition(!GoldDiscoveryPolicy.russian(["iOS","Short"]))
+    precondition(!GoldDiscoveryPolicy.languagePass(1,1))
+    precondition(!GoldDiscoveryPolicy.languagePass(1,3))
+    precondition(GoldDiscoveryPolicy.languagePass(2,3))
+    print("Gold channel discovery planning, relevance, filters PASS")
+}
+try checkDiscovery()
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp) / "main.swift"
+    source.write_text("import Foundation\nimport NaturalLanguage\n" + discovery + discovery_checks)
+    binary = Path(tmp) / "test"
+    subprocess.run(["swiftc", str(source), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
