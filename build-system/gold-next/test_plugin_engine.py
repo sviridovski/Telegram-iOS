@@ -58,6 +58,27 @@ assert.deepEqual(result.lifecycleSubscriptions,[]);
 await self.onmessage({data:{source:'const trigger="chat.opened", mode=2;'+panelHandler,grants:[...panelRights,'chat.read'],event:'chat.opened'}});
 assert.equal(result.storage.panelTotal,1);
 console.log("Gold Panel automation scan, dedup delta, grant and chat PASS");
+const workbenchSample = """ + json.dumps(source.split('static let apiSample = #"""\n',1)[1].split('\n"""#',1)[0]) + """;
+const extRights = ["events","settings.read","external.api","ui.read"];
+const beforeExternal = requests.length;
+await self.onmessage({data:{source:workbenchSample,grants:extRights,event:"settings.action",key:"load",studioPreview:true}});
+assert.equal(JSON.parse(result.output.text).value,42);
+assert.equal(requests.length,beforeExternal);
+for (const event of ["plugin.start","automation.scan","chat.opened"]) {
+  await self.onmessage({data:{source:'return GGAPI.external.get()',grants:extRights,event}});
+  assert.ok(result.error);
+}
+await self.onmessage({data:{source:'return GGAPI.external.get()',grants:[],event:"floating.tap"}});
+assert.ok(result.error); assert.equal(requests.length,beforeExternal);
+await self.onmessage({data:{source:'return GGAPI.external.post({sample:42})',grants:extRights,event:"floating.tap"}});
+assert.equal(requests.at(-1).method,"external.request");
+assert.deepEqual(requests.at(-1).args,{method:"POST",body:'{"sample":42}'});
+await self.onmessage({data:{source:'GGAPI.tools.define("clean",s=>s.trim());GGAPI.storage.set("result",GGAPI.tools.run("clean"," abc "));',grants:["storage"],event:"plugin.start"}});
+assert.equal(result.storage.result,"abc");
+await self.onmessage({data:{source:'GGAPI.tools.run("clean","abc")',grants:[],event:"plugin.start"}});
+assert.ok(result.error);
+requests.length=beforeExternal;
+console.log("Studio 4: external consent boundary, mock, method mapping and local SDK isolation PASS");
 const studioGrants = ['ui.read','ui.mutate','chat.read'];
 await self.onmessage({data:{source:studioExample,grants:studioGrants,event:'plugin.start'}});
 assert.equal(result.floating.id,'links');
@@ -1001,6 +1022,9 @@ assert automation_host.index("try GoldgramAutomationStore.write(document, to: ur
 assert "let added = document.found.filter" in automation_host
 for condition in ("now.automationRule == rule","p.automationRule == rule","current.storage = merged","GoldgramStudioModel.issue(p.code,base:nil)",'event != "automation.scan"'):
     assert condition in source
+studio += "\n" + source.split("// BEGIN GOLD_WORKBENCH\n",1)[1].split("// END GOLD_WORKBENCH",1)[0]
+for guard in ('let stopped = onOutcome?', 'guard count >= 3','GoldEndpoint.decode(self.config.readKey()) == endpoint','GoldgramAINoRedirect()', 'data.count < 65536', 'selectedPlugins', 'GoldMergePicker', 'GoldPatchReview'):
+    assert guard in source
 studio_ui = source.split("private final class GoldgramPluginStudio:",1)[1].split("// END GOLDGRAM_STUDIO_UI",1)[0]
 for guard in ('account:"", presenter:nil', 'GoldgramPluginRun.reserve', 'current.code == original.code',
               'GoldgramPluginUpdate.replacement', 'checked == code', 'source.text == code',
@@ -1028,6 +1052,16 @@ private func studioTest() throws {
         let parsed = GoldgramStudioModel.parse(String(decoding:data,as:UTF8.self))
         if reason == "stop" { precondition(parsed == code) } else { precondition(parsed == nil) }
     }
+    let endpoint = GoldEndpoint(address:"https://api.example.org/data?q=1",token:"test")
+    precondition(endpoint.url != nil)
+    for bad in ["http://example.org","https://user@example.com","https://localhost","https://127.0.0.1","https://[::1]","https://example.net:1234/"] {
+        precondition(GoldEndpoint(address:bad,token:"").url == nil)
+    }
+    precondition(GoldTextSDK.convert("words","a b") == "2")
+    let example = GoldTextSDK.Proposal(name:"shout",summary:"Example",body:"return input.uppercased()",sample:"x",expected:"X")
+    try example.patch()!.write(toFile:"fixture.patch",atomically:true,encoding:.utf8)
+    precondition(example.patch()?.contains("+        case \"shout\":") == true)
+    precondition(GoldgramStudioModel.issue(GoldgramStudioModel.apiSample,base:nil) == nil)
     var panel = GoldPanel()
     for i in 0...3 {
         panel.trigger = i
@@ -1065,4 +1099,5 @@ try studioTest()
         # Reuse the production manifest and update rules with the same record stub.
         (p/"main.swift").write_text("import Foundation\nprivate struct GoldgramPluginManifest {"+studio_manifest+studio_stub+"\nprivate enum GoldgramPluginUpdate {"+studio_rules+studio+studio_checks)
         subprocess.run(["swiftc",str(p/"main.swift"),"-o",str(p/"studio-test")],check=True,timeout=90)
-        subprocess.run([str(p/"studio-test")],check=True,timeout=30)
+        subprocess.run([str(p/"studio-test")],cwd=p,check=True,timeout=30)
+        subprocess.run(["git","apply","--check",str(p/"fixture.patch")],cwd=root,check=True,timeout=30)

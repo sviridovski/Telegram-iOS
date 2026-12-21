@@ -1,5 +1,5 @@
 {
-  "sdkVersion": "1.2.0",
+  "sdkVersion": "1.3.0",
   "goldApi": "1.4.0",
   "ggApi": 5,
   "permissions": [
@@ -8,6 +8,7 @@
     "clipboard",
     "console",
     "events",
+    "external.api",
     "gold.ai",
     "gold.ai.balance",
     "gold.ai.usage",
@@ -28,11 +29,30 @@
   ],
   "automation": {
     "event": "automation.scan",
-    "permissions": ["events", "storage"],
+    "permissions": [
+      "events",
+      "storage"
+    ],
     "scope": "foreground.linkedRule",
-    "value": {"count": "newRetainedMatches", "status": ["checked", "partial", "unavailable"]},
-    "writes": ["storage"],
-    "panel": {"header": "@panel", "keys": ["panelTotal", "panelRecent", "panelTime"]}
+    "value": {
+      "count": "newRetainedMatches",
+      "status": [
+        "checked",
+        "partial",
+        "unavailable"
+      ]
+    },
+    "writes": [
+      "storage"
+    ],
+    "panel": {
+      "header": "@panel",
+      "keys": [
+        "panelTotal",
+        "panelRecent",
+        "panelTime"
+      ]
+    }
   },
   "methods": [
     {
@@ -216,5 +236,25 @@
         "gold.documents.import"
       ]
     }
-  ]
+  ],
+  "studio": {
+    "external": {
+      "permission": "external.api",
+      "methods": [
+        "get",
+        "post"
+      ],
+      "scope": "manual.confirmedEndpoint",
+      "maxBodyBytes": 4096,
+      "maxResponseBytes": 65536
+    },
+    "tools": [
+      "define",
+      "run",
+      "native"
+    ],
+    "nativeMethods": [
+      "words"
+    ]
+  }
 }
