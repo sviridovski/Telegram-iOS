@@ -1,5 +1,13 @@
 # PRIORITY ROADMAP — Goldgram
 
+## 21.12.2026 · #443 · Подбор публичных каналов
+
+[Код 72f5095750e98b398ff504f4a334ad38a16eb124](https://github.com/sviridovski/Telegram-iOS/commit/72f5095750e98b398ff504f4a334ad38a16eb124) поверх #442 одним коммитом. [#443 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50725412042). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
+
+Goldgram → AI Intelligence → Подбор каналов. Ввести описание или выбрать «Прошивки» / «Военные новости». После подтверждения DeepSeek получает только тему и формирует до четырёх фраз. Вариант без ИИ использует локальную обработку запроса. Telegram возвращает реальные каналы, без автоподписки. По умолчанию включены «Только на русском», «Скрыть вероятный спам», «Без моих подписок».
+
+Далее проверить CI и фактическую работу на устройстве.
+
 ## 21.12.2026 · #442 · Gold Studio 4.0
 
 [Код e29859add5a070afce9c7dfb5ecd748c4a43eab7](https://github.com/sviridovski/Telegram-iOS/commit/e29859add5a070afce9c7dfb5ecd748c4a43eab7) поверх #441 одним коммитом. [#442 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50722530010). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.

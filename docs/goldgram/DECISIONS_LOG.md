@@ -1,5 +1,15 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 21.12.2026 · #443 · Подбор публичных каналов
+
+[Код 72f5095750e98b398ff504f4a334ad38a16eb124](https://github.com/sviridovski/Telegram-iOS/commit/72f5095750e98b398ff504f4a334ad38a16eb124) поверх #442 одним коммитом. [#443 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50725412042). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
+
+[#442 SUCCESS за 27 мин 09 с](https://github.com/sviridovski/Telegram-iOS/actions/runs/50722530010), [IPA #442](https://github.com/sviridovski/Telegram-iOS/actions/runs/50722530010/artifacts/17406470573). Кэш Mx проверен, пересборка пропущена. Шаги восстановления и сохранения Bazel успешны, точное совпадение ключа не подтверждено. Последняя подтверждённая установка #436. Отдельная приёмка #437–442 открыта.
+
+GoldChannelFinder использует searchRemotePeers, сверяет ID по публичному @имени, проверяет тип broadcast и ограничения. До 30 каналов, по 10 за этап, до 12 недавних постов через goldgramMediaSearch с recentHistory. Обработка допустимых фрагментов на устройстве без передачи публикаций модели, без сохранения истории запросов. Русский подтверждается NLLanguageRecognizer на двух и более текстах с минимум 24 буквами каждый, доля от 2/3. Антиспам по флагам isScam/isFake, рекламным маркерам и повторам. Оценка темы по совпадениям в названии и фрагментах. Фильтры пересчитываются без сети. Переход через общий openPublic с поиском автора. Отмена при потере активности. Защищённые и недоступные каналы, спойлеры и исчезающие сообщения исключены.
+
+Локально прошли статические проверки интерфейса AI Intelligence, поиска, ограничений доступа, переходов и отмены. Swift-проверки фраз, рекламных повторов и порога языка добавлены в test_personal_metadata.py для macOS. Xcode локально недоступен. Реальные обращения к DeepSeek и поиск Telegram на устройстве не проверены. Архив, SQLite, Ghost, Collector, Live Bridge и CI не менялись.
+
 ## 21.12.2026 · #442 · Gold Studio 4.0
 
 [Код e29859add5a070afce9c7dfb5ecd748c4a43eab7](https://github.com/sviridovski/Telegram-iOS/commit/e29859add5a070afce9c7dfb5ecd748c4a43eab7) поверх #441 одним коммитом. [#442 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50722530010). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
