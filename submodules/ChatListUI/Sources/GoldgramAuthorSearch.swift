@@ -349,6 +349,205 @@ private final class GoldgramLayoutScreen: UITableViewController {
     }
 }
 
+// MARK: - Goldgram Help
+private final class GoldgramHelpScreen: UITableViewController, UISearchBarDelegate {
+    enum Target {
+        case panel(Int)
+        case discovery, author, channel, compare, comments, model, studio, assistant
+    }
+
+    private struct Entry {
+        let target: Target
+        let icon: String
+        let title: String
+        let detail: String
+        let terms: String
+        init(_ target: Target, _ icon: String, _ title: String, _ detail: String, _ keywords: String = "") {
+            self.target = target
+            self.icon = icon
+            self.title = title
+            self.detail = detail
+            terms = [title, detail, keywords].joined(separator: " ").lowercased().replacingOccurrences(of: "ё", with: "е")
+        }
+    }
+
+    private typealias Group = (name: String, entries: [Entry])
+    private static let groups: [Group] = [
+        ("Поиск и находки", [
+            Entry(.discovery, "sparkles", "Подбор каналов", "Опишите тему, например «прошивки iPhone». Goldgram проверит публичные каналы и покажет примеры публикаций. Можно оставить только русскоязычные каналы, скрыть вероятный спам и свои подписки. DeepSeek помогает подобрать поисковые фразы.", "найти новости русский язык ии"),
+            Entry(.panel(29), "magnifyingglass", "Расширенный поиск", "Ищите сообщения в Telegram и локальном архиве. Введите фразу, уточните диалог, автора, период или тип вложения. Если нужного сообщения нет среди первых результатов, попробуйте глубокий поиск.", "поиск по дате AI Search"),
+            Entry(.author, "person.2", "Автор в публичных обсуждениях", "Укажите @имя или ID автора и известные публичные источники. Поиск проверит доступные группы и комментарии каналов. Получить список всех групп человека по одному нику нельзя.", "ник username найти человека"),
+            Entry(.panel(37), "person.crop.circle", "Мои сообщения", "Найдите свои сообщения по тексту и дате. Откройте совпадение, чтобы проверить контекст. Для выборочного удаления сначала отметьте нужные сообщения и проверьте список.", "отправленные удалить"),
+            Entry(.panel(33), "photo.on.rectangle", "Единый медиацентр", "Выберите диалог и тип вложения, чтобы найти фото, видео, файлы, аудио или ссылки. Откройте результат для просмотра или перейдите к сообщению в переписке.", "картинки музыка документы")
+        ]),
+        ("ИИ и анализ", [
+            Entry(.panel(35), "brain", "AI Intelligence", "Выберите режим анализа. Для разбора нескольких публикаций откройте Deep Analysis, отметьте материалы и нажмите «Подготовить пакеты». Проверьте состав перед отправкой. Отчёты доступны в текущем сеансе.", "искусственный интеллект"),
+            Entry(.channel, "antenna.radiowaves.left.and.right", "Тематический анализ", "Выберите один канал, задайте тему и период. Просмотрите подборку публикаций перед анализом. Чтобы проверить выводы ИИ, сравните их с исходными постами.", "Channel Intelligence"),
+            Entry(.compare, "arrow.left.arrow.right", "Сравнение каналов", "Выберите от двух до четырёх каналов, общую тему и период. Сравните, какие события выделяет каждый источник и в чём расходятся публикации.", "AI Compare"),
+            Entry(.comments, "bubble.left.and.bubble.right", "Анализ комментариев", "Укажите публикацию с доступным обсуждением. Проверьте выбранные комментарии и запустите анализ мнений. Выводы относятся только к попавшим в выборку ответам.", "Comments Intelligence новости"),
+            Entry(.model, "chart.bar", "Модель и финансы", "Здесь настраиваются ключ и модель для анализа, статистика запросов и лимит расходов. Перед большим разбором проверьте доступный остаток и выбранную модель.", "DeepSeek API токены баланс стоимость"),
+            Entry(.assistant, "wand.and.stars", "Резервный AI", "Настройте DeepSeek, инструкцию для ответа и плавающую кнопку в чате. Проверьте предложенный текст в поле ввода и отправьте его вручную.", "ассистент промпт native")
+        ]),
+        ("Плагины и правила", [
+            Entry(.panel(40), "bolt", "Gold Automation", "Нажмите «+», задайте слово или фразу и выберите источники. В разделе частоты задайте интервал от минуты до 12 часов. Нажмите на совпадение, чтобы перейти к сообщению. При приостановке приложения проверки могут задерживаться.", "автоматизация мониторинг отслеживание уведомления"),
+            Entry(.studio, "hammer", "AI Студия", "Опишите задачу плагина и соберите интерфейс в конструкторе. В инструментах Студии можно объединить плагины, подготовить внешний API или предложить расширение SDK. AI Doctor помогает исправить код. Перед установкой проверьте изменения и разрешения.", "Gold Studio создать ремонт разработка ии ai "),
+            Entry(.panel(34), "puzzlepiece.extension", "Плагины", "Импортируйте доверенный файл .js или вставьте JavaScript. В карточке плагина проверьте разрешения и настройте его работу. Если возникла ошибка, включите безопасный режим, чтобы остановить выполнение плагинов.", "AI Commander обновить отключить")
+        ]),
+        ("Личные данные и архив", [
+            Entry(.panel(30), "bookmark", "Личное избранное", "Добавьте сообщение через контекстное меню в чате. В этом разделе найдите закладку по тексту или тегу и вернитесь к исходному сообщению, если оно доступно.", "закладки сохранить метки"),
+            Entry(.panel(31), "person.crop.rectangle", "Карточки контактов", "Откройте карточку человека, чтобы добавить личную заметку. Здесь удобно записать, где вы познакомились или о чём договорились. Заметка не отправляется собеседнику.", "записи"),
+            Entry(.panel(20), "pencil", "Изменённые сообщения", "Откройте запись, чтобы посмотреть сохранённые редакции. Если исходный текст не успел попасть в архив, восстановить его из одной новой версии нельзя.", "оригинал история правок"),
+            Entry(.panel(24), "trash", "Удалённые сообщения", "Здесь видны записи, которые Goldgram успел сохранить до удаления. Просмотр копии не возвращает сообщение в чат Telegram.", "удалили восстановить корзина"),
+            Entry(.panel(27), "person", "Личные сообщения", "Откройте архив диалогов один на один. Выберите собеседника и найдите сохранённые изменения и удаления в вашей переписке.", "личка"),
+            Entry(.panel(28), "person.3", "Группы и чаты", "Выберите беседу, чтобы просмотреть записи её архива. Так можно проверить историю сообщений группы отдельно от личной переписки и каналов."),
+            Entry(.panel(25), "megaphone", "Каналы и комментарии", "Ищите сохранённые публикации и записи обсуждений. Для просмотра правок выберите нужный источник и откройте запись с подходящей датой.", "новости посты"),
+            Entry(.panel(26), "archivebox", "Сохранение истории", "Проверьте, какие изменения и удаления сохраняются. Настройки влияют на последующие события. Пропущенные ранее версии сообщений автоматически не появятся.", "запись архив"),
+            Entry(.panel(36), "trash.circle", "Очистка архива", "Выберите ручную очистку или настройте таймер. Перед подтверждением сверьте категории и срок хранения. Полная очистка затрагивает даже свежие и личные записи.", "очистить память удалить всё")
+        ]),
+        ("Приватность и инструменты", [
+            Entry(.panel(0), "eye.slash", "Режим невидимки", "Настройте отображение статуса, набора текста, прочтения сообщений и просмотра историй. Проверьте исключения для отдельных собеседников. Каждый вид активности регулируется отдельно.", "невидимка ghost онлайн скрыть прочитано"),
+            Entry(.panel(21), "lock.shield", "Приватность", "Просмотрите параметры доступа к содержимому сообщений и защиты контента. Для управления видимостью своего статуса откройте «Режим невидимки».", "конфиденциальность"),
+            Entry(.panel(22), "arrow.down.to.line", "Медиа и загрузки", "Настройте работу с медиафайлами и загрузками. Если вы ищете уже опубликованное фото или видео в чате, откройте «Единый медиацентр».", "скачать"),
+            Entry(.panel(4), "location", "Геопозиция", "Проверьте настройки подмены местоположения. Перед отправкой точки собеседнику убедитесь, что на карте выбрано нужное место.", "геолокация координаты GPS"),
+            Entry(.panel(23), "ellipsis.circle", "Другие функции", "Здесь собраны дополнительные настройки Mx, включая параметры рекламы и внешнего вида. Для изменения самой панели Goldgram используйте «Настроить панель и меню»."),
+            Entry(.panel(3), "folder", "Исправление файлов", "Если вложение не открывается или возникают проблемы с кэшем, проверьте доступные исправления. После изменения параметра повторите действие с тем же файлом.", "кеш ошибка"),
+            Entry(.panel(39), "bolt.circle", "Energy Monitor", "Откройте локальную диагностику нагрузки на iPhone. Сравните показатели в покое и после действия, при котором телефон нагревается. Требуется iOS 18 или новее.", "батарея аккумулятор расход энергии")
+        ]),
+        ("Оформление и настройки", [
+            Entry(.panel(32), "slider.horizontal.3", "Настроить панель и меню", "Закрепите частые действия, измените порядок плиток или верните скрытый раздел. Отдельно настройте пункты меню сообщений. Справка останется доступной вверху панели.", "сортировка вернуть кнопку"),
+            Entry(.panel(38), "paintpalette", "Оформление Goldgram", "Выберите Gold или GPT Dark. В GPT Dark фон чёрный, текст белый, а числовые показатели выделены светло-зелёным. Вернитесь на панель, чтобы увидеть результат.", "тема цвет тёмная"),
+            Entry(.panel(5), "globe", "Язык", "Выберите язык интерфейса Mx. Этот параметр не переводит сообщения и не меняет языковой фильтр в подборе каналов.", "language русский"),
+            Entry(.panel(6), "info.circle", "О Mx", "Посмотрите сведения о модуле Mx. При описании ошибки укажите также номер установленной сборки Goldgram, поскольку версия модуля может совпадать у разных сборок.", "версия")
+        ])
+    ]
+
+    private static func normalize(_ value: String) -> String {
+        value.lowercased().replacingOccurrences(of: "ё", with: "е")
+    }
+
+    private var visibleGroups = GoldgramHelpScreen.groups
+    private let search = UISearchBar()
+    var open: ((Target) -> Void)?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Справка"
+        search.delegate = self
+        search.placeholder = "Функция или задача"
+        search.searchBarStyle = .minimal
+        search.autocapitalizationType = .none
+        search.autocorrectionType = .no
+        search.sizeToFit()
+        tableView.tableHeaderView = search
+        tableView.keyboardDismissMode = .onDrag
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 154
+        tableView.register(ArticleCell.self, forCellReuseIdentifier: "article")
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        let dark = GoldgramThemePreference.load() == .gptDark
+        overrideUserInterfaceStyle = dark ? .dark : .unspecified
+        tableView.backgroundColor = GoldgramThemeEngine.resolved("background", fallback: .systemGroupedBackground)
+        tableView.separatorColor = GoldgramThemeEngine.resolved("separator", fallback: .separator)
+        tableView.tintColor = GoldgramThemeEngine.resolved("metric", fallback: .systemBlue)
+        let bar = UINavigationBarAppearance()
+        bar.configureWithOpaqueBackground()
+        bar.backgroundColor = tableView.backgroundColor
+        bar.titleTextAttributes = [.foregroundColor: GoldgramThemeEngine.resolved("text", fallback: .label)]
+        navigationItem.standardAppearance = bar
+        navigationItem.scrollEdgeAppearance = bar
+        tableView.reloadData()
+    }
+
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
+
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        let words = Self.normalize(searchText).split(whereSeparator: { $0.isWhitespace })
+        visibleGroups = Self.groups.compactMap { group -> Group? in
+            let name = Self.normalize(group.name)
+            let matches = group.entries.filter { item in
+                words.allSatisfy { word in
+                    if word == "ии" || word == "ai" { return name.hasPrefix("ии ") || item.terms.contains(" " + String(word) + " ") }
+                    return item.terms.contains(String(word)) || name.contains(String(word))
+                }
+            }
+            return matches.isEmpty ? nil : (group.name, matches)
+        }
+        tableView.reloadData()
+        tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { max(1, visibleGroups.count) }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        visibleGroups.isEmpty ? 0 : visibleGroups[section].entries.count
+    }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard !visibleGroups.isEmpty else { return "Ничего не найдено. Попробуйте «архив» или «ИИ»." }
+        let group = visibleGroups[section]
+        return group.name + " · " + String(group.entries.count)
+    }
+    override func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
+        (view as? UITableViewHeaderFooterView)?.textLabel?.textColor = GoldgramThemeEngine.resolved("metric", fallback: .secondaryLabel)
+    }
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "article", for: indexPath) as! ArticleCell
+        let entry = visibleGroups[indexPath.section].entries[indexPath.row]
+        cell.heading.text = entry.title
+        cell.body.text = entry.detail
+        cell.symbol.image = UIImage(systemName: entry.icon) ?? UIImage(systemName: "book")
+        cell.backgroundColor = GoldgramThemeEngine.resolved("surface", fallback: .secondarySystemGroupedBackground)
+        cell.heading.textColor = GoldgramThemeEngine.resolved("text", fallback: .label)
+        cell.body.textColor = GoldgramThemeEngine.resolved("secondary", fallback: .secondaryLabel)
+        cell.accessibilityLabel = entry.title + ". " + entry.detail
+        cell.accessibilityHint = "Открыть раздел «" + entry.title + "»"
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let entry = visibleGroups[indexPath.section].entries[indexPath.row]
+        search.resignFirstResponder()
+        open?(entry.target)
+    }
+
+    private final class ArticleCell: UITableViewCell {
+        let symbol = UIImageView()
+        let heading = UILabel()
+        let body = UILabel()
+        override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+            super.init(style: style, reuseIdentifier: reuseIdentifier)
+            accessoryType = .disclosureIndicator
+            isAccessibilityElement = true
+            accessibilityTraits = .button
+            symbol.contentMode = .scaleAspectFit
+            symbol.widthAnchor.constraint(equalToConstant: 24).isActive = true
+            heading.font = .preferredFont(forTextStyle: .headline)
+            body.font = .preferredFont(forTextStyle: .subheadline)
+            for label in [heading, body] {
+                label.numberOfLines = 0
+                label.adjustsFontForContentSizeCategory = true
+            }
+            let row = UIStackView(arrangedSubviews: [symbol, heading])
+            row.alignment = .center
+            row.spacing = 10
+            let stack = UIStackView(arrangedSubviews: [row, body])
+            stack.axis = .vertical
+            stack.spacing = 7
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            contentView.addSubview(stack)
+            let margins = contentView.layoutMarginsGuide
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: margins.topAnchor, constant: 5),
+                stack.bottomAnchor.constraint(equalTo: margins.bottomAnchor, constant: -5),
+                stack.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: margins.trailingAnchor)
+            ])
+        }
+        required init?(coder: NSCoder) { nil }
+    }
+}
+
 @objc(GoldgramAuthorSearchBridge)
 public final class GoldgramAuthorSearchBridge: NSObject {
     private static weak var activeContext: AccountContext?
@@ -399,6 +598,53 @@ public final class GoldgramAuthorSearchBridge: NSObject {
         guard value.customDashboard else { return nil }
         return ["order": value.visibleDashboard.map { NSNumber(value: $0) },
                 "pinned": value.dashboardPinned.map { NSNumber(value: $0) }] as NSDictionary
+    }
+
+    @objc(presentHelpFromController:open:)
+    public static func presentHelp(from controller: UIViewController, open: @escaping (UIViewController, Int) -> Void) {
+        let help = GoldgramHelpScreen(style: .insetGrouped)
+        help.open = { [weak help, weak context = primaryContext] target in
+            guard let help, help.navigationController?.topViewController === help,
+                  help.presentedViewController == nil else { return }
+            func unavailable(_ reason: String) {
+                let alert = UIAlertController(title: "Раздел недоступен", message: reason, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "ОК", style: .default))
+                help.present(alert, animated: true)
+            }
+            guard let context, isCurrentAccount(context) else {
+                unavailable("Откройте Справку заново в текущем аккаунте.")
+                return
+            }
+            let account = String(context.account.peerId.id._internalGetInt64Value())
+            let current = { [weak context] in
+                guard let context else { return false }
+                return GoldgramAuthorSearchBridge.isCurrentAccount(context)
+            }
+            let screen: UIViewController
+            switch target {
+            case let .panel(id):
+                open(help, id)
+                return
+            case .discovery: screen = GoldChannelFinder(context: context)
+            case .author: screen = GoldgramPublicAuthorScreen(context: context, previousSources: "", onSources: { _ in })
+            case .channel: screen = GoldgramIntelligenceHome(context: context, mode: .channel)
+            case .compare: screen = GoldgramIntelligenceHome(context: context, mode: .compare)
+            case .comments: screen = GoldgramCommentsScreen(context: context)
+            case .model:
+                let filters = GoldgramAIQueryFilters(term: "", source: 0, event: 0, media: 0, period: 3, oldest: false)
+                screen = GoldgramAIQueryScreen(context: context, filters: filters, settingsOnly: true) { _ in }
+            case .assistant: screen = GoldgramAISettings(account: account, isCurrent: current)
+            case .studio:
+                let manager = GoldgramPluginManager(account: account, isCurrent: current)
+                guard let studio = manager.makeStudio() else {
+                    unavailable("Проверьте доступ к хранилищу плагинов.")
+                    return
+                }
+                screen = studio
+            }
+            presentPersonal(screen, from: help)
+        }
+        presentPersonal(help, from: controller)
     }
 
     @objc(presentMediaCenterFromController:)

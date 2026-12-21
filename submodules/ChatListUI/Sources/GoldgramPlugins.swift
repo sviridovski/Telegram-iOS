@@ -2506,10 +2506,14 @@ final class GoldgramPluginManager: UITableViewController, UIDocumentPickerDelega
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: "AI Студия", style: .plain, target: self, action: #selector(openStudio))
         navigationItem.rightBarButtonItem?.tintColor = GoldgramThemeEngine.color(forRole: "metric") ?? .systemBlue
     }
-    @objc private func openStudio() {
+    func makeStudio() -> UIViewController? {
         store.refresh()
-        guard store.isCurrent(), store.failure == nil else { notice("Аккаунт или хранилище недоступны."); return }
-        navigationController?.pushViewController(GoldgramPluginStudio(store: store, account: aiAccount), animated: true)
+        guard store.isCurrent(), store.failure == nil else { return nil }
+        return GoldgramPluginStudio(store: store, account: aiAccount)
+    }
+    @objc private func openStudio() {
+        guard let studio = makeStudio() else { notice("Аккаунт или хранилище недоступны."); return }
+        navigationController?.pushViewController(studio, animated: true)
     }
     override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); store.refresh(); tableView.reloadData() }
     override func numberOfSections(in tableView: UITableView) -> Int { 3 }

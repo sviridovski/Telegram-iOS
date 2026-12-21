@@ -2584,3 +2584,38 @@ def patch_file_picker(source):
 file_picker_path = root / 'Sources/tgapi/FilePickerFix.xm'
 file_picker_path.write_text(patch_file_picker(file_picker_path.read_text()))
 print('Goldgram EN-02: bounded Objective-C runtime class snapshot')
+
+# Goldgram Help is always reachable, even when every optional tile is hidden.
+patch_260('  self.goldgramDashboardHeader = header;', r'''  [stack insertArrangedSubview:[self goldgramDashboardLink:
+      russian ? @"Справка" : @"Help · Справка"
+      symbol:@"book" identifier:41] atIndex:0];
+  self.goldgramDashboardHeader = header;''', 'help entry')
+
+# Use the same destinations from the dashboard and from the help stack.
+tap = '- (void)goldgramDashboardTap:(UIButton *)button {'
+start = mx_ui_source.index(tap)
+end = mx_ui_source.index('\n}', start) + 2
+original = mx_ui_source[start:end]
+body = original.split('  NSInteger identifier = button.tag;\n', 1)[1]
+if body.count('self') != 13 or 'if (identifier == 40)' not in body:
+    raise SystemExit('Unexpected Goldgram dashboard routes')
+shared = '+ (void)goldgramOpenSection:(NSInteger)identifier from:(UIViewController *)presenter {\n' + body.replace('self', 'presenter')
+patch_260(original, shared + r'''
+
+- (void)goldgramDashboardTap:(UIButton *)button {
+  if (button.tag != 41) {
+    [Mx goldgramOpenSection:button.tag from:self];
+    return;
+  }
+  Class bridge = NSClassFromString(@"GoldgramAuthorSearchBridge");
+  SEL action = NSSelectorFromString(@"presentHelpFromController:open:");
+  if ([bridge respondsToSelector:action]) {
+    typedef void (^OpenSection)(UIViewController *, NSInteger);
+    typedef void (*ShowHelp)(id, SEL, UIViewController *, OpenSection);
+    ((ShowHelp)[bridge methodForSelector:action])(bridge, action, self,
+        ^(UIViewController *presenter, NSInteger identifier) {
+          [Mx goldgramOpenSection:identifier from:presenter];
+        });
+  }
+}''', 'help shared navigation')
+mx_ui_path.write_text(mx_ui_source)

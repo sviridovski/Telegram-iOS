@@ -675,3 +675,19 @@ with tempfile.TemporaryDirectory() as tmp:
     binary = Path(tmp) / "test"
     subprocess.run(["swiftc", str(source), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
+
+# Help topics have one direct, read-only navigation target per article.
+import re
+guide = native.split('private final class GoldgramHelpScreen:',1)[1].split('@objc(GoldgramAuthorSearchBridge)',1)[0]
+routes = native.split('@objc(presentHelpFromController:open:)',1)[1].split('@objc(presentMediaCenterFromController:)',1)[0]
+assert 'presentHelpFromController:open:' in mx_source and 'identifier:41] atIndex:0' in mx_source
+assert 'goldgramOpenSection:identifier from:presenter' in mx_source and 'open(help, id)' in routes
+assert 'isCurrentAccount(context)' in routes and 'weak help' in routes
+ids = [int(x) for x in re.findall(r'Entry\(\.panel\((\d+)\)', guide)]
+assert sorted(ids) == [0,3,4,5,6,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40]
+deep = re.findall(r'Entry\(\.(\w+),', guide)
+assert sorted(deep) == sorted('discovery author channel compare comments model studio assistant'.split())
+assert all('case .' + key + ':' in routes for key in deep)
+assert 'words.allSatisfy' in guide and 'visibleGroups[indexPath.section].entries[indexPath.row]' in guide
+assert 'open?(entry.target)' in guide and 'UserDefaults' not in guide
+print('Goldgram Help: 26 dashboard targets and 8 direct links PASS')
