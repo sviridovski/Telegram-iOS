@@ -1,5 +1,13 @@
 # PRIORITY ROADMAP — Goldgram
 
+## 21.12.2026 · #444 · Справка Goldgram
+
+[Код 28529667dd73585d6730497c23420aea667e647d](https://github.com/sviridovski/Telegram-iOS/commit/28529667dd73585d6730497c23420aea667e647d) поверх #443 одним коммитом. [#444 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/50810182823). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
+
+Goldgram → Справка. Постоянная строка над настройкой панели, 34 русскоязычные статьи в шести разделах. Поиск по заголовкам, описаниям, синонимам и названиям разделов. Нажатие на статью открывает функцию. Поддержаны Gold и GPT Dark, масштабирование системного шрифта и VoiceOver.
+
+Далее проверить CI и фактическую работу на устройстве.
+
 ## 21.12.2026 · #443 · Подбор публичных каналов
 
 [Код 72f5095750e98b398ff504f4a334ad38a16eb124](https://github.com/sviridovski/Telegram-iOS/commit/72f5095750e98b398ff504f4a334ad38a16eb124) поверх #442 одним коммитом. [#443 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50725412042). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.

@@ -1,5 +1,15 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 21.12.2026 · #444 · Справка Goldgram
+
+[Код 28529667dd73585d6730497c23420aea667e647d](https://github.com/sviridovski/Telegram-iOS/commit/28529667dd73585d6730497c23420aea667e647d) поверх #443 одним коммитом. [#444 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/50810182823). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
+
+[#443 SUCCESS за 30 мин 16 с](https://github.com/sviridovski/Telegram-iOS/actions/runs/50725412042), [IPA #443](https://github.com/sviridovski/Telegram-iOS/actions/runs/50725412042/artifacts/17407438468). Кэш Mx проверен, пересборка пропущена. Шаги восстановления и сохранения Bazel успешны, точное совпадение ключа не подтверждено. Последняя подтверждённая установка #436. Отдельная приёмка #437–443 открыта.
+
+prepare_mx.py добавляет постоянный ID 41 после применения раскладки. GoldgramAuthorSearchBridge открывает GoldgramHelpScreen. 26 пунктов используют общий маршрутизатор Mx с текущим экраном в роли отправителя. Ещё восемь открывают подбор каналов, публичный поиск по автору, анализ канала, сравнение, комментарии, параметры модели, резервный AI и Студию. Вход в Студию использует общую проверку хранилища GoldgramPluginManager.makeStudio(). Запросы справки остаются в памяти экрана.
+
+Локально проверены генерация маршрутов на снимке Mx.m #443, синтаксис Python, статические проверки test_personal_metadata.py без блоков swiftc, выборочные запросы по данным справки. Сборка Xcode и проверка iPhone локально не выполнялись. SQLite, архив, Ghost, Collector, Live Bridge и API плагинов не менялись.
+
 ## 21.12.2026 · #443 · Подбор публичных каналов
 
 [Код 72f5095750e98b398ff504f4a334ad38a16eb124](https://github.com/sviridovski/Telegram-iOS/commit/72f5095750e98b398ff504f4a334ad38a16eb124) поверх #442 одним коммитом. [#443 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50725412042). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
