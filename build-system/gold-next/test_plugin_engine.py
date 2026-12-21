@@ -20,6 +20,8 @@ sdk_contract = json.loads((sdk_dir / "contract.json").read_text(encoding="utf-8"
 import re
 native_permissions = re.search(r'static let supported: Set<String> = (\[[^\n]+\])', source)
 assert native_permissions is not None
+assert sdk_contract["automation"]["event"] == "automation.scan"
+assert sdk_contract["automation"]["permissions"] == ["events","storage"]
 assert sorted(json.loads(native_permissions.group(1))) == sdk_contract["permissions"]
 for name, code in sdk_examples.items():
     assert len(code.encode("utf-8")) <= 512 * 1024, name
@@ -40,6 +42,22 @@ const sample = """ + json.dumps(example) + """;
 const grants = ['settings.read','events','ui.read'];
 (async ()=>{
 const studioExample = """ + json.dumps(source.split('static let sample = #"""\n',1)[1].split('\n"""#',1)[0]) + """;
+const panelHandler = """ + json.dumps(source.split('static let handler = #"""\n',1)[1].split('\n"""#',1)[0]) + """;
+const panelSource = 'const trigger="automation.scan", mode=0;'+panelHandler;
+const panelRights = ['events','storage','settings.read'];
+await self.onmessage({data:{source:panelSource,grants:panelRights,event:'plugin.start'}});
+assert.deepEqual(result.lifecycleSubscriptions,['automation.scan']);
+await self.onmessage({data:{source:panelSource,grants:panelRights,event:'automation.scan',value:{count:3,status:'checked'}}});
+assert.equal(result.storage.panelTotal,3); assert.equal(result.output,null);
+await self.onmessage({data:{source:panelSource,grants:panelRights,storage:result.storage,event:'automation.scan',value:{count:0,status:'checked'}}});
+assert.equal(result.storage.panelTotal,3); assert.equal(result.storage.panelRecent,'3');
+await self.onmessage({data:{source:panelSource,grants:panelRights,storage:result.storage,event:'automation.scan',value:{count:2,status:'partial'}}});
+assert.equal(result.storage.panelTotal,5); assert.equal(result.storage.panelRecent,'3,2');
+await self.onmessage({data:{source:panelSource,grants:['settings.read','events'],event:'plugin.start'}});
+assert.deepEqual(result.lifecycleSubscriptions,[]);
+await self.onmessage({data:{source:'const trigger="chat.opened", mode=2;'+panelHandler,grants:[...panelRights,'chat.read'],event:'chat.opened'}});
+assert.equal(result.storage.panelTotal,1);
+console.log("Gold Panel automation scan, dedup delta, grant and chat PASS");
 const studioGrants = ['ui.read','ui.mutate','chat.read'];
 await self.onmessage({data:{source:studioExample,grants:studioGrants,event:'plugin.start'}});
 assert.equal(result.floating.id,'links');
@@ -775,6 +793,7 @@ private struct GoldgramPluginRecord {
     var enabled = true; var grants = ["storage"]
     var settings = ["label":"test"]; var storage = ["count":"7"]; var fileData: [String:String]? = ["note.txt":"text"]
     var settingsSchema: Data? = Data(); var floatingTitle: String? = "old"; var contextActions: [[String:String]]? = []
+    var automationRule: UUID? = UUID()
     var confirmationPolicy: Bool? = true; var lifecycleEnabled: Bool? = true; var lifecycleSubscriptions: [String]? = ["chat.opened"]
 }
 '''
@@ -797,7 +816,7 @@ check(valid(script("2.0","Test","Owner","// @permission.clipboard optional\n// @
 private let current = GoldgramPluginRecord(code: script("1.9"))
 private let next = GoldgramPluginUpdate.replacement(current,code:script("2.0"))
 check(next.id == current.id && next.settings == current.settings && next.storage == current.storage && next.fileData == current.fileData, "preserved data")
-check(!next.enabled && next.grants.isEmpty && next.settingsSchema == nil && next.floatingTitle == nil && next.contextActions == nil && next.confirmationPolicy == nil && next.lifecycleSubscriptions == nil && next.lifecycleEnabled == nil, "reset execution state")
+check(!next.enabled && next.grants.isEmpty && next.settingsSchema == nil && next.floatingTitle == nil && next.contextActions == nil && next.confirmationPolicy == nil && next.lifecycleSubscriptions == nil && next.lifecycleEnabled == nil && next.automationRule == nil, "reset execution state")
 check(next.previousCode == current.code, "rollback code")
 private let reverted = GoldgramPluginUpdate.replacement(next,code:current.code)
 check(reverted.code == current.code && reverted.previousCode == next.code && reverted.id == current.id, "rollback and redo")
@@ -976,6 +995,12 @@ assert "GoldgramWorkspaceChoiceScreen(title:" in source
 assert "GoldgramWorkspaceEditorLayout.savedID" in source
 
 studio = source.split("// BEGIN GOLDGRAM_STUDIO_MODEL\n",1)[1].split("// END GOLDGRAM_STUDIO_MODEL",1)[0]
+studio += "\n" + source.split("// BEGIN GOLD_PANEL_V1\n",1)[1].split("// END GOLD_PANEL_V1",1)[0]
+automation_host = (root / "submodules/ChatListUI/Sources/GoldgramAuthorSearch.swift").read_text()
+assert automation_host.index("try GoldgramAutomationStore.write(document, to: url, account: account)") < automation_host.index("GoldgramPluginLifecycle.scan(")
+assert "let added = document.found.filter" in automation_host
+for condition in ("now.automationRule == rule","p.automationRule == rule","current.storage = merged","GoldgramStudioModel.issue(p.code,base:nil)",'event != "automation.scan"'):
+    assert condition in source
 studio_ui = source.split("private final class GoldgramPluginStudio:",1)[1].split("// END GOLDGRAM_STUDIO_UI",1)[0]
 for guard in ('account:"", presenter:nil', 'GoldgramPluginRun.reserve', 'current.code == original.code',
               'GoldgramPluginUpdate.replacement', 'checked == code', 'source.text == code',
@@ -1003,6 +1028,18 @@ private func studioTest() throws {
         let parsed = GoldgramStudioModel.parse(String(decoding:data,as:UTF8.self))
         if reason == "stop" { precondition(parsed == code) } else { precondition(parsed == nil) }
     }
+    var panel = GoldPanel()
+    for i in 0...3 {
+        panel.trigger = i
+        let script = panel.script(version:"1.0.0")!
+        precondition(GoldPanel.parse(script)?.trigger == i)
+        precondition(GoldgramStudioModel.issue(script,base:nil) == nil)
+        precondition(GoldgramPluginManifest(script).required.contains("chat.read") == (i >= 2))
+    }
+    panel.layout = [0,0]
+    precondition(!panel.valid)
+    panel.layout = [1]; panel.name = "test\n// @permission.network.fetch required"
+    precondition(panel.script(version:"1.0") == nil)
     var batch = GoldStudioBatch(task:"test", model:"test", limit:3, cents:1)
     precondition(!batch.reserve(nil))
     precondition(batch.reserve(Decimal(6)/1000))

@@ -109,6 +109,7 @@ private struct GoldgramPluginRecord: Codable {
     var streamingOptions: GoldgramStreamOptions?
     var uiOptions: GoldgramPluginUIOptions?
     // Optional fields: legacy installs do not receive automatic chat callbacks.
+    var automationRule: UUID?
     var lifecycleEnabled: Bool?
     var lifecycleSubscriptions: [String]?
     // Bounded logical files in the existing account/plugin record; no filesystem bridge.
@@ -163,7 +164,7 @@ private enum GoldgramPluginUpdate {
         // Never carry executable registrations, grants or consent across code changes.
         next.enabled = false; next.grants = []; next.settingsSchema = nil
         next.floatingTitle = nil; next.contextActions = nil; next.confirmationPolicy = nil
-        next.lifecycleEnabled = nil; next.lifecycleSubscriptions = nil
+        next.automationRule = nil; next.lifecycleEnabled = nil; next.lifecycleSubscriptions = nil
         // Network streaming preference is harmless; network consent always resets.
         return next
     }
@@ -482,7 +483,7 @@ private struct GoldgramPluginDiagnosticRun {
     private var network: [GoldgramDiagnosticNetwork] = []
     init(event: String, started: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         self.started = started; self.uptime = uptime
-        self.event = ["plugin.start", "settings.changed", "settings.action", "floating.tap", "context.tap", "chat.opened", "chat.closed"].contains(event) ? event : "other"
+        self.event = ["plugin.start", "settings.changed", "settings.action", "floating.tap", "context.tap", "chat.opened", "chat.closed", "automation.scan"].contains(event) ? event : "other"
     }
     static func milliseconds(from: TimeInterval, to: TimeInterval) -> Int {
         let elapsed = (to - from) * 1000
@@ -567,7 +568,7 @@ private final class GoldgramPluginRun: NSObject, WKNavigationDelegate, WKScriptM
         self.diagnostics = GoldgramPluginDiagnosticRun(event: event)
         grants = Set(record.grants)
         interactive = event == "settings.action" || event == "floating.tap" || event == "context.tap"
-        expandedProfileResults = record.grants.contains("storage") && event != "chat.opened" && event != "chat.closed" && GoldgramPluginStore.profileEngine(record)
+        expandedProfileResults = record.grants.contains("storage") && event != "automation.scan" && event != "chat.opened" && event != "chat.closed" && GoldgramPluginStore.profileEngine(record)
         let credential = GoldgramAIConfig(account: account + "." + record.id.uuidString)
         var input: [String: Any] = ["source": record.code, "grants": record.grants, "event": event,
             "settings": GoldgramPluginStore.decodeValues(record.settings), "storage": GoldgramPluginStore.decodeValues(record.storage)]
@@ -581,7 +582,7 @@ private final class GoldgramPluginRun: NSObject, WKNavigationDelegate, WKScriptM
             safeContext["selectedMessage"] = selected
         }
         input["context"] = safeContext
-        if grants.contains("storage"), event != "chat.opened", event != "chat.closed" {
+        if grants.contains("storage"), event != "automation.scan", event != "chat.opened", event != "chat.closed" {
             input["files"] = GoldgramPluginStore.visibleFiles(record)
             input["profileEngine"] = expandedProfileResults
         }
@@ -792,13 +793,13 @@ function goldWorkerMain() {
     const need = t => { if (!allowed(t)) throw Error("Permission denied: " + t); };
     const sections = [], logs = [], handlers = Object.create(null), buttons = Object.create(null), actions = Object.create(null), actionTitles = Object.create(null);
     let schemaCleared = false;
-    const lifecycleNames = ["chat.opened","chat.closed"];
+    const lifecycleNames = ["chat.opened","chat.closed","automation.scan"];
     const nativeNames = ["plugin.start","settings.changed","settings.action",...lifecycleNames];
     const passive = lifecycleNames.includes(p.event);
     let eventSerial=0, handlerCount=0, emissionCount=0, commandSerial=0;
     const emissions=[], commandTokens=new Map();
     const localName=n=>typeof n==="string"&&/^local\.[a-zA-Z0-9_.-]{1,60}$/.test(n);
-    function subscribe(name,fn,once){need("events");if(typeof fn!=="function"||(!nativeNames.includes(name)&&!localName(name)))return null;if(lifecycleNames.includes(name)&&!allowed("chat.read"))return null;if(handlerCount>=64)throw Error("Too many event handlers");const list=handlers[name]||(handlers[name]=[]);if(list.length>=24)throw Error("Too many event handlers");const id="event:"+(++eventSerial);list.push({id,fn,once});handlerCount++;return id;}
+    function subscribe(name,fn,once){need("events");if(typeof fn!=="function"||(!nativeNames.includes(name)&&!localName(name)))return null;if(lifecycleNames.includes(name)&&!allowed(name==="automation.scan"?"storage":"chat.read"))return null;if(handlerCount>=64)throw Error("Too many event handlers");const list=handlers[name]||(handlers[name]=[]);if(list.length>=24)throw Error("Too many event handlers");const id="event:"+(++eventSerial);list.push({id,fn,once});handlerCount++;return id;}
     function off(id){need("events");for(const list of Object.values(handlers)){const i=list.findIndex(h=>h.id===id);if(i>=0){list.splice(i,1);handlerCount--;return true;}}return false;}
     async function dispatch(name,payload){for(const h of [...(handlers[name]||[])]){if(!(handlers[name]||[]).includes(h))continue;if(h.once)off(h.id);await h.fn(payload);}}
     function emit(name,payload){need("events");if(!localName(name))throw Error("Only local.* events may be emitted");if(++emissionCount>32)throw Error("Event limit exceeded");const raw=JSON.stringify(payload===undefined?null:payload);if(typeof raw!=="string"||raw.length>8192)throw Error("Event payload too large");emissions.push([name,JSON.parse(raw)]);return true;}
@@ -1173,6 +1174,54 @@ final class GoldgramPluginEditor: UIViewController {
     @objc private func save() { onSave(input.text ?? "") }
 }
 
+// BEGIN GOLD_PANEL_V1
+private struct GoldPanel: Codable {
+    static let triggers = ["Совпадения", "Проверки", "Вход в чат", "Выход из чата"]
+    static let blocks = ["Счётчик", "Прогресс", "График", "Последнее событие"]
+    var name = "Мой радар"
+    var trigger = 0
+    var goal = 20
+    var palette = 0
+    var layout = [0,1,2,3]
+    var valid: Bool {
+        !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && name.count <= 48 &&
+        name.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil &&
+        Self.triggers.indices.contains(trigger) && (1...100).contains(goal) && (0...2).contains(palette) &&
+        !layout.isEmpty && layout.count <= 4 && Set(layout).count == layout.count && layout.allSatisfy { Self.blocks.indices.contains($0) }
+    }
+    static func parse(_ code: String) -> Self? {
+        let marker = "// @panel "
+        guard let line = code.prefix(4096).split(separator:"\n").prefix(20).first(where:{ $0.hasPrefix(marker) }),
+              let panel = try? JSONDecoder().decode(Self.self, from:Data(line.dropFirst(marker.count).utf8)), panel.valid else { return nil }
+        return panel
+    }
+    static let handler = #"""
+GGAPI.events.on(trigger, event => {
+  const delta = mode === 0 ? Number((event.value || {}).count || 0) : 1;
+  if (!Number.isSafeInteger(delta) || delta <= 0) return;
+  const store = GGAPI.storage;
+  const total = Number(store.get("panelTotal") || 0) + delta;
+  store.set("panelTotal", Math.min(total, 999999999));
+  const recent = String(store.get("panelRecent") || "").split(",").filter(Boolean);
+  store.set("panelRecent", recent.concat(String(delta)).slice(-8).join(","));
+  store.set("panelTime", Date.now());
+});
+GGAPI.settings.addSection({title:"Панель",items:[{type:"info",key:"panelInfo",title:"Открыть панель",detail:"Нажмите «Панель» вверху карточки плагина."}]});
+"""#
+    func script(version: String) -> String? {
+        guard valid, GoldgramPluginUpdate.version(version) != nil,
+              let data = try? JSONEncoder().encode(self), let json = String(data:data,encoding:.utf8) else { return nil }
+        let event = ["automation.scan","automation.scan","chat.opened","chat.closed"][trigger]
+        var lines = ["// @name " + name,"// @author Gold Studio","// @version " + version,"// @apiVersion 5","// @requiresGoldAPI 1.4.0","// @permission.events required","// @permission.storage required","// @permission.settings.read required"]
+        if trigger >= 2 { lines.append("// @permission.chat.read required") }
+        lines.append("// @panel " + json)
+        lines.append("const mode = \(trigger), trigger = \"\(event)\";")
+        lines.append(Self.handler)
+        return lines.joined(separator:"\n")
+    }
+}
+// END GOLD_PANEL_V1
+
 // BEGIN GOLDGRAM_STUDIO_MODEL
 private struct GoldStudioJournal: Codable {
     struct Turn: Codable {
@@ -1250,6 +1299,7 @@ GGAPI.ui.addFloatingButton({id:"links",title:"Ссылки"},()=>{
     messages.read: GGAPI.messages.visible() array, GGAPI.messages.getSelectedMessage() in context.tap; use message.text or empty. Also declare chat.read for message tools.
     gold.search + messages.read + chat.read: GoldAPI.search.messages("text",{limit:8}).items array of text matches only in current chat snapshot. No global or background monitoring.
     settings.read: GGAPI.settings.addSection({title:"...",items:[{type:"button",key:"test",title:"Тест"},{type:"text",key:"label",title:"Метка",default:""}]}); GGAPI.settings.getPlugin(key,fallback).
+    Gold Automation: with events + storage use GGAPI.events.on("automation.scan", e => { const {count,status}=e.value; }); one event per saved foreground rule scan after user links one rule in Панель. count is newly retained matches, status checked/partial/unavailable. No texts, network or interactive actions. Write only scalar storage; panelTotal numeric, panelRecent last 8 comma-separated numbers, panelTime Date.now(). Keep // @panel metadata exactly if present. For chat.opened/chat.closed use events + chat.read. No background.
     events: GGAPI.events.on("settings.action",p=>{if(p.key==="test"){...}});
     storage: GGAPI.storage.get(key,fallback); GGAPI.storage.set(key,value); only JSON scalars.
     Register buttons/sections at top level. Execute useful work only in callbacks. Include a working entry point. No DOM or persistent globals.
@@ -1287,6 +1337,237 @@ GGAPI.ui.addFloatingButton({id:"links",title:"Ссылки"},()=>{
     }
 }
 // END GOLDGRAM_STUDIO_MODEL
+
+private final class GoldPanelScreen: UIViewController {
+    private let store: GoldgramPluginStore
+    private let account: String
+    private let installed: UUID?
+    private let apply: ((GoldPanel) -> Void)?
+    private let lockedName: Bool
+    private var panel: GoldPanel
+    private let stack = UIStackView()
+    private let preview = UIStackView()
+    private let options = UIStackView()
+    private let nameField = UITextField()
+    private let goalText = UILabel()
+    private let sample = UILabel()
+    private var samples = [1,3,2,5,1]
+    private var demoTotal = 12
+    private var accent: UIColor { [UIColor(red:0.54,green:1,blue:0.71,alpha:1), .systemCyan, .systemOrange][panel.palette] }
+    init(store: GoldgramPluginStore, account: String, panel: GoldPanel, installed: UUID? = nil, lockedName: Bool = false, apply: ((GoldPanel) -> Void)? = nil) {
+        self.store = store; self.account = account; self.panel = panel; self.installed = installed
+        self.lockedName = lockedName; self.apply = apply
+        if panel.trigger != 0 { samples = [1,1,1]; demoTotal = 3 }
+        super.init(nibName:nil,bundle:nil)
+    }
+    required init?(coder:NSCoder) { return nil }
+    deinit { NotificationCenter.default.removeObserver(self) }
+    private func text(_ value:String, _ style:UIFont.TextStyle = .body) -> UILabel {
+        let v = UILabel(); v.text = value; v.numberOfLines = 0; v.textColor = .white
+        v.font = .preferredFont(forTextStyle:style); v.adjustsFontForContentSizeCategory = true
+        return v
+    }
+    private func action(_ title:String, _ icon:String, _ tap:@escaping () -> Void) -> UIButton {
+        var c = UIButton.Configuration.filled()
+        c.title = title; c.image = UIImage(systemName:icon); c.imagePadding = 9; c.cornerStyle = .large
+        c.baseBackgroundColor = UIColor(white:0.12,alpha:1); c.baseForegroundColor = .white
+        let b = UIButton(configuration:c, primaryAction:nil)
+        b.heightAnchor.constraint(greaterThanOrEqualToConstant:46).isActive = true
+        b.addAction(UIAction { _ in tap() },for:.touchUpInside)
+        return b
+    }
+    private func menu(_ title:String, _ actions:[UIAction]) -> UIButton {
+        let b = action(title,"chevron.down") {}
+        b.showsMenuAsPrimaryAction = true; b.menu = UIMenu(children:actions)
+        return b
+    }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        overrideUserInterfaceStyle = .dark; view.backgroundColor = .black
+        let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.keyboardDismissMode = .interactive; view.addSubview(scroll)
+        stack.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(stack)
+        for group in [stack,preview,options] { group.axis = .vertical; group.spacing = 12 }
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo:view.keyboardLayoutGuide.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo:view.leadingAnchor),scroll.trailingAnchor.constraint(equalTo:view.trailingAnchor),
+            stack.topAnchor.constraint(equalTo:scroll.contentLayoutGuide.topAnchor,constant:12),
+            stack.bottomAnchor.constraint(equalTo:scroll.contentLayoutGuide.bottomAnchor,constant:-24),
+            stack.leadingAnchor.constraint(equalTo:scroll.frameLayoutGuide.leadingAnchor,constant:18),
+            stack.trailingAnchor.constraint(equalTo:scroll.frameLayoutGuide.trailingAnchor,constant:-18)
+        ])
+        title = installed == nil ? "Конструктор" : "Панель"
+        if installed == nil {
+            nameField.text = panel.name; nameField.isEnabled = !lockedName; nameField.textColor = .white
+            nameField.font = .preferredFont(forTextStyle:.title2); nameField.placeholder = "Название панели"
+            nameField.accessibilityLabel = "Название панели"; nameField.borderStyle = .roundedRect
+            nameField.addAction(UIAction { [weak self] _ in self?.panel.name = self?.nameField.text ?? "" },for:.editingChanged)
+            stack.addArrangedSubview(nameField)
+            navigationItem.rightBarButtonItem = UIBarButtonItem(title:"В Студию",style:.done,target:self,action:#selector(build))
+        } else {
+            stack.addArrangedSubview(text(panel.name,.title2))
+            NotificationCenter.default.addObserver(self,selector:#selector(changed(_:)),name:.goldgramPluginsChanged,object:nil)
+        }
+        stack.addArrangedSubview(sample)
+        preview.backgroundColor = UIColor(white:0.085,alpha:1); preview.layer.cornerRadius = 22
+        preview.isLayoutMarginsRelativeArrangement = true
+        preview.directionalLayoutMargins = .init(top:18,leading:18,bottom:18,trailing:18)
+        stack.addArrangedSubview(preview); stack.addArrangedSubview(options)
+    }
+    override func viewWillAppear(_ animated:Bool) { super.viewWillAppear(animated); render() }
+    @objc private func changed(_ note:Notification) {
+        guard note.object as? String == account, viewIfLoaded?.window != nil else { return }
+        render()
+    }
+    @objc private func build() {
+        panel.name = (nameField.text ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
+        guard panel.valid, let apply else { showPluginError("Название должно содержать от 1 до 48 знаков."); return }
+        navigationController?.popViewController(animated:false)
+        apply(panel)
+    }
+    private func draw(_ total:Int, values:[Int], date:String) {
+        preview.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        view.tintColor = accent
+        preview.addArrangedSubview(text(GoldPanel.triggers[panel.trigger].uppercased(),.caption1))
+        for index in panel.layout {
+            switch index {
+            case 0:
+                let metric = text(String(total),.largeTitle); metric.textColor = accent
+                metric.font = .monospacedDigitSystemFont(ofSize:42,weight:.semibold)
+                preview.addArrangedSubview(metric)
+            case 1:
+                preview.addArrangedSubview(text("Цель · \(total) из \(panel.goal)",.subheadline))
+                let bar = UIProgressView(progressViewStyle:.default); bar.progressTintColor = accent
+                bar.progress = min(1,Float(total)/Float(panel.goal)); preview.addArrangedSubview(bar)
+            case 2:
+                let chart = UIStackView(); chart.alignment = .bottom; chart.spacing = 6; chart.distribution = .fillEqually
+                chart.heightAnchor.constraint(equalToConstant:58).isActive = true
+                let peak = CGFloat(max(1,values.max() ?? 1))
+                for n in Array(repeating:0,count:max(0,8-values.count)) + values {
+                    let v = UIView(); v.layer.cornerRadius = 3; v.backgroundColor = n > 0 ? accent : .darkGray
+                    v.heightAnchor.constraint(equalToConstant:max(4,58*CGFloat(n)/peak)).isActive = true
+                    chart.addArrangedSubview(v)
+                }
+                chart.isAccessibilityElement = true; chart.accessibilityLabel = "Последние события " + values.map { String($0) }.joined(separator:", ")
+                preview.addArrangedSubview(chart)
+            default: preview.addArrangedSubview(text(date,.footnote))
+            }
+        }
+    }
+    private func render() {
+        options.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        sample.textColor = .white; sample.numberOfLines = 0
+        guard let id = installed else { editor(); return }
+        store.refresh()
+        guard store.isCurrent(), store.failure == nil, !store.state.safe, let p = store.record(id),
+              p.enabled, p.grants.contains("storage"), p.grants.contains("events") else {
+            sample.text = "Включи плагин и разреши события и хранилище."; preview.isHidden = true; return
+        }
+        preview.isHidden = false
+        let data = GoldgramPluginStore.decodeValues(p.storage)
+        let total = max(0,(data["panelTotal"] as? NSNumber)?.intValue ?? 0)
+        let series = (data["panelRecent"] as? String ?? "").split(separator:",").suffix(8).compactMap { Int($0) }.filter { $0 >= 0 }
+        var when = "Событий пока нет"
+        if let n = data["panelTime"] as? NSNumber, (1...4102444800000).contains(n.int64Value) {
+            when = "Последнее · " + DateFormatter.localizedString(from:Date(timeIntervalSince1970:n.doubleValue/1000),dateStyle:.short,timeStyle:.short)
+        }
+        draw(total,values:series,date:when)
+        let events = p.lifecycleSubscriptions ?? []
+        if events.contains("automation.scan") {
+            let rules = GoldgramAuthorSearchBridge.panelRules(account)
+            sample.text = rules.first(where:{ $0.0 == p.automationRule })?.1 ?? "Выбери активное правило с источником"
+            let picks: [UIAction] = rules.map { rule in
+                UIAction(title:rule.1,state:rule.0 == p.automationRule ? .on : .off) { [weak self] _ in
+                    self?.change(p) { $0.automationRule = rule.0 }
+                }
+            }
+            if !picks.isEmpty { options.addArrangedSubview(menu("Привязать правило",picks)) }
+            else { options.addArrangedSubview(text("Создай в Gold Automation правило с фразой и источником, включи его и вернись сюда.",.footnote)) }
+            options.addArrangedSubview(action("Gold Automation","bolt") { [weak self] in
+                guard let self, self.store.isCurrent() else { return }
+                GoldgramAuthorSearchBridge.presentAutomationFromController(self)
+            })
+            if p.automationRule != nil {
+                options.addArrangedSubview(action("Отвязать правило","pause.circle") { [weak self] in self?.change(p) { $0.automationRule = nil } })
+            }
+            options.addArrangedSubview(text("Выбор правила разрешает передавать плагину число новых совпадений и статус проверки. Первая проверка может включать историю. При смене правила счётчик сохраняется.",.footnote))
+        } else if events.contains("chat.opened") || events.contains("chat.closed") {
+            let on = p.lifecycleEnabled == true
+            sample.text = on ? "События чатов включены" : "События чатов выключены"
+            options.addArrangedSubview(action(on ? "Остановить" : "Разрешить события чатов",on ? "pause" : "play") { [weak self] in
+                self?.change(p) { $0.lifecycleEnabled = !on }
+            })
+            options.addArrangedSubview(text("Открытие и закрытие доступных личных чатов и групп. Передаются идентификатор и тип чата без сообщений.",.footnote))
+        } else { sample.text = "Запусти плагин из его карточки для регистрации событий." }
+        options.addArrangedSubview(text("Работает при активном приложении. При занятости или смене экрана возможны пропуски.",.footnote))
+        options.addArrangedSubview(action("Сбросить счётчик","arrow.counterclockwise") { [weak self] in
+            let alert = UIAlertController(title:"Обнулить панель?",message:"Правила и найденные сообщения сохранятся.",preferredStyle:.alert)
+            alert.addAction(UIAlertAction(title:"Сбросить",style:.destructive) { [weak self] _ in
+                self?.change(p) { item in for key in ["panelTotal","panelRecent","panelTime"] { item.storage.removeValue(forKey:key) } }
+            })
+            alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); self?.present(alert,animated:true)
+        })
+    }
+    private func change(_ p: GoldgramPluginRecord, _ body:(inout GoldgramPluginRecord)->Void) {
+        store.refresh()
+        guard store.isCurrent(), !store.state.safe, store.failure == nil, var live = store.record(p.id),
+              live.enabled, live.code == p.code, live.grants == p.grants else { render(); return }
+        body(&live)
+        if !store.put(live) { showPluginError("Не удалось сохранить настройки."); return }
+        render()
+    }
+    private func demo() {
+        draw(demoTotal,values:samples,date:"Последнее · только что")
+        goalText.text = "Цель · \(panel.goal)"
+    }
+    private func editor() {
+        sample.text = "ПРЕДПРОСМОТР · тестовые данные"
+        demo()
+        options.addArrangedSubview(action("Добавить тестовое событие","play.circle") { [weak self] in
+            guard let self else { return }
+            let delta = self.panel.trigger == 0 ? 3 : 1
+            self.demoTotal += delta; self.samples.append(delta)
+            self.samples = Array(self.samples.suffix(8)); self.demo()
+        })
+        let triggers = GoldPanel.triggers.enumerated().map { i,label in
+            UIAction(title:label,state:panel.trigger == i ? .on : .off) { [weak self] _ in
+                self?.panel.trigger = i; self?.samples = i == 0 ? [1,3,2,5,1] : [1,1,1]
+                self?.demoTotal = i == 0 ? 12 : 3; self?.render()
+            }
+        }
+        options.addArrangedSubview(menu("Событие · " + GoldPanel.triggers[panel.trigger],triggers))
+        let colors = UISegmentedControl(items:["Мята","Небо","Янтарь"])
+        colors.selectedSegmentIndex = panel.palette
+        colors.addAction(UIAction { [weak self,weak colors] _ in self?.panel.palette = colors?.selectedSegmentIndex ?? 0; self?.demo() },for:.valueChanged)
+        options.addArrangedSubview(colors)
+        goalText.textColor = .white; options.addArrangedSubview(goalText)
+        let slider = UISlider(); slider.minimumValue = 1; slider.maximumValue = 100; slider.value = Float(panel.goal)
+        slider.accessibilityLabel = "Цель"
+        slider.addAction(UIAction { [weak self,weak slider] _ in
+            guard let slider else { return }; self?.panel.goal = Int(slider.value.rounded()); self?.demo()
+        },for:.valueChanged)
+        options.addArrangedSubview(slider)
+        options.addArrangedSubview(text("Блоки · минимум один",.headline))
+        for i in panel.layout + GoldPanel.blocks.indices.filter({ !panel.layout.contains($0) }) {
+            let row = UIStackView(); row.spacing = 8; row.alignment = .center
+            let toggle = UISwitch(); toggle.isOn = panel.layout.contains(i); toggle.accessibilityLabel = GoldPanel.blocks[i]
+            toggle.isEnabled = !toggle.isOn || panel.layout.count > 1
+            toggle.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                if self.panel.layout.contains(i) { self.panel.layout.removeAll { $0 == i } } else { self.panel.layout.append(i) }
+                self.render()
+            },for:.valueChanged)
+            row.addArrangedSubview(toggle); row.addArrangedSubview(text(GoldPanel.blocks[i]))
+            if let pos = panel.layout.firstIndex(of:i), pos > 0 {
+                let up = action("", "arrow.up") { [weak self] in self?.panel.layout.swapAt(pos,pos-1); self?.render() }
+                up.accessibilityLabel = "Выше · " + GoldPanel.blocks[i]; row.addArrangedSubview(up)
+            }
+            options.addArrangedSubview(row)
+        }
+        options.addArrangedSubview(text("«В Студию» создаст локальный JS. После установки открой «Панель» в карточке и выбери правило или разреши события чатов.",.footnote))
+    }
+}
 
 private final class GoldgramPluginStudio: UIViewController, UITextViewDelegate {
     private var journal = GoldStudioJournal()
@@ -1425,6 +1706,26 @@ private final class GoldgramPluginStudio: UIViewController, UITextViewDelegate {
     private let test = UIButton(type: .system)
     private let install = UIButton(type: .system)
     private let undoButton = UIButton(type: .system)
+    private let builder = UIButton(type:.system)
+    @objc private func design() {
+        guard active, !busy else { return }
+        let old = source.text ?? ""
+        let config = GoldPanel.parse(old) ?? GoldPanel()
+        let screen = GoldPanelScreen(store:store, account:account, panel:config, lockedName:original != nil) { [weak self] panel in
+            guard let self, self.source.text == old, self.store.isCurrent(), !self.busy else { return }
+            var version = "1.0.0"
+            if let original = self.original, var parts = GoldgramPluginUpdate.version(original.manifest.version) {
+                parts[2] += 1
+                version = parts.map { String($0) }.joined(separator:".")
+            }
+            guard let code = panel.script(version:version) else { self.showPluginError("Проверь название и версию."); return }
+            self.replaceDraft(code)
+        }
+        guard !old.isEmpty else { navigationController?.pushViewController(screen,animated:true); return }
+        let alert = UIAlertController(title:"Пересобрать панель?",message:"«В Студию» заменит JavaScript шаблоном конструктора, включая ручные изменения. Установленный плагин останется прежним до подтверждения обновления.",preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Открыть",style:.default) { [weak self] _ in self?.navigationController?.pushViewController(screen,animated:true) })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel)); present(alert,animated:true)
+    }
     private let examples = UIButton(type: .system)
     private var busy: Bool { worker != nil || network != nil }
     private var active: Bool {
@@ -1439,7 +1740,7 @@ private final class GoldgramPluginStudio: UIViewController, UITextViewDelegate {
     init(store: GoldgramPluginStore, account: String, original: GoldgramPluginRecord? = nil) {
         self.store = store; self.account = account; self.original = original
         super.init(nibName: nil, bundle: nil)
-        title = "Gold Studio 2.0"
+        title = "Gold Studio 3.0"
     }
     required init?(coder: NSCoder) { return nil }
     deinit { NotificationCenter.default.removeObserver(self) }
@@ -1528,6 +1829,10 @@ private final class GoldgramPluginStudio: UIViewController, UITextViewDelegate {
         for b in [undoButton, test, install] { stack.addArrangedSubview(b) }
         stack.addArrangedSubview(label("Проверка запускает плагин в изолированной среде без реальных чатов и сети. После установки включи его в карточке. Сохраняются последние 12 ответов с задачами и последний результат агента. Ручные правки до установки временные.", .footnote))
         openJournal()
+        if original == nil || (original?.manifest.author == "Gold Studio" && GoldPanel.parse(original?.code ?? "") != nil) {
+            button(builder,"Конструктор панели","rectangle.3.group",#selector(design))
+            stack.insertArrangedSubview(builder,at:1)
+        }
         status.text = "DeepSeek получит задачу, недавний диалог и код только после подтверждения."
         NotificationCenter.default.addObserver(self, selector: #selector(cancel), name: UIApplication.willResignActiveNotification, object: nil)
         refresh()
@@ -1554,7 +1859,7 @@ private final class GoldgramPluginStudio: UIViewController, UITextViewDelegate {
     private func refresh() {
         generate.configuration?.title = busy ? "Остановить" : (problem == nil ? "Отправить агенту" : "Исправить ошибку")
         brief.isEditable = !busy; source.isEditable = !busy
-        controls.isEnabled = !busy; clearChat.isEnabled = !busy
+        builder.isEnabled = !busy; controls.isEnabled = !busy; clearChat.isEnabled = !busy
         engine.isEnabled = !busy; examples.isEnabled = !busy
         test.isEnabled = !source.text.isEmpty && !busy
         undoButton.isHidden = previous == nil; undoButton.isEnabled = !busy
@@ -1685,7 +1990,8 @@ private final class GoldgramPluginStudio: UIViewController, UITextViewDelegate {
         let context: [String: Any] = ["draft":demo,"draftWritable":true,"selectedMessage":message,"messages":[message],"peerId":"demo","type":"group"]
         status.text = event == "plugin.start" ? "Проверяю запуск…" : "Проверяю действие на примере…"
         let id = UUID(); workerID = id
-        worker = GoldgramPluginRun(lease:slot, host:view, record:mock, event:event, key:key, value:nil,
+        let scan: [String:Any]? = event == "automation.scan" ? ["count":3,"status":"checked"] : nil
+        worker = GoldgramPluginRun(lease:slot, host:view, record:mock, event:event, key:key, value:scan,
             account:"", presenter:nil, context:context, valid:{ [weak self] in
                 guard let self else { return false }
                 return self.active && self.source.text == mock.code && self.store.isCurrent()
@@ -1700,6 +2006,10 @@ private final class GoldgramPluginStudio: UIViewController, UITextViewDelegate {
                     self.fail(error ?? "Некорректные настройки или данные."); return
                 }
                 if event == "plugin.start" {
+                    let subscriptions = GoldgramPluginLifecycle.subscriptions(result["lifecycleSubscriptions"],grants:mock.grants)
+                    if let trigger = subscriptions.first, trigger == "automation.scan" || GoldPanel.parse(mock.code) != nil {
+                        self.run(mock,event:trigger,key:nil); return
+                    }
                     if result["floating"] is [String:Any] { self.run(mock, event:"floating.tap", key:nil); return }
                     if let id = GoldgramPluginChatRun.validateActions(result["contextActions"]).first?["id"] {
                         self.run(mock, event:"context.tap", key:id); return
@@ -1715,7 +2025,8 @@ private final class GoldgramPluginStudio: UIViewController, UITextViewDelegate {
                 }
                 self.problem = nil; self.checked = mock.code
                 let output = (result["output"] as? [String:Any])?["text"] as? String
-                let preview = output ?? (result["logs"] as? [String])?.last ?? ""
+                let fallback = output ?? (result["logs"] as? [String])?.last ?? ""
+                let preview = (storage["panelTotal"] as? NSNumber).map { "Счётчик · " + $0.stringValue } ?? fallback
                 let summary = mock.code.components(separatedBy:"\n").first(where: { $0.hasPrefix("// Summary:") })
                 let note = summary.map { String($0.dropFirst(11).prefix(250)) + "\n" } ?? ""
                 let report = note + (event == "plugin.start" ? "Запуск прошёл. Проверь настройки после установки." : "Запуск и одно действие прошли на тестовых данных.") + (preview.isEmpty ? "" : "\nПример результата\n" + String(preview.prefix(350)))
@@ -3719,7 +4030,18 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         if isAICC, let page { return page.managementRows(network: network, running: run != nil) }
         return network ? Array(0...12) : Array(0...7) + Array(10...12)
     }
+    @objc private func openPanel() {
+        store.refresh()
+        guard store.isCurrent(), let p = store.record(id) else { return }
+        var config = GoldPanel.parse(p.code) ?? GoldPanel()
+        config.name = p.manifest.name
+        navigationController?.pushViewController(GoldPanelScreen(store:store,account:account,panel:config,installed:id),animated:true)
+    }
     private func refreshTitle() {
+        if page == nil, let p = store.record(id) {
+            let available = GoldPanel.parse(p.code) != nil || p.lifecycleSubscriptions?.contains("automation.scan") == true
+            navigationItem.rightBarButtonItem = available ? UIBarButtonItem(title:"Панель",style:.plain,target:self,action:#selector(openPanel)) : nil
+        }
         title = isAICC ? (page?.title ?? (isWorkspace ? "AI Commander 5.0" : "AI Commander 3.0")) : (store.record(id)?.manifest.name ?? "Плагин")
         if isWorkspaceEditor, let page {
             let prefix = page.workspaceTools ? "wsT" : "wsP"
@@ -4174,7 +4496,7 @@ private final class GoldgramPluginDetail: UITableViewController, UIDocumentPicke
         guard run == nil else { return }
         switch row {
         case 0:
-            if p.enabled { p.enabled = false; p.grants = []; p.floatingTitle = nil; p.contextActions = nil; p.lifecycleSubscriptions = nil; p.confirmationPolicy = nil; if store.put(p) { sections = []; status = "Выключен" }; tableView.reloadData(); return }
+            if p.enabled { p.enabled = false; p.grants = []; p.floatingTitle = nil; p.contextActions = nil; p.automationRule = nil; p.lifecycleEnabled = nil; p.lifecycleSubscriptions = nil; p.confirmationPolicy = nil; if store.put(p) { sections = []; status = "Выключен" }; tableView.reloadData(); return }
             if let error = GoldgramPluginUpdate.compatibility(p.manifest) { showPluginError(error); return }
             let grants = p.manifest.required.union(p.manifest.optional.intersection(GoldgramPluginManifest.supported)).sorted()
             let alert = UIAlertController(title: "Разрешить выполнение плагина?", message: (grants.isEmpty ? "Без нативных разрешений" : grants.joined(separator: "\n")) + "\nТолько открытый разрешённый чат, локальный черновик и подтверждённый запрос к DeepSeek. Без автоотправки и доступа к секретам.", preferredStyle: .alert)
@@ -10567,9 +10889,47 @@ public final class GoldgramPluginLifecycle {
     private static var active: [UUID: GoldgramPluginRun] = [:]
     private static var generation = UUID()
     static func subscriptions(_ raw: Any?, grants: [String]) -> [String] {
-        guard grants.contains("events"), grants.contains("chat.read"), let list = raw as? [String] else { return [] }
-        return ["chat.opened", "chat.closed"].filter { list.contains($0) }
+        guard grants.contains("events"), let list = raw as? [String] else { return [] }
+        var result = grants.contains("chat.read") ? ["chat.opened", "chat.closed"].filter { list.contains($0) } : []
+        if grants.contains("storage"), list.contains("automation.scan") { result.append("automation.scan") }
+        return result
     }
+    // Rule metadata never enters the worker. A saved opt-in is scoped to one plugin and rule.
+    static func scan(account: String, rule: UUID, count: Int, status: String, valid: @escaping () -> Bool) {
+        guard valid(), UIApplication.shared.applicationState == .active, UIApplication.shared.isProtectedDataAvailable,
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive }),
+              let host = scene.windows.first(where: { $0.isKeyWindow }) else { return }
+        let store = GoldgramPluginStore(account:account,isCurrent:valid)
+        guard !store.state.safe, store.failure == nil else { return }
+        let token = generation
+        for p in store.state.plugins where p.automationRule == rule && p.enabled {
+            guard p.grants.contains("events"), p.grants.contains("storage"),
+                  p.lifecycleSubscriptions?.contains("automation.scan") == true,
+                  p.manifest.required.isSubset(of:Set(p.grants)), GoldgramStudioModel.issue(p.code,base:nil) == nil,
+                  let lease = GoldgramPluginRun.reserve(account:account,id:p.id) else { continue }
+            let allowed = {
+                guard token == Self.generation, valid(), UIApplication.shared.applicationState == .active,
+                      UIApplication.shared.isProtectedDataAvailable else { return false }
+                let latest = GoldgramPluginStore(account:account,isCurrent:valid)
+                guard !latest.state.safe, latest.failure == nil, let now = latest.record(p.id) else { return false }
+                return now.enabled && now.automationRule == rule && now.code == p.code && now.grants == p.grants &&
+                    now.lifecycleSubscriptions?.contains("automation.scan") == true
+            }
+            let value: [String:Any] = ["count":count,"status":status]
+            active[p.id] = GoldgramPluginRun(lease:lease,host:host,record:p,event:"automation.scan",key:nil,value:value,account:account,valid:allowed) { result, _ in
+                guard token == Self.generation else { return }
+                Self.active.removeValue(forKey:p.id)
+                guard allowed(), let raw = result?["storage"] as? [String:Any], let proposed = GoldgramPluginStore.encodeValues(raw) else { return }
+                let latest = GoldgramPluginStore(account:account,isCurrent:valid)
+                guard var current = latest.record(p.id),
+                      let merged = GoldgramPluginRouting.merge(base:p.storage,latest:current.storage,proposed:proposed),
+                      current.storage != merged else { return }
+                current.storage = merged
+                _ = latest.put(current)
+            }
+        }
+    }
+
     public static func cancel() {
         generation = UUID()
         let previous = Array(active.values)

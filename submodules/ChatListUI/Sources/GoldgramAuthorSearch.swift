@@ -429,6 +429,14 @@ public final class GoldgramAuthorSearchBridge: NSObject {
         presentPersonal(GoldgramUnifiedSearchScreen(context: context, chatId: nil, ownMessagesMode: true), from: controller)
     }
 
+    static func panelRules(_ account: String) -> [(UUID,String)] {
+        guard let context = primaryContext, isCurrentAccount(context),
+              let id = Int64(account), id == GoldgramPersonalUI.account(context),
+              let url = try? GoldgramAutomationStore.url(account:id),
+              let document = try? GoldgramAutomationStore.read(url,account:id) else { return [] }
+        return document.monitored.map { ($0.id, $0.name + " · " + GoldgramAutomationInterval.label(document.interval)) }
+    }
+
     @objc(presentAutomationFromController:)
     public static func presentAutomationFromController(_ controller: UIViewController) {
         guard Thread.isMainThread, let context = primaryContext, isCurrentAccount(context),
@@ -7288,8 +7296,17 @@ private final class GoldgramAutomationMonitor: NSObject {
         do {
             let url = try GoldgramAutomationStore.url(account: account)
             var document = try GoldgramAutomationStore.read(url, account: account)
+            let known = Set(document.found.map { $0.key })
             if document.record(rule: rule, incoming: hits, at: Int64(Date().timeIntervalSince1970), status: status) {
                 try GoldgramAutomationStore.write(document, to: url, account: account)
+                let added = document.found.filter { $0.ruleId == rule.id && !known.contains($0.key) }.count
+                DispatchQueue.main.async { [weak self, weak context] in
+                    guard let self, let context, self.usable === context else { return }
+                    GoldgramPluginLifecycle.scan(account:String(account),rule:rule.id,count:added,status:status) { [weak self, weak context] in
+                        guard let self, let context, self.usable === context else { return false }
+                        return GoldgramAuthorSearchBridge.isCurrentAccount(context)
+                    }
+                }
                 NotificationCenter.default.post(name: Self.changed, object: nil, userInfo: ["account": NSNumber(value: account)])
             }
             schedule()

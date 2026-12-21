@@ -1,5 +1,5 @@
 {
-  "sdkVersion": "1.1.0",
+  "sdkVersion": "1.2.0",
   "goldApi": "1.4.0",
   "ggApi": 5,
   "permissions": [
@@ -26,6 +26,14 @@
     "ui.mutate",
     "ui.read"
   ],
+  "automation": {
+    "event": "automation.scan",
+    "permissions": ["events", "storage"],
+    "scope": "foreground.linkedRule",
+    "value": {"count": "newRetainedMatches", "status": ["checked", "partial", "unavailable"]},
+    "writes": ["storage"],
+    "panel": {"header": "@panel", "keys": ["panelTotal", "panelRecent", "panelTime"]}
+  },
   "methods": [
     {
       "name": "ai.complete",
