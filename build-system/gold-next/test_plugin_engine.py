@@ -982,7 +982,10 @@ for guard in ('account:"", presenter:nil', 'GoldgramPluginRun.reserve', 'current
               'GoldgramAIQueryLease.acquire', 'GoldgramAIQueryLease.release', 'GoldgramPluginNetwork(config:c',
               'GoldgramPluginStore.validatedSections', 'UIApplication.willResignActiveNotification', 'goldgramAIAllowed'):
     assert guard in studio_ui, guard
-for forbidden in ('skipRequestConfirmation:', 'URLSession', 'UIPasteboard', 'evaluateJavaScript', 'enabled = true'):
+assert studio_ui.count("skipRequestConfirmation:") == 1
+for condition in ("self.lease == ticket && self.batch != nil && self.approvedProfile == c.account", "guard job.reserve(quote?.high)", "self.approvedKey = key", "self.workerID == id", "savedJournal(store.state) == snapshot", "state.studioDraft = nil", "workerID = UUID(); endBatch()", "Разрешить эту задачу"):
+    assert condition in studio_ui, condition
+for forbidden in ('skipRequestConfirmation:{ true', 'URLSession' , 'UIPasteboard', 'evaluateJavaScript', 'enabled = true'):
     assert forbidden not in studio_ui, forbidden
 if sys.platform == "darwin":
     studio_checks = r'''
@@ -1000,6 +1003,22 @@ private func studioTest() throws {
         let parsed = GoldgramStudioModel.parse(String(decoding:data,as:UTF8.self))
         if reason == "stop" { precondition(parsed == code) } else { precondition(parsed == nil) }
     }
+    var batch = GoldStudioBatch(task:"test", model:"test", limit:3, cents:1)
+    precondition(!batch.reserve(nil))
+    precondition(batch.reserve(Decimal(6)/1000))
+    precondition(!batch.reserve(Decimal(5)/1000))
+    precondition(batch.reserve(Decimal(4)/1000) && batch.attempts == 2)
+    var single = GoldStudioBatch(task:"one", model:"test", limit:1, cents:0)
+    precondition(single.reserve(nil))
+    precondition(!single.reserve(nil))
+    var journal = GoldStudioJournal()
+    for i in 0..<15 { journal.add("ask-\(i)", "reply") }
+    journal.add("sk-" + String(repeating:"x",count:20), "secret")
+    let data = try JSONEncoder().encode(journal)
+    let restored = try JSONDecoder().decode(GoldStudioJournal.self,from:data)
+    precondition(restored.turns.count == 12 && restored.turns.first?.task == "ask-3")
+    let prompt = restored.prompt(task:"next",error:"oops",code:code)
+    precondition(prompt.contains("ask-14") && prompt.contains("oops") && prompt.hasSuffix(code))
     print("Gold Studio manifest, permissions, update and response checks PASS")
 }
 try studioTest()
