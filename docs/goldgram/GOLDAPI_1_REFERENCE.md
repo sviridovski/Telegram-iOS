@@ -1,5 +1,11 @@
 # GoldAPI 1.0.0 — developer reference (#281 tested checkpoint)
 
+## 21.12.2026 · #442 · Gold Studio 4.0
+
+SDK 1.3.0, GGAPI 5, GoldAPI 1.4.0. Право external.api даёт await GGAPI.external.get() и await GGAPI.external.post(object) с результатом {status,body}. Один запрос по подтверждению на ручное действие (settings.action, context.tap или floating.tap). Один заданный пользователем HTTPS-адрес на аккаунт и UUID плагина. Адрес и необязательный Bearer хранятся отдельно в Keychain. Только доверенные серверы, ответ виден JS. Запрещены редиректы, JSON POST до 4096 байт, UTF-8 ответ до 65536 байт. Предпросмотр использует синтетический ответ. В пассивных событиях внешние запросы запрещены.
+
+GGAPI.tools.define("clean", s => s.trim()) и GGAPI.tools.run("clean", text) регистрируют и вызывают до восьми функций в пределах одного запуска. Объявляйте их в самом исходнике. Для ручных действий await GGAPI.tools.native("words", text) возвращает строку. Новые нативные преобразования текста (вход до 8192 байт) проектируются через однократный запрос DeepSeek по описанию, с просмотром и экспортом GoldStudio.patch и Review.txt. Это непроверенный Swift-код, обязательны ручное ревью, тестирование и новая сборка. Автопубликации и исполнения патча нет.
+
 ## 21.12.2026 · #441 · Gold Studio 3.0 и Gold Automation SDK
 
 SDK contract 1.2.0, GGAPI 5, GoldAPI 1.4.0. Для совместимого локального плагина с правами events и storage доступно `GGAPI.events.on("automation.scan", e => { const {count,status} = e.value; })`. Одно событие на сохранённую проверку привязанного правила. count — количество новых сохранённых совпадений, status — checked, partial либо unavailable. Без текста, автора и идентификатора источника. Применяется только локальное изменение storage. Сеть и интерактивные вызовы недоступны. Регистрация при plugin.start, привязка пользователем в карточке. Для chat.opened / chat.closed требуется также chat.read и отдельное включение.

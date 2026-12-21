@@ -1,5 +1,13 @@
 # PRIORITY ROADMAP — Goldgram
 
+## 21.12.2026 · #442 · Gold Studio 4.0
+
+[Код e29859add5a070afce9c7dfb5ecd748c4a43eab7](https://github.com/sviridovski/Telegram-iOS/commit/e29859add5a070afce9c7dfb5ecd748c4a43eab7) поверх #441 одним коммитом. [#442 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50722530010). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
+
+Goldgram → Плагины → AI Студия → Инструменты Студии. Пример внешнего API, объединение двух или трёх плагинов, AI Doctor, проект расширения SDK. В карточке → Обновление плагина доступны AI Doctor и, при объявленном external.api, «Внешний API». Установка и отправка данных требуют подтверждения.
+
+Далее проверить CI и фактическую работу на устройстве. Полный мониторинг памяти и энергии, автоматическое применение нативных патчей не реализованы.
+
 ## 21.12.2026 · #441 · Gold Studio 3.0 и Gold Automation SDK
 
 [Код bdd9c696e8ca997ea117e99e0ea59dc6331aea10](https://github.com/sviridovski/Telegram-iOS/commit/bdd9c696e8ca997ea117e99e0ea59dc6331aea10) поверх #440 одним коммитом. [#441 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50717084315). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
