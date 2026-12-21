@@ -1,5 +1,13 @@
 # PRIORITY ROADMAP — Goldgram
 
+## 21.12.2026 · #440 · Gold Studio 2.0
+
+[Код 0d0b641e2357607513c75d98d286e309745eec21](https://github.com/sviridovski/Telegram-iOS/commit/0d0b641e2357607513c75d98d286e309745eec21) поверх #439 одним коммитом. [#440 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50703731669). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
+
+Goldgram → Плагины → AI Студия → «Агент». Обсуждение и правка кода через «Отправить агенту». Одна задача разрешает 1–3 запроса DeepSeek (по умолчанию до двух) с повторной проверкой и исправлением ошибок. Последние 12 пар сообщений и черновик агента хранятся локально. Установка и права подтверждаются вручную.
+
+Следующий шаг — сверить CI, затем проверить агента и память на устройстве.
+
 ## 20.12.2026 · #439 · Gold Studio
 
 [Код 542d6d216243781fcf62a2fa2737605d69e268e3](https://github.com/sviridovski/Telegram-iOS/commit/542d6d216243781fcf62a2fa2737605d69e268e3) поверх #438 одним коммитом. [#439 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50677237040). IPA, время, кэш #439 и проверка на iPhone пока не подтверждены.
