@@ -1,5 +1,11 @@
 # GoldAPI 1.0.0 — developer reference (#281 tested checkpoint)
 
+## 21.12.2026 · #441 · Gold Studio 3.0 и Gold Automation SDK
+
+SDK contract 1.2.0, GGAPI 5, GoldAPI 1.4.0. Для совместимого локального плагина с правами events и storage доступно `GGAPI.events.on("automation.scan", e => { const {count,status} = e.value; })`. Одно событие на сохранённую проверку привязанного правила. count — количество новых сохранённых совпадений, status — checked, partial либо unavailable. Без текста, автора и идентификатора источника. Применяется только локальное изменение storage. Сеть и интерактивные вызовы недоступны. Регистрация при plugin.start, привязка пользователем в карточке. Для chat.opened / chat.closed требуется также chat.read и отдельное включение.
+
+Пример заголовка панели — `// @panel {"name":"Радар","trigger":0,"goal":20,"palette":0,"layout":[0,1,2,3]}`. Индексы trigger 0–3 соответствуют совпадениям, проверкам, входу и выходу. palette 0–2 — мята, небо, янтарь. layout — уникальные индексы блоков в порядке показа (счётчик, прогресс, график, время). Панель читает из GGAPI.storage число panelTotal, строку panelRecent до восьми целых значений через запятую и panelTime в миллисекундах Unix. Метаданные определяют оформление. Обработчик регистрируется самим JS.
+
 Status: #281 CI green; user confirms nine device checklist items, including runtime discovery, local documents, restart persistence, chat button, selected news text analysis and existing AI Commander. New GoldAPI.ai real provider request and other unlisted checks remain unconfirmed. Injected as the GoldAPI argument alongside unchanged GGAPI/GG in each disposable plugin execution. Methods not documented here are not implemented. Underlying GGAPI access does not require the new GoldAPI grants. No auto-send, raw SQLite, arbitrary file paths, or Telegram session access.
 
 ## Runtime

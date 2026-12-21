@@ -1,5 +1,15 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 21.12.2026 · #441 · Gold Studio 3.0 и Gold Automation SDK
+
+[Код bdd9c696e8ca997ea117e99e0ea59dc6331aea10](https://github.com/sviridovski/Telegram-iOS/commit/bdd9c696e8ca997ea117e99e0ea59dc6331aea10) поверх #440 одним коммитом. [#441 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50717084315). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
+
+[#440 SUCCESS за 31 мин 25 с](https://github.com/sviridovski/Telegram-iOS/actions/runs/50703731669), [IPA #440](https://github.com/sviridovski/Telegram-iOS/actions/runs/50703731669/artifacts/17398209173). Mx восстановлен и проверен, пересборка пропущена. Шаги восстановления и сохранения Bazel успешны, точное совпадение ключа не подтверждено. Последняя подтверждённая установка #436. Отдельная приёмка #437–440 открыта.
+
+GoldgramAutomationMonitor после успешной записи вычисляет прирост по ключам сохранённых совпадений, в пределах 200 результатов. GoldgramPluginLifecycle.scan проверяет активность, аккаунт, доступность данных, безопасный режим, права, совместимость локального JS и привязку к UUID правила. Отдельный таймер не добавлен. Доставка использует общие четыре слота, возможны пропуски при занятости или отмене. Привязка удаляется при выключении и замене кода. Удаление или приостановка правила останавливает новые проверки. Переход на другое правило сохраняет счётчик до ручного сброса.
+
+Локально Node и test_plugin_engine.py прошли, включая регистрацию, отказ без storage, последовательность 3/0/2 → 5 и открытие чата. После финальных изменений UI и контракта повторены структурные и ускоренные Node-проверки. Swift-фикстуры генерации, манифеста, привязки и проверки входа добавлены для macOS. Xcode и реальная доставка на iPhone локально не проверены. Архив, SQLite, Ghost, Collector, Live Bridge, CI и ключи кэша не менялись.
+
 ## 21.12.2026 · #440 · Gold Studio 2.0
 
 [Код 0d0b641e2357607513c75d98d286e309745eec21](https://github.com/sviridovski/Telegram-iOS/commit/0d0b641e2357607513c75d98d286e309745eec21) поверх #439 одним коммитом. [#440 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/50703731669). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
