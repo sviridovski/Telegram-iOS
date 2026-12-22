@@ -1,5 +1,13 @@
 # PRIORITY ROADMAP — Goldgram
 
+## 22.12.2026 · #446 · Evolution 1.0, этап 1 · Gold OS и Gold Universe
+
+[Код aaea12de53ce990ad1e5c67acb16772c9498e4be](https://github.com/sviridovski/Telegram-iOS/commit/aaea12de53ce990ad1e5c67acb16772c9498e4be) поверх #445 одним коммитом. [#446 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/50985156030). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
+
+Goldgram → Evolution → Gold OS → Gold Universe. Отдельная плитка после настройки панели. Два начальных стола, до пяти всего, 12 виджетов, поиск и четыре цвета. Лента из выбранных подписок и публичных каналов по @имени, четыре режима, настройки рекомендаций, фильтры, история ссылок и ручной ИИ-разбор. Две статьи в «Справка» → Evolution 1.0, всего 40. Gold Mind и Gold Internet отложены до второго этапа.
+
+Далее проверить CI и приёмку. Этап 2 отдельно по команде пользователя.
+
 ## 22.12.2026 · #445 · Gold Memory, Detective, Radar, Time Machine
 
 [Код 2b66f94d21113aa7987f8b93bc8537568f509f1e](https://github.com/sviridovski/Telegram-iOS/commit/2b66f94d21113aa7987f8b93bc8537568f509f1e) поверх #444 одним коммитом. [#445 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/50947984326). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
