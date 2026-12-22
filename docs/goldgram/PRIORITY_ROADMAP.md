@@ -1,5 +1,13 @@
 # PRIORITY ROADMAP — Goldgram
 
+## 22.12.2026 · #445 · Gold Memory, Detective, Radar, Time Machine
+
+[Код 2b66f94d21113aa7987f8b93bc8537568f509f1e](https://github.com/sviridovski/Telegram-iOS/commit/2b66f94d21113aa7987f8b93bc8537568f509f1e) поверх #444 одним коммитом. [#445 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/50947984326). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
+
+Goldgram → AI Intelligence → Gold Memory, Gold Detective, Gold Radar или Gold Time Machine. Прямые переходы также из «Справка» → «Память, новости и история» (всего 38 статей). Память хранит заметки и ссылки. Детектив показывает ранние находки и похожие тексты в выборке. Радар сравнивает два окна на открытом экране. Машина времени использует сохранённые версии архива.
+
+Далее проверить CI и фактическую работу на устройстве.
+
 ## 21.12.2026 · #444 · Справка Goldgram
 
 [Код 28529667dd73585d6730497c23420aea667e647d](https://github.com/sviridovski/Telegram-iOS/commit/28529667dd73585d6730497c23420aea667e647d) поверх #443 одним коммитом. [#444 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/50810182823). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.

@@ -1,5 +1,17 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 22.12.2026 · #445 · Gold Memory, Detective, Radar, Time Machine
+
+[Код 2b66f94d21113aa7987f8b93bc8537568f509f1e](https://github.com/sviridovski/Telegram-iOS/commit/2b66f94d21113aa7987f8b93bc8537568f509f1e) поверх #444 одним коммитом. [#445 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/50947984326). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
+
+[#444 SUCCESS за 53 мин 28 с](https://github.com/sviridovski/Telegram-iOS/actions/runs/50810182823), [IPA #444](https://github.com/sviridovski/Telegram-iOS/actions/runs/50810182823/artifacts/17446097387). Mx пересобран. Шаги восстановления и сохранения Bazel успешны, точное совпадение ключа не подтверждено. Последняя подтверждённая установка #436. Отдельная приёмка #437–444 открыта.
+
+GoldResearchScreen в GoldgramAuthorSearch.swift. Memory ищет в 1–6 выбранных облачных диалогах, до 3 фраз по 30 сообщений на источник и фразу. До 200 вручную введённых заметок со ссылками, без копирования истории. Локальные файлы memory-notes-v1, memory-scope-v1, radar-scope-v1 в Personal текущего аккаунта с completeFileProtection и исключением каталога из резервного копирования. Заметки удаляются отдельно. Detective проверяет до 6 выбранных и опционально до 6 публичных каналов из Telegram, без автоподписки. До 120 результатов, хронология и оценка сходства слов без доказательства авторства. Для подсказок DeepSeek получает только введённый запрос. Анализ выбранных публикаций через GoldgramIntelligenceScreen с проверкой подписки, доступности и подтверждением. Личные диалоги и архивные версии в модель не отправляются.
+
+Radar берёт до 100 недавних сообщений из каждого из 2–12 каналов. Пары слов, минимум 2 источника, порог 2/3/5 и рост от 2 раз, соседние окна 15/60/180 минут. Ручная проверка или каждые 5 минут только на открытом экране. Из сообщения возможен переход в Detective. Time Machine работает по goldgram_unified_search_v1 и goldgram_personal_revisions_v1 (до 30 записей, оригинал только originalObserved, датированные правки, отметки удаления, слайдер и переходы по событиям). Не обещать точный полный снимок, автоматическую память ИИ по частным чатам или круглосуточное наблюдение.
+
+Локально прошли статические проверки test_personal_metadata.py без блоков swiftc, отдельные проверки навигации центра из test_goldgram_ai.py и контроль исходных хешей. В test_personal_metadata.py добавлены Swift-проверки модели, включая границы окон, несколько источников и неизвестные версии. Нет локального Swift/Xcode, подтверждения работы Telegram, DeepSeek и приёмки iPhone. Хранилище SQLite, механизмы захвата, Ghost, Collector, Live Bridge, SDK и workflow не менялись.
+
 ## 21.12.2026 · #444 · Справка Goldgram
 
 [Код 28529667dd73585d6730497c23420aea667e647d](https://github.com/sviridovski/Telegram-iOS/commit/28529667dd73585d6730497c23420aea667e647d) поверх #443 одним коммитом. [#444 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/50810182823). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.
