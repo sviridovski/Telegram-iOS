@@ -1713,6 +1713,7 @@ fileprivate extension GoldgramHistoryStore {
     // purge, which does not revalidate a cutoff. Keep shared baselines and
     // unknown or mixed-age scopes. Existing projection triggers stay active.
     static func purgeAgedJournal(accountId: Int64, category: Int, cutoff: Int64,
+                                 didCommit: ([[Int64]]) -> Void = { _ in },
                                  canContinue: () -> Bool) throws -> Int {
         guard accountId > 0, ageCategories.contains(category), cutoff > 0,
               canContinue() else { return 0 }
@@ -1762,6 +1763,7 @@ fileprivate extension GoldgramHistoryStore {
             }
             guard canContinue() else { throw StorageError.sqlite(SQLITE_INTERRUPT) }
             try archiveSQL("COMMIT;", db: db, ints: [])
+            didCommit(scopes)
             return scopes.count
         } catch {
             if sqlite3_get_autocommit(db) == 0 { try? archiveSQL("ROLLBACK;", db: db, ints: []) }
@@ -2086,7 +2088,7 @@ public final class GoldgramArchiveReader: NSObject {
             object: NSNumber(value: account),
             userInfo: ["category": category, "scopes": scopes])
         NotificationCenter.default.post(name: Notification.Name("GoldgramArchiveChanged"),
-            object: NSNumber(value: account), userInfo: ["journalPurge": true])
+            object: NSNumber(value: account), userInfo: ["journalPurge": true, "journalScopes": scopes])
     }
 
     @objc(setJournalRetentionForAccount:category:hours:)
@@ -2165,20 +2167,20 @@ public final class GoldgramArchiveReader: NSObject {
             ageNextAttempt[GoldgramHistoryStore.ageRetentionKey(id, category)] = ticket
         }
         GoldgramHistoryStore.storageQueue.async {
-            var changed = false
+            var affected: [[String: Int64]] = []
             var exhausted: [String] = []
             defer {
                 let completedKeys = exhausted
-                let didChange = changed
+                let committed = affected
                 DispatchQueue.main.async {
                     ageInFlight = false
                     let now = ProcessInfo.processInfo.systemUptime
                     for key in completedKeys where ageNextAttempt[key] == ticket {
                         ageNextAttempt[key] = now + GoldgramHistoryStore.ageIdleDelay
                     }
-                    guard didChange, isSelected(id) else { return }
+                    guard !committed.isEmpty, isSelected(id) else { return }
                     NotificationCenter.default.post(name: Notification.Name("GoldgramArchiveChanged"),
-                        object: NSNumber(value: id), userInfo: ["journalPurge": true])
+                        object: NSNumber(value: id), userInfo: ["journalPurge": true, "journalScopes": committed])
                 }
             }
             guard GoldgramHistoryStore.ageMaintenanceAvailable, isSelected(id) else { return }
@@ -2196,8 +2198,11 @@ public final class GoldgramArchiveReader: NSObject {
                     guard allowed() else { return }
                     let cutoff = Int64(Date().timeIntervalSince1970 * 1000) - Int64(hours) * 3_600_000
                     do {
-                        let count = try GoldgramHistoryStore.purgeAgedJournal(accountId: id, category: category, cutoff: cutoff, canContinue: allowed)
-                        if count > 0 { changed = true }
+                        let count = try GoldgramHistoryStore.purgeAgedJournal(accountId: id, category: category, cutoff: cutoff, didCommit: { batch in
+                            for row in batch {
+                                affected.append(["peerKind": row[0], "peerId": row[1], "messageId": row[2]])
+                            }
+                        }, canContinue: allowed)
                         if allowed(), count < GoldgramHistoryStore.ageBatchLimit {
                             exhausted.append(GoldgramHistoryStore.ageRetentionKey(id, category))
                         }

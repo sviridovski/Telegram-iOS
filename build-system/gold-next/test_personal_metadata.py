@@ -686,11 +686,11 @@ assert 'isCurrentAccount(context)' in routes and 'weak help' in routes
 ids = [int(x) for x in re.findall(r'Entry\(\.panel\((\d+)\)', guide)]
 assert sorted(ids) == [0,3,4,5,6,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40]
 deep = re.findall(r'Entry\(\.(\w+),', guide)
-assert sorted(deep) == sorted('discovery author channel compare comments model studio assistant memory detective radar time os universe'.split())
+assert sorted(deep) == sorted('discovery author channel compare comments model studio assistant memory detective radar time os universe mind internet'.split())
 assert all('case .' + key + ':' in routes for key in deep)
 assert 'words.allSatisfy' in guide and 'visibleGroups[indexPath.section].entries[indexPath.row]' in guide
 assert 'open?(entry.target)' in guide and 'UserDefaults' not in guide
-print('Goldgram Help: 26 dashboard targets and 14 direct links PASS')
+print('Goldgram Help: 26 dashboard targets and 16 direct links PASS')
 
 # Gold research policies are the production implementations, compiled without UIKit.
 research = native.split('// BEGIN GOLD_RESEARCH_V1\n',1)[1].split('// END GOLD_RESEARCH_V1',1)[0]
@@ -756,7 +756,7 @@ print("Gold research navigation and privacy guards PASS")
 evo = native.split('// BEGIN GOLD_EVOLUTION_MODEL\n',1)[1].split('// END GOLD_EVOLUTION_MODEL',1)[0]
 desktop = native.split('private final class GoldDeskScreen:',1)[1].split('private final class GoldUniverseOptions:',1)[0]
 universe = native.split('private final class GoldUniverseScreen:',1)[1].split('// BEGIN GOLD_RESEARCH_V1',1)[0]
-for item in ('os','universe'):
+for item in ('os','universe','mind','internet'):
     assert f'Entry(.{item},' in guide and f'case .{item}:' in routes
 assert 'presentEvolutionFromController:open:' in mx_source and 'identifier:42 compact:NO' in mx_source
 for marker in ('beginInteractiveMovementForItem','desk.wide','store.value.desks','store.manager().makeStudio()',
@@ -772,8 +772,34 @@ for marker in ('GoldgramMediaEntry.eligible','GoldgramMediaEntry.autoRemoveAttri
 for marker in ('joinChannel','sendMessage(','URLSession','skipRequestConfirmation','UserDefaults','sqlite3_','Timer('):
     assert marker not in universe, marker
 assert 'main.messages.suffix(1)' in core and 'public var goldgramHistoryCursor' in core
+mind = native.split('private final class GoldMindScreen:',1)[1].split('// BEGIN GOLD_EVOLUTION_MODEL',1)[0]
+for item in ('GoldgramAIQueryLease.acquire', 'GoldgramAIQueryLease.release', 'goldgramAIAllowed(account:',
+             'Rules.webSources(result)', 'webSearch:web', '.completeFileProtection', 'stop()', 'loaded.account == book.account'):
+    assert item in mind, item
+assert 'personalConsent:' not in mind and 'webConsent:' not in mind
+assert 'Архив изменился. Обновите срез.' not in native
+assert store_source.count('"journalScopes":') == 2
+assert purge.index('archiveSQL("COMMIT;"') < purge.index('didCommit(scopes)')
+handler = native.split('private func archiveChanged(_ note:Notification)',1)[1].split('private func cancel()',1)[0]
+for marker in ('self.accountId == account', 'self.snapshotIDs', 'self.invalidated', 'contentOffset'):
+    assert marker in handler
+assert 'self.when =' not in handler and 'self.end =' not in handler
+assert 'self.clear()' not in handler and 'self.cancel()' not in handler
+evo += native.split('// BEGIN GOLD_SNAPSHOT_POLICY',1)[1].split('// END GOLD_SNAPSHOT_POLICY',1)[0]
+evo += native.split('// BEGIN GOLD_MIND_POLICY',1)[1].split('// END GOLD_MIND_POLICY',1)[0]
 evo_checks = r'''
 private func checkEvolution() throws {
+    let ids = (1...30).map { "channel/\($0)" }
+    precondition(GoldSnapshotPolicy.affected(ids,removed:["other/5"],account:1,owner:1).isEmpty)
+    precondition(GoldSnapshotPolicy.affected(ids,removed:["channel/5"],account:2,owner:1).isEmpty)
+    let affected = GoldSnapshotPolicy.affected(ids,removed:["channel/5","channel/30"],account:1,owner:1)
+    precondition(affected == [4,29])
+    var kept = ids
+    for i in affected.reversed() { kept.remove(at:i) }
+    precondition(kept.count == 28 && kept[4] == "channel/6" && kept.last == "channel/29")
+    precondition(GoldMindPolicy.intent("Проверь новость") == "Gold Detective")
+    precondition(GoldMindPolicy.intent("Найди каналы") == "Подбор каналов")
+    precondition(GoldMindPolicy.instruction(source:1,period:2,date:Date()).contains("site:github.com"))
     typealias E = GoldEvolution
     var state = E.Settings(account:123)
     precondition(state.valid && state.desks.count == 2)
