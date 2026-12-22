@@ -1,5 +1,15 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 22.12.2026 · #447 · Evolution 1.0, этап 2 · Gold Mind, Gold Internet и Gold Time Machine
+
+[Код 9ecb1d0734549942ee245f8184db7a4f0791be8a](https://github.com/sviridovski/Telegram-iOS/commit/9ecb1d0734549942ee245f8184db7a4f0791be8a) поверх #446 одним коммитом. [#447 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51144346952). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
+
+[#446 SUCCESS за 4 ч 38 мин 58 с](https://github.com/sviridovski/Telegram-iOS/actions/runs/50985156030), [IPA #446](https://github.com/sviridovski/Telegram-iOS/actions/runs/50985156030/artifacts/17536547399). До старта задания 3 ч 26 мин 03 с, выполнение 1 ч 12 мин 54 с. Mx собран заново. Шаги восстановления и сохранения Bazel успешны, совпадение ключа не подтверждено. Последняя явно подтверждённая установка #436. Версия на записи не указана.
+
+GoldMindScreen использует GoldgramPersonalChatRules и GoldgramPluginNetwork с подтверждением, проверкой лимита используемого профиля и отменой в фоне. Предпочтителен .native-search, иначе основной профиль. Защищённый файл mind-v1.json на аккаунт до 4 МиБ. Веб-запрос создаёт пустой Thread без заметок и прежних пар. GoldgramArchiveChanged после COMMIT передаёт journalScopes для обеих очисток. GoldResearchScreen сверяет аккаунт и полные ID, исключает очищенные строки из текущей и загружаемой выборки, сохраняет дату и позицию в пределах списка. Без изменения SQL удаления, сроков и схемы.
+
+Приёмка #447. Восстановить срез до 30 сообщений и листать при автоочистке других чатов — без сброса времени и списка. При фактической очистке должна исчезнуть только затронутая запись. Проверить ввод, отмену, смену проекта, возврат к сохранённому диалогу, проверку контекста перед отправкой, отчёт с источниками либо предупреждением и оба перехода из справки. Не удалять архив ради теста.
+
 ## 22.12.2026 · #446 · Evolution 1.0, этап 1 · Gold OS и Gold Universe
 
 [Код aaea12de53ce990ad1e5c67acb16772c9498e4be](https://github.com/sviridovski/Telegram-iOS/commit/aaea12de53ce990ad1e5c67acb16772c9498e4be) поверх #445 одним коммитом. [#446 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/50985156030). Ожидаются результат CI, время, кэш, IPA и проверка на устройстве.

@@ -1,5 +1,9 @@
 # PROJECT_CONTEXT — архитектура и инварианты Goldgram
 
+## 22.12.2026 · #447 · Evolution 1.0, этап 2 · Gold Mind, Gold Internet и Gold Time Machine
+
+GoldMindScreen использует GoldgramPersonalChatRules и GoldgramPluginNetwork с подтверждением, проверкой лимита используемого профиля и отменой в фоне. Предпочтителен .native-search, иначе основной профиль. Защищённый файл mind-v1.json на аккаунт до 4 МиБ. Веб-запрос создаёт пустой Thread без заметок и прежних пар. GoldgramArchiveChanged после COMMIT передаёт journalScopes для обеих очисток. GoldResearchScreen сверяет аккаунт и полные ID, исключает очищенные строки из текущей и загружаемой выборки, сохраняет дату и позицию в пределах списка. Без изменения SQL удаления, сроков и схемы.
+
 ## 22.12.2026 · #446 · Evolution 1.0, этап 1 · Gold OS и Gold Universe
 
 Плитка Mx 42 и GoldgramAuthorSearchBridge открывают GoldDeskScreen. Архив передаёт ранее проверенные счётчики, Radar отдаёт снимок последней проверки текущего сеанса, без опроса. Расходы — верхняя оценка учтённых запросов .native-search за месяц UTC, без получения баланса. Меню плагинов открывает карточки без автозапуска. Настройки evolution-v1.json раздельны по аккаунтам, с completeFileProtection и исключением каталога из резервного копирования.
