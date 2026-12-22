@@ -2589,6 +2589,9 @@ print('Goldgram EN-02: bounded Objective-C runtime class snapshot')
 patch_260('  self.goldgramDashboardHeader = header;', r'''  [stack insertArrangedSubview:[self goldgramDashboardLink:
       russian ? @"Справка" : @"Help · Справка"
       symbol:@"book" identifier:41] atIndex:0];
+  [stack insertArrangedSubview:[self goldgramDashboardTile:@"Evolution"
+      subtitle:@"Gold OS · Gold Universe" symbol:@"square.grid.2x2"
+      tint:UIColor.systemGreenColor identifier:42 compact:NO] atIndex:2];
   self.goldgramDashboardHeader = header;''', 'help entry')
 
 # Use the same destinations from the dashboard and from the help stack.
@@ -2603,12 +2606,12 @@ shared = '+ (void)goldgramOpenSection:(NSInteger)identifier from:(UIViewControll
 patch_260(original, shared + r'''
 
 - (void)goldgramDashboardTap:(UIButton *)button {
-  if (button.tag != 41) {
+  if (button.tag != 41 && button.tag != 42) {
     [Mx goldgramOpenSection:button.tag from:self];
     return;
   }
   Class bridge = NSClassFromString(@"GoldgramAuthorSearchBridge");
-  SEL action = NSSelectorFromString(@"presentHelpFromController:open:");
+  SEL action = NSSelectorFromString(button.tag == 42 ? @"presentEvolutionFromController:open:" : @"presentHelpFromController:open:");
   if ([bridge respondsToSelector:action]) {
     typedef void (^OpenSection)(UIViewController *, NSInteger);
     typedef void (*ShowHelp)(id, SEL, UIViewController *, OpenSection);
@@ -2618,4 +2621,14 @@ patch_260(original, shared + r'''
         });
   }
 }''', 'help shared navigation')
+mx_ui_path.write_text(mx_ui_source)
+
+# Forward only the already verified account totals. Evolution never opens SQLite.
+patch_260('    long long e = MAX(0LL, edited.longLongValue);', r'''    Class evolution = NSClassFromString(@"GoldgramAuthorSearchBridge");
+    SEL signal = NSSelectorFromString(@"evolutionTotals:edited:deleted:");
+    if ([evolution respondsToSelector:signal]) {
+      typedef void (*Totals)(id, SEL, NSNumber *, NSNumber *, NSNumber *);
+      ((Totals)[evolution methodForSelector:signal])(evolution, signal, account, edited, deleted);
+    }
+    long long e = MAX(0LL, edited.longLongValue);''', 'Evolution archive metrics')
 mx_ui_path.write_text(mx_ui_source)

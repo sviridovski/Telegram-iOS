@@ -2506,6 +2506,15 @@ final class GoldgramPluginManager: UITableViewController, UIDocumentPickerDelega
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: "AI Студия", style: .plain, target: self, action: #selector(openStudio))
         navigationItem.rightBarButtonItem?.tintColor = GoldgramThemeEngine.color(forRole: "metric") ?? .systemBlue
     }
+    func evolutionPlugins() -> [(UUID,String)]? {
+        guard store.isCurrent(), store.failure == nil else { return nil }
+        return store.state.plugins.map { ($0.id,$0.manifest.name) }
+    }
+    func evolutionDetail(_ id: UUID) -> UIViewController? {
+        store.refresh()
+        guard store.isCurrent(),store.failure == nil,store.record(id) != nil else { return nil }
+        return GoldgramPluginDetail(store:store,id:id,account:aiAccount)
+    }
     func makeStudio() -> UIViewController? {
         store.refresh()
         guard store.isCurrent(), store.failure == nil else { return nil }

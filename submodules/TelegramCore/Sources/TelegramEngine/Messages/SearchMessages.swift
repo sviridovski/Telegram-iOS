@@ -75,6 +75,15 @@ public struct SearchMessagesResult: Equatable {
 }
 
 public struct SearchMessagesState: Equatable {
+    // Single-peer history only. getHistory needs the oldest message's index,
+    // not every rendered post from every previously displayed page.
+    public var goldgramHistoryCursor: SearchMessagesState {
+        let tail = SearchMessagesPeerState(messages: Array(main.messages.suffix(1)),
+            readStates: [:], threadInfo: [:], totalCount: main.totalCount,
+            completed: main.completed, nextRate: main.nextRate)
+        return SearchMessagesState(main: tail, additional: nil)
+    }
+
     fileprivate let main: SearchMessagesPeerState
     fileprivate let additional: SearchMessagesPeerState?
 }

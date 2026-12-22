@@ -686,11 +686,11 @@ assert 'isCurrentAccount(context)' in routes and 'weak help' in routes
 ids = [int(x) for x in re.findall(r'Entry\(\.panel\((\d+)\)', guide)]
 assert sorted(ids) == [0,3,4,5,6,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40]
 deep = re.findall(r'Entry\(\.(\w+),', guide)
-assert sorted(deep) == sorted('discovery author channel compare comments model studio assistant memory detective radar time'.split())
+assert sorted(deep) == sorted('discovery author channel compare comments model studio assistant memory detective radar time os universe'.split())
 assert all('case .' + key + ':' in routes for key in deep)
 assert 'words.allSatisfy' in guide and 'visibleGroups[indexPath.section].entries[indexPath.row]' in guide
 assert 'open?(entry.target)' in guide and 'UserDefaults' not in guide
-print('Goldgram Help: 26 dashboard targets and 12 direct links PASS')
+print('Goldgram Help: 26 dashboard targets and 14 direct links PASS')
 
 # Gold research policies are the production implementations, compiled without UIKit.
 research = native.split('// BEGIN GOLD_RESEARCH_V1\n',1)[1].split('// END GOLD_RESEARCH_V1',1)[0]
@@ -751,3 +751,66 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["swiftc", str(source), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 print("Gold research navigation and privacy guards PASS")
+
+# Evolution: check the shipped routes and compile the actual Foundation model.
+evo = native.split('// BEGIN GOLD_EVOLUTION_MODEL\n',1)[1].split('// END GOLD_EVOLUTION_MODEL',1)[0]
+desktop = native.split('private final class GoldDeskScreen:',1)[1].split('private final class GoldUniverseOptions:',1)[0]
+universe = native.split('private final class GoldUniverseScreen:',1)[1].split('// BEGIN GOLD_RESEARCH_V1',1)[0]
+for item in ('os','universe'):
+    assert f'Entry(.{item},' in guide and f'case .{item}:' in routes
+assert 'presentEvolutionFromController:open:' in mx_source and 'identifier:42 compact:NO' in mx_source
+for marker in ('beginInteractiveMovementForItem','desk.wide','store.value.desks','store.manager().makeStudio()',
+               'GoldgramFinanceLedger.totals','GoldgramAutomationStore.read','GoldUniverseScreen(store:store)'):
+    assert marker in desktop, marker
+for marker in ('GoldgramMediaEntry.eligible','GoldgramMediaEntry.autoRemoveAttributes','pluginPersonalSelection',
+               'GoldgramIntelligenceEntry.rejection','.Spoiler','GoldDiscoveryPolicy.promo',
+               'goldgramHistoryCursor','GoldgramIntelligenceScreen(context:', 'goldgramAIAllowed(account:',
+               'self.serial == key','UIApplication.didEnterBackgroundNotification','GoldgramPublicAuthorScreen.openPublic',
+               'ProcessInfo.processInfo.isLowPowerModeEnabled','ViewCountMessageAttribute','peer.id == id',
+               'owner.seen.insert','done.insert','self.aiKey == key','UIApplication.didReceiveMemoryWarningNotification'):
+    assert marker in universe, marker
+for marker in ('joinChannel','sendMessage(','URLSession','skipRequestConfirmation','UserDefaults','sqlite3_','Timer('):
+    assert marker not in universe, marker
+assert 'main.messages.suffix(1)' in core and 'public var goldgramHistoryCursor' in core
+evo_checks = r'''
+private func checkEvolution() throws {
+    typealias E = GoldEvolution
+    var state = E.Settings(account:123)
+    precondition(state.valid && state.desks.count == 2)
+    state.desks[0].tiles.reverse()
+    state.desks[0].wide.insert(.plugins)
+    state.page = 1
+    state.interests = ["космос"]
+    let encoded = try JSONEncoder().encode(state)
+    let restored = try JSONDecoder().decode(E.Settings.self,from:encoded)
+    precondition(restored.page == 1 && restored.desks[0].wide.contains(.plugins) && restored.interests == ["космос"])
+    state.desks[0].tiles.append(.plugins)
+    precondition(!state.valid)
+    state = restored
+    for i in 1...300 {
+        state.visit(.init(channel:5,message:Int32(i),date:Double(i)))
+        state.vote("p\(i)",words:["космос","\(i)"],positive:false)
+    }
+    precondition(state.valid && state.visits.count == 240 && state.hidden.count == 240 && state.feedback.count <= 256)
+    state.visit(.init(channel:5,message:299,date:999))
+    precondition(state.visits.count == 240 && state.visits.first?.key == "5/299")
+    state.history = false
+    state.visit(.init(channel:6,message:299,date:1000))
+    precondition(state.visits.first?.key == "5/299")
+    func score(_ mode:Int,_ time:Int32,_ views:Int?,_ interest:Int,_ repeats:Int) -> Double {
+        E.rank(mode:mode,date:time,views:views,interest:interest,preference:0,seen:false,repeats:repeats)
+    }
+    precondition(score(0,100,1,1,0) > score(0,200,100,0,0))
+    precondition(score(1,100,120,0,0) > score(1,200,nil,1,0))
+    precondition(score(2,200,0,0,0) > score(2,100,100,1,0))
+    precondition(score(3,100,0,0,10) > score(3,200,100,1,100))
+}
+try checkEvolution()
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp) / 'main.swift'
+    binary = Path(tmp) / 'evolution'
+    source.write_text("import Foundation\n" + evo + evo_checks)
+    subprocess.run(["swiftc", str(source), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+print("Goldgram Evolution source guards PASS")

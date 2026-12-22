@@ -349,6 +349,1065 @@ private final class GoldgramLayoutScreen: UITableViewController {
     }
 }
 
+// BEGIN GOLD_EVOLUTION_MODEL
+private enum GoldEvolution {
+    enum Widget: String, Codable, CaseIterable {
+        case universe, radar, edits, deletions, automation, plugins, costs, studio, memory, detective, time, discovery
+        var info: (String,String) {
+            switch self {
+            case .universe: return ("Gold Universe","globe")
+            case .radar: return ("Gold Radar","waveform.path.ecg")
+            case .edits: return ("Изменённые","pencil")
+            case .deletions: return ("Удалённые","trash")
+            case .automation: return ("Автоматизация","bolt")
+            case .plugins: return ("Плагины","puzzlepiece.extension")
+            case .costs: return ("DeepSeek","chart.bar")
+            case .studio: return ("AI Студия","hammer")
+            case .memory: return ("Gold Memory","brain")
+            case .detective: return ("Gold Detective","magnifyingglass")
+            case .time: return ("Машина времени","clock.arrow.circlepath")
+            case .discovery: return ("Подбор каналов","sparkles")
+            }
+        }
+    }
+    struct Desk: Codable {
+        var title: String
+        var tiles: [Widget]
+        var wide: Set<Widget>
+    }
+    struct Channel: Codable, Equatable {
+        let id: Int64
+        let title: String
+        let username: String?
+    }
+    struct Visit: Codable {
+        let channel: Int64
+        let message: Int32
+        let date: Double
+        var key: String { "\(channel)/\(message)" }
+    }
+    struct Settings: Codable {
+        let account: Int64
+        var desks = [
+            Desk(title:"Обзор",tiles:[.universe,.edits,.deletions,.radar,.automation,.plugins,.costs],wide:[.universe,.radar,.costs]),
+            Desk(title:"Студия",tiles:[.studio,.plugins,.automation,.memory,.detective,.time,.discovery],wide:[.studio])
+        ]
+        var page = 0
+        var accent = 0
+        var channels: [Channel] = []
+        var interests: [String] = []
+        var russian = true
+        var clean = true
+        var unique = true
+        var economy = false
+        var mode = 0
+        var feedback: [String:Int] = [:]
+        var hidden: [String] = []
+        var visits: [Visit] = []
+        var history = true
+        var valid: Bool {
+            (1...5).contains(desks.count) && desks.indices.contains(page) && (0...3).contains(accent) &&
+            desks.allSatisfy { !$0.tiles.isEmpty && Set($0.tiles).count == $0.tiles.count && $0.title.count <= 18 } &&
+            (0...3).contains(mode) && channels.count <= 12 && channels.allSatisfy { $0.id > 0 } &&
+            Set(channels.map { $0.id }).count == channels.count && interests.count <= 16 &&
+            visits.count <= 240 && hidden.count <= 240 && feedback.count <= 256
+        }
+        mutating func visit(_ item: Visit) {
+            guard history else { return }
+            visits.removeAll { $0.key == item.key }
+            visits.insert(item,at:0)
+            visits = Array(visits.prefix(240))
+        }
+        mutating func vote(_ key: String,words: [String],positive: Bool) {
+            if !positive { hidden = Array(([key] + hidden.filter { $0 != key }).prefix(240)) }
+            for word in words.prefix(12) {
+                let score = (feedback[word] ?? 0) + (positive ? 2 : -2)
+                if score == 0 { feedback.removeValue(forKey:word) }
+                else { feedback[word] = min(8,max(-8,score)) }
+            }
+            if feedback.count > 256 {
+                for key in feedback.keys.sorted(by:{ abs(feedback[$0] ?? 0) < abs(feedback[$1] ?? 0) }).prefix(feedback.count-256) {
+                    feedback.removeValue(forKey:key)
+                }
+            }
+        }
+    }
+    static func rank(mode: Int, date: Int32, views: Int?, interest: Int, preference: Int, seen: Bool, repeats: Int) -> Double {
+        let freshness = Double(date) / 3600
+        switch mode {
+        case 1: return Double(views ?? -1)
+        case 2: return freshness
+        case 3: return -Double(repeats) - (seen ? 100 : 0)
+        default: return freshness + Double(interest * 36 + min(72,max(-72,preference * 4)) - (seen ? 48 : 0))
+        }
+    }
+}
+// END GOLD_EVOLUTION_MODEL
+
+private final class GoldEvolutionStore {
+    let context: AccountContext
+    let account: Int64
+    var value: GoldEvolution.Settings
+    private var writable = true
+    var current: Bool { GoldgramAuthorSearchBridge.isCurrentAccount(context) && UIApplication.shared.isProtectedDataAvailable }
+    var color: UIColor { [UIColor(red:0.65,green:0.95,blue:0.69,alpha:1),UIColor.systemTeal,UIColor.systemYellow,UIColor.systemPink][value.accent] }
+    private func url() throws -> URL {
+        try GoldgramPersonalStore.url(account:account).deletingLastPathComponent().appendingPathComponent("evolution-v1.json")
+    }
+    init(context:AccountContext) {
+        self.context = context
+        account = context.account.peerId.id._internalGetInt64Value()
+        value = GoldEvolution.Settings(account:account)
+        do {
+            let path = try url()
+            guard FileManager.default.fileExists(atPath:path.path) else { return }
+            let bytes = try Data(contentsOf:path)
+            guard bytes.count <= 512*1024 else { throw CocoaError(.fileReadCorruptFile) }
+            let state = try JSONDecoder().decode(GoldEvolution.Settings.self,from:bytes)
+            guard state.account == account,state.valid else { throw CocoaError(.fileReadCorruptFile) }
+            value = state
+        } catch { writable = false }
+    }
+    var warning: String? { writable ? nil : "Не удалось прочитать настройки. Изменения действуют до выхода из Evolution." }
+    @discardableResult func save() -> Bool {
+        guard current,writable,value.valid else { return false }
+        do {
+            let path = try url()
+            var directory = path.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+            var options = URLResourceValues()
+            options.isExcludedFromBackup = true
+            try directory.setResourceValues(options)
+            let data = try JSONEncoder().encode(value)
+            guard data.count <= 512*1024 else { return false }
+            try data.write(to:path,options:[.atomic,.completeFileProtection])
+            return true
+        } catch { return false }
+    }
+    // Latest foreground snapshots only. No dashboard polling or independent archive access.
+    static var counts: (account:Int64,edited:String,deleted:String)?
+    static var radar: (account:Int64,time:Date,count:Int,topic:String)?
+    static let changed = Notification.Name("GoldEvolutionMetricsChanged")
+    func manager() -> GoldgramPluginManager {
+        GoldgramPluginManager(account:String(account),isCurrent:{ [weak context = context] in
+            guard let context else { return false }
+            return GoldgramAuthorSearchBridge.isCurrentAccount(context)
+        })
+    }
+}
+
+private final class GoldDeskTile: UICollectionViewCell {
+    private let icon = UIImageView()
+    private let name = UILabel()
+    private let value = UILabel()
+    private let hint = UILabel()
+    override init(frame:CGRect) {
+        super.init(frame:frame)
+        contentView.backgroundColor = UIColor(white:0.065,alpha:1)
+        contentView.layer.cornerRadius = 21
+        contentView.layer.cornerCurve = .continuous
+        contentView.layer.borderWidth = 0.6
+        icon.contentMode = .left
+        icon.heightAnchor.constraint(equalToConstant:24).isActive = true
+        name.font = .preferredFont(forTextStyle:.headline)
+        value.font = .monospacedDigitSystemFont(ofSize:23,weight:.semibold)
+        hint.font = .preferredFont(forTextStyle:.footnote)
+        for label in [name,value,hint] {
+            label.adjustsFontForContentSizeCategory = true
+            label.numberOfLines = 2
+            label.textColor = .white
+        }
+        let stack = UIStackView(arrangedSubviews:[icon,name,value,hint])
+        stack.axis = .vertical
+        stack.spacing = 5
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo:contentView.topAnchor,constant:15),
+            stack.leadingAnchor.constraint(equalTo:contentView.leadingAnchor,constant:15),
+            stack.trailingAnchor.constraint(equalTo:contentView.trailingAnchor,constant:-15),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo:contentView.bottomAnchor,constant:-12)
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+    required init?(coder:NSCoder) { nil }
+    func configure(_ item:GoldEvolution.Widget,_ metric:String,_ note:String,_ color:UIColor,_ editing:Bool) {
+        let prominent = item == .universe
+        icon.image = UIImage(systemName:editing ? "arrow.up.arrow.down" : item.info.1)
+        icon.tintColor = color
+        name.text = item.info.0
+        value.textColor = UIColor(red:0.65,green:0.95,blue:0.69,alpha:1)
+        value.text = metric
+        value.isHidden = metric.isEmpty
+        hint.text = editing ? "Размер и порядок" : note
+        contentView.layer.borderColor = color.withAlphaComponent(editing || prominent ? 0.65 : 0.13).cgColor
+        contentView.backgroundColor = prominent ? color.withAlphaComponent(0.10) : UIColor(white:0.065,alpha:1)
+        accessibilityLabel = [item.info.0,metric,hint.text ?? ""].joined(separator:". ")
+    }
+}
+
+
+
+private final class GoldDeskScreen: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UISearchBarDelegate {
+    private typealias Tile = GoldEvolution.Widget
+    private let store: GoldEvolutionStore
+    private let open: (UIViewController,Int)->Void
+    private let pages = UISegmentedControl()
+    private let input = UISearchBar()
+    private let grid = UICollectionView(frame:.zero,collectionViewLayout:UICollectionViewFlowLayout())
+    private var editingGrid = false
+    private var movingTile = false
+    private var metrics: [Tile:(String,String)] = [:]
+    private var desk: GoldEvolution.Desk {
+        get { store.value.desks[store.value.page] }
+        set { let i = store.value.page; store.value.desks[i] = newValue }
+    }
+    init(context:AccountContext,open:@escaping (UIViewController,Int)->Void) {
+        self.store = GoldEvolutionStore(context:context)
+        self.open = open
+        super.init(nibName:nil,bundle:nil)
+        title = "Evolution"
+    }
+    required init?(coder:NSCoder) { nil }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        overrideUserInterfaceStyle = .dark
+        view.backgroundColor = .black
+        let bar = UINavigationBarAppearance()
+        bar.configureWithOpaqueBackground()
+        bar.backgroundColor = .black
+        bar.titleTextAttributes = [.foregroundColor:UIColor.white]
+        navigationItem.standardAppearance = bar
+        navigationItem.scrollEdgeAppearance = bar
+        input.placeholder = "Поиск по Telegram и архиву"
+        input.delegate = self
+        input.searchBarStyle = .minimal
+        pages.addTarget(self,action:#selector(pageChanged),for:.valueChanged)
+        grid.dataSource = self
+        grid.delegate = self
+        grid.backgroundColor = .black
+        grid.keyboardDismissMode = .onDrag
+        grid.alwaysBounceVertical = true
+        grid.register(GoldDeskTile.self,forCellWithReuseIdentifier:"widget")
+        grid.addGestureRecognizer(UILongPressGestureRecognizer(target:self,action:#selector(drag(_:))))
+        let stack = UIStackView(arrangedSubviews:[input,pages,grid])
+        stack.axis = .vertical
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo:view.safeAreaLayoutGuide.leadingAnchor,constant:12),
+            stack.trailingAnchor.constraint(equalTo:view.safeAreaLayoutGuide.trailingAnchor,constant:-12),
+            stack.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo:view.safeAreaLayoutGuide.bottomAnchor),
+            input.heightAnchor.constraint(equalToConstant:48)
+        ])
+        NotificationCenter.default.addObserver(self,selector:#selector(readCounts),name:GoldEvolutionStore.changed,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(metricsRefresh),name:UIApplication.didBecomeActiveNotification,object:nil)
+    }
+    override func viewWillAppear(_ animated:Bool) {
+        super.viewWillAppear(animated); metricsRefresh()
+    }
+    override func viewWillTransition(to size:CGSize,with coordinator:UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to:size,with:coordinator)
+        grid.collectionViewLayout.invalidateLayout()
+    }
+    private func persist() {
+        if !store.save() { navigationItem.prompt = "Не удалось сохранить рабочий стол" }
+    }
+    @objc private func readCounts() {
+        guard store.current else { metrics = [:]; grid.reloadData(); return }
+        if let counts = GoldEvolutionStore.counts,counts.account == store.account {
+            metrics[.edits] = (counts.edited,"Редакции")
+            metrics[.deletions] = (counts.deleted,"Архив")
+        }
+        if !grid.hasActiveDrag && !movingTile { grid.reloadData() }
+    }
+    @objc private func metricsRefresh() {
+        guard store.current else { metrics = [:]; grid.reloadData(); return }
+        metrics = [.universe:("\(store.value.channels.count)","Каналы · персональная лента"),
+                   .radar:("","Открыть мониторинг"),.studio:("","Создать плагин"),
+                   .discovery:("","Поиск по теме"),.memory:("","Заметки и факты"),
+                   .detective:("","Проверить новость"),.time:("","Версии публикаций")]
+        if let recent = GoldEvolutionStore.radar,recent.account == store.account {
+            let time = DateFormatter.localizedString(from:recent.time,dateStyle:.short,timeStyle:.short)
+            metrics[.radar] = (String(recent.count),time + " · " + recent.topic)
+        }
+        if desk.tiles.contains(.automation),let path = try? GoldgramAutomationStore.url(account:store.account),
+           let rules = try? GoldgramAutomationStore.read(path,account:store.account) {
+            metrics[.automation] = (String(rules.monitored.count),"Правил · совпадений \(rules.found.count)")
+        }
+        if desk.tiles.contains(.plugins),let count = store.manager().evolutionPlugins()?.count {
+            metrics[.plugins] = (String(count),"Установлено")
+        }
+        if desk.tiles.contains(.costs) {
+            let ledger = GoldgramAIConfig(account:String(store.account)+".native-search").financeLedger()
+            let totals = GoldgramFinanceLedger.totals(ledger.selected(2))
+            let amount = NSDecimalNumber(decimal:totals.high).doubleValue
+            let price = totals.priced == 0 ? "—" : String(format:"$%.4f",amount)
+            metrics[.costs] = (price,"AI-поиск · оценка за месяц UTC · учтено \(totals.priced) из \(totals.requests)")
+        }
+        readCounts()
+        update()
+    }
+    private func update() {
+        view.tintColor = store.color
+        pages.removeAllSegments()
+        for (i,d) in store.value.desks.enumerated() { pages.insertSegment(withTitle:d.title,at:i,animated:false) }
+        pages.selectedSegmentIndex = store.value.page
+        pages.selectedSegmentTintColor = store.color
+        pages.setTitleTextAttributes([.foregroundColor:UIColor.black],for:.selected)
+        navigationItem.prompt = store.warning ?? (editingGrid ? "Перетащите виджет или нажмите на него" : nil)
+        let edit = UIBarButtonItem(barButtonSystemItem:editingGrid ? .done : .edit,target:self,action:#selector(toggleEdit))
+        let settings = UIBarButtonItem(image:UIImage(systemName:"slider.horizontal.3"),style:.plain,target:self,action:#selector(settingsMenu))
+        settings.accessibilityLabel = "Настроить Gold OS"
+        navigationItem.rightBarButtonItems = [edit,settings]
+        grid.collectionViewLayout.invalidateLayout()
+        grid.reloadData()
+    }
+    @objc private func toggleEdit() { editingGrid.toggle(); input.resignFirstResponder(); update() }
+    @objc private func pageChanged() {
+        guard store.current,store.value.desks.indices.contains(pages.selectedSegmentIndex) else { return }
+        store.value.page = pages.selectedSegmentIndex
+        metricsRefresh(); persist(); grid.setContentOffset(.zero,animated:false)
+    }
+    func searchBarSearchButtonClicked(_ searchBar:UISearchBar) {
+        let term = String((input.text ?? "").trimmingCharacters(in:.whitespacesAndNewlines).prefix(180))
+        guard store.current,!term.isEmpty else { return }
+        input.resignFirstResponder()
+        let screen = GoldgramUnifiedSearchScreen(context:store.context,chatId:nil)
+        screen.evolutionQuery = term
+        navigationController?.pushViewController(screen,animated:true)
+    }
+    private func menu(_ title:String,_ options:[(String,()->Void)]) {
+        let sheet = UIAlertController(title:title,message:nil,preferredStyle:.actionSheet)
+        sheet.popoverPresentationController?.sourceView = view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x:view.bounds.midX,y:view.safeAreaInsets.top,width:1,height:1)
+        for option in options {
+            sheet.addAction(UIAlertAction(title:option.0,style:.default) { [weak self] _ in
+                guard let self, self.store.current else { return }
+                if let presented = self.presentedViewController as? UIAlertController {
+                    presented.dismiss(animated:true,completion:option.1)
+                } else { option.1() }
+            })
+        }
+        sheet.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        present(sheet,animated:true)
+    }
+    @objc private func settingsMenu() {
+        var items: [(String,()->Void)] = []
+        if store.value.desks.count < 5 { items.append(("Новый стол",{ self.nameDesk(true) })) }
+        items.append(("Переименовать",{ self.nameDesk(false) }))
+        if store.value.desks.count > 1 { items.append(("Удалить этот стол…",{ self.confirmRemoval() })) }
+        items.append(("Цвет акцента",{ self.menu("Цвет акцента",["Мята","Бирюза","Янтарь","Розовый"].enumerated().map { i,name in
+            (name,{ self.store.value.accent = i; self.update(); self.persist() })
+        }) }))
+        for tile in Tile.allCases where !desk.tiles.contains(tile) {
+            items.append(("Добавить · " + tile.info.0,{ self.desk.tiles.append(tile); self.metricsRefresh(); self.persist() }))
+        }
+        menu("Gold OS · " + desk.title,items)
+    }
+    private func nameDesk(_ new:Bool) {
+        let alert = UIAlertController(title:new ? "Новый стол" : "Название стола",message:"До 18 знаков",preferredStyle:.alert)
+        alert.addTextField { $0.text = new ? "" : self.desk.title }
+        alert.addAction(UIAlertAction(title:"Сохранить",style:.default) { [weak self,weak alert] _ in
+            guard let self,self.store.current,let text = alert?.textFields?.first?.text?.trimmingCharacters(in:.whitespacesAndNewlines),!text.isEmpty else { return }
+            let name = String(text.prefix(18))
+            if new {
+                self.store.value.desks.append(.init(title:name,tiles:[.universe],wide:[.universe]))
+                let last = self.store.value.desks.count - 1
+                self.store.value.page = last
+            } else { self.desk.title = name }
+            self.metricsRefresh(); self.persist()
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        present(alert,animated:true)
+    }
+    private func confirmRemoval() {
+        let alert = UIAlertController(title:"Удалить «" + desk.title + "»?",message:"Будет удалена только раскладка этого стола.",preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Удалить",style:.destructive) { [weak self] _ in
+            guard let self,self.store.current,self.store.value.desks.count > 1 else { return }
+            let index = self.store.value.page
+            self.store.value.desks.remove(at:index)
+            self.store.value.page = 0; self.metricsRefresh(); self.persist()
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        present(alert,animated:true)
+    }
+    func collectionView(_ collectionView:UICollectionView,numberOfItemsInSection section:Int) -> Int { store.current ? desk.tiles.count : 0 }
+    func collectionView(_ collectionView:UICollectionView,layout collectionViewLayout:UICollectionViewLayout,sizeForItemAt path:IndexPath) -> CGSize {
+        let width = max(1,collectionView.bounds.width)
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let wide = large || width < 325 || desk.wide.contains(desk.tiles[path.item])
+        return CGSize(width:wide ? width : floor((width-10)/2),height:large ? 250 : 164)
+    }
+    func collectionView(_ collectionView:UICollectionView,cellForItemAt path:IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier:"widget",for:path) as! GoldDeskTile
+        let tile = desk.tiles[path.item]
+        let (metric,note) = metrics[tile] ?? ("—","Открыть")
+        cell.configure(tile,metric,note,store.color,editingGrid)
+        return cell
+    }
+    @objc private func drag(_ gesture:UILongPressGestureRecognizer) {
+        guard store.current else { return }
+        let point = gesture.location(in:grid)
+        switch gesture.state {
+        case .began:
+            if let path = grid.indexPathForItem(at:point) { movingTile = grid.beginInteractiveMovementForItem(at:path) }
+        case .changed: if movingTile { grid.updateInteractiveMovementTargetPosition(point) }
+        case .ended: if movingTile { grid.endInteractiveMovement(); movingTile = false }
+        default: if movingTile { grid.cancelInteractiveMovement(); movingTile = false }
+        }
+    }
+    func collectionView(_ collectionView:UICollectionView,moveItemAt from:IndexPath,to destination:IndexPath) {
+        guard store.current,desk.tiles.indices.contains(from.item),desk.tiles.indices.contains(destination.item) else { return }
+        let item = desk.tiles.remove(at:from.item)
+        desk.tiles.insert(item,at:destination.item); persist()
+    }
+    func collectionView(_ collectionView:UICollectionView,didSelectItemAt path:IndexPath) {
+        guard store.current,desk.tiles.indices.contains(path.item) else { return }
+        input.resignFirstResponder()
+        let tile = desk.tiles[path.item]
+        if editingGrid {
+            let wide = desk.wide.contains(tile)
+            var actions: [(String,()->Void)] = [(wide ? "Половина ширины" : "Во всю ширину",{
+                if wide { self.desk.wide.remove(tile) } else { self.desk.wide.insert(tile) }
+                self.update(); self.persist()
+            })]
+            if path.item > 0 { actions.append(("Переместить в начало",{
+                self.desk.tiles.remove(at:path.item); self.desk.tiles.insert(tile,at:0); self.update(); self.persist()
+            })) }
+            if desk.tiles.count > 1 { actions.append(("Скрыть",{ self.desk.tiles.remove(at:path.item); self.update(); self.persist() })) }
+            menu(tile.info.0,actions); return
+        }
+        let context = store.context
+        let screen: UIViewController
+        switch tile {
+        case .universe: screen = GoldUniverseScreen(store:store)
+        case .edits: open(self,20); return
+        case .deletions: open(self,24); return
+        case .automation: open(self,40); return
+        case .plugins:
+            let manager = store.manager()
+            var actions: [(String,()->Void)] = [("Управление плагинами",{ self.open(self,34) })]
+            for (id,name) in manager.evolutionPlugins() ?? [] {
+                actions.append((name,{
+                    if let detail = manager.evolutionDetail(id) { self.navigationController?.pushViewController(detail,animated:true) }
+                }))
+            }
+            menu("Плагины",actions); return
+        case .studio:
+            guard let studio = store.manager().makeStudio() else { GoldgramPersonalUI.error(self,"Студия недоступна."); return }
+            screen = studio
+        case .costs:
+            let filters = GoldgramAIQueryFilters(term:"",source:0,event:0,media:0,period:3,oldest:false)
+            screen = GoldgramAIQueryScreen(context:context,filters:filters,settingsOnly:true) { _ in }
+        case .radar: screen = GoldResearchScreen(context:context,mode:.radar)
+        case .memory: screen = GoldResearchScreen(context:context,mode:.memory)
+        case .detective: screen = GoldResearchScreen(context:context,mode:.detective)
+        case .time: screen = GoldResearchScreen(context:context,mode:.time)
+        case .discovery: screen = GoldChannelFinder(context:context)
+        }
+        navigationController?.pushViewController(screen,animated:true)
+    }
+}
+
+
+
+private final class GoldUniverseOptions: UITableViewController {
+    private let store: GoldEvolutionStore
+    private let work = MetaDisposable()
+    private var generation = 0
+    private var resolving = false
+    init(_ store:GoldEvolutionStore) {
+        self.store = store
+        super.init(style:.insetGrouped)
+        title = "Настроить ленту"
+    }
+    required init?(coder:NSCoder) { nil }
+    deinit { work.dispose() }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        overrideUserInterfaceStyle = .dark
+        tableView.backgroundColor = .black
+        tableView.tintColor = store.color
+    }
+    override func viewWillAppear(_ animated:Bool) { super.viewWillAppear(animated); tableView.reloadData() }
+    override func viewWillDisappear(_ animated:Bool) {
+        super.viewWillDisappear(animated); generation += 1; work.set(nil); resolving = false
+    }
+    private func persist() {
+        if !store.save() { navigationItem.prompt = "Настройки не сохранены" }
+        tableView.reloadData()
+    }
+    override func numberOfSections(in tableView:UITableView) -> Int { store.current ? 3 : 0 }
+    override func tableView(_ tableView:UITableView,numberOfRowsInSection section:Int) -> Int {
+        section == 0 ? 2 + store.value.channels.count : section == 1 ? 5 : 3
+    }
+    override func tableView(_ tableView:UITableView,titleForHeaderInSection section:Int) -> String? {
+        ["Источники · \(store.value.channels.count) из 12","Рекомендации и фильтры","На этом устройстве"][section]
+    }
+    override func tableView(_ tableView:UITableView,titleForFooterInSection section:Int) -> String? {
+        ["Чтобы убрать канал, нажмите на него. Публичный канал можно читать без подписки, если Telegram разрешает доступ.",
+         "«Популярное» учитывает просмотры поста в Telegram. «Необычное» поднимает редкие для этой подборки темы. Фильтры могут ошибаться.",
+         "В истории до 240 ссылок на открытые публикации. Настройки, оценки и ссылки хранятся отдельно для каждого аккаунта."][section]
+    }
+    override func tableView(_ tableView:UITableView,cellForRowAt path:IndexPath) -> UITableViewCell {
+        let c = UITableViewCell(style:.subtitle,reuseIdentifier:nil)
+        c.backgroundColor = UIColor(white:0.065,alpha:1)
+        c.textLabel?.numberOfLines = 0; c.detailTextLabel?.numberOfLines = 0
+        c.textLabel?.textColor = .white; c.detailTextLabel?.textColor = .white
+        c.accessoryType = .disclosureIndicator
+        let v = store.value
+        if path.section == 0 {
+            if path.row < 2 { c.textLabel?.text = path.row == 0 ? "Из моих подписок" : (resolving ? "Проверка канала…" : "Добавить по @имени") }
+            else {
+                let item = v.channels[path.row-2]
+                c.textLabel?.text = item.title
+                c.detailTextLabel?.text = item.username.map { "@"+$0 } ?? "Подписка"
+                c.imageView?.image = UIImage(systemName:"minus.circle"); c.accessoryType = .none
+            }
+        } else if path.section == 1 && path.row == 0 {
+            c.textLabel?.text = "Мои интересы"
+            c.detailTextLabel?.text = v.interests.isEmpty ? "Например, iPhone, космос, Вологда" : v.interests.joined(separator:", ")
+        } else if path.section == 2 && path.row > 0 {
+            c.textLabel?.text = path.row == 1 ? "Очистить историю" : "Сбросить оценки и скрытые посты"
+            c.textLabel?.textColor = .systemPink
+        } else {
+            let i = path.section == 2 ? 4 : path.row-1
+            c.textLabel?.text = ["Только на русском","Скрыть рекламу и спам","Убрать похожие посты","Экономить трафик","Запоминать открытия"][i]
+            c.detailTextLabel?.text = ["Тексты с неопределённым языком скрываются","По рекламным признакам и меткам Telegram","Одна версия похожих текстов","Меньше публикаций, загрузка вручную","Сохраняются ссылки без текста"][i]
+            let active = [v.russian,v.clean,v.unique,v.economy,v.history][i]
+            c.accessoryType = active ? .checkmark : .none
+            c.accessibilityValue = active ? "Включено" : "Выключено"
+        }
+        return c
+    }
+    private func confirm(_ title:String,_ action:@escaping (GoldUniverseOptions)->Void) {
+        let alert = UIAlertController(title:title,message:nil,preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        alert.addAction(UIAlertAction(title:"Подтвердить",style:.destructive) { [weak self] _ in
+            guard let self,self.store.current else { return }
+            action(self); self.persist()
+        })
+        present(alert,animated:true)
+    }
+    override func tableView(_ tableView:UITableView,didSelectRowAt path:IndexPath) {
+        tableView.deselectRow(at:path,animated:true)
+        guard store.current else { return }
+        if path.section == 0 {
+            if path.row >= 2 {
+                let channel = store.value.channels[path.row-2]
+                confirm("Убрать «" + channel.title + "» из ленты?") { owner in
+                    owner.store.value.channels.removeAll { $0.id == channel.id }
+                    owner.store.value.visits.removeAll { $0.channel == channel.id }
+                }
+            } else if store.value.channels.count >= 12 {
+                GoldgramPersonalUI.error(self,"Можно выбрать до 12 каналов.")
+            } else if path.row == 0 {
+                let picker = GoldgramUnifiedDialogPicker(context:store.context,intelligenceOnly:true) { [weak self] peer in
+                    if let self,let peer { self.append(peer,username:nil) }
+                }
+                navigationController?.pushViewController(picker,animated:true)
+            } else if !resolving { input(publicChannel:true) }
+            return
+        }
+        if path.section == 1 {
+            switch path.row {
+            case 0: input(publicChannel:false); return
+            case 1: store.value.russian.toggle()
+            case 2: store.value.clean.toggle()
+            case 3: store.value.unique.toggle()
+            default: store.value.economy.toggle()
+            }
+        } else {
+            if path.row == 1 { confirm("Очистить историю Universe?") { $0.store.value.visits = [] }; return }
+            if path.row == 2 { confirm("Сбросить оценки и вернуть скрытые посты?") { $0.store.value.feedback = [:]; $0.store.value.hidden = [] }; return }
+            store.value.history.toggle()
+        }
+        persist()
+    }
+    private func input(publicChannel:Bool) {
+        let alert = UIAlertController(title:publicChannel ? "Публичный канал" : "До 16 тем через запятую",message:nil,preferredStyle:.alert)
+        alert.addTextField { field in
+            field.placeholder = publicChannel ? "@channel" : "Технологии, авто"
+            field.text = publicChannel ? "" : self.store.value.interests.joined(separator:", ")
+            field.autocapitalizationType = .none
+        }
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        alert.addAction(UIAlertAction(title:publicChannel ? "Найти" : "Сохранить",style:.default) { [weak self,weak alert] _ in
+            guard let self,self.store.current,let text = alert?.textFields?.first?.text else { return }
+            if publicChannel {
+                let raw = text.trimmingCharacters(in:.whitespacesAndNewlines)
+                guard let name = GoldgramPublicSource.username(raw.hasPrefix("@") ? String(raw.dropFirst()) : raw) else { self.navigationItem.prompt = "Укажите публичное @имя"; return }
+                self.resolve(name)
+            } else {
+                self.store.value.interests = Array(text.split(separator:",").map { String($0.trimmingCharacters(in:.whitespacesAndNewlines).lowercased().prefix(48)) }.filter { !$0.isEmpty }.prefix(16))
+                self.persist()
+            }
+        })
+        present(alert,animated:true)
+    }
+    private func append(_ peer:EnginePeer,username:String?) {
+        guard store.current, store.value.channels.count < 12 else { return }
+        let id = peer.id.id._internalGetInt64Value()
+        guard !store.value.channels.contains(where:{ $0.id == id }) else { navigationItem.prompt = "Канал уже добавлен"; return }
+        navigationItem.prompt = nil
+        store.value.channels.append(.init(id:id,title:String(peer.compactDisplayTitle.prefix(120)),username:username))
+        persist()
+    }
+    private func resolve(_ name:String) {
+        generation += 1; let key = generation
+        resolving = true; tableView.reloadData()
+        DispatchQueue.main.asyncAfter(deadline:.now()+15) { [weak self] in
+            guard let self,self.generation == key,self.resolving else { return }
+            self.generation += 1; self.resolving = false; self.work.set(nil); self.navigationItem.prompt = "Telegram не ответил"; self.tableView.reloadData()
+        }
+        work.set((store.context.engine.peers.resolvePeerByName(name:name,referrer:nil,ageLimit:300) |> deliverOnMainQueue).start(next:{ [weak self] result in
+            guard let self,self.generation == key,self.store.current,case let .result(peer) = result else { return }
+            self.resolving = false; self.generation += 1; self.tableView.reloadData()
+            guard let peer,GoldUniverseScreen.allowed(peer,publicSource:true) else { self.navigationItem.prompt = "Канал недоступен"; return }
+            self.append(peer,username:name)
+        }))
+    }
+}
+
+
+
+private final class GoldUniverseScreen: UITableViewController {
+    private typealias Source = GoldEvolution.Channel
+    private typealias ID = EngineMessage.Id
+    private struct Post {
+        let id: ID
+        let date: Int32
+        let title: String
+        let text: String
+        let views: Int?
+        let ai: Bool
+        let words: [String]
+        let tags: [String]
+        var key: String { "\(id.peerId.id._internalGetInt64Value())/\(id.id)" }
+    }
+    private let store: GoldEvolutionStore
+    private let modes = UISegmentedControl(items:["Для меня","Популярное","Новое","Необычное"])
+    private let work = MetaDisposable()
+    private let aiWork = MetaDisposable()
+    private var aiKey = 0
+    private var deadline: DispatchWorkItem?
+    private var serial = 0
+    private var busy = false
+    private var reloadOnReturn = true
+    private var readingHistory = false
+    private var sourceIndex = 0
+    private var pages: [Int64:SearchMessagesState] = [:]
+    private var done = Set<Int64>()
+    private var batch: [Source] = []
+    private var posts: [Post] = []
+    private var pending: [Post] = []
+    private var seen = Set<ID>()
+    private var status = ""
+    private var failed = 0
+    private var filtered = 0
+    private var auto = false
+    private var context:AccountContext { store.context }
+    private var economy:Bool { store.value.economy || ProcessInfo.processInfo.isLowPowerModeEnabled }
+    private var active:Bool {
+        store.current && UIApplication.shared.applicationState == .active &&
+        navigationController?.topViewController === self && viewIfLoaded?.window != nil
+    }
+    init(store:GoldEvolutionStore) {
+        self.store = store
+        super.init(style:.insetGrouped)
+        title = "Gold Universe"
+    }
+    required init?(coder:NSCoder) { nil }
+    deinit { deadline?.cancel(); aiWork.dispose(); work.dispose(); NotificationCenter.default.removeObserver(self) }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        overrideUserInterfaceStyle = .dark
+        tableView.backgroundColor = .black
+        tableView.tintColor = store.color
+        tableView.separatorColor = UIColor(white:0.18,alpha:1)
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 160
+        let bar = UINavigationBarAppearance()
+        bar.configureWithOpaqueBackground()
+        bar.backgroundColor = .black
+        bar.titleTextAttributes = [.foregroundColor:UIColor.white]
+        navigationItem.standardAppearance = bar
+        navigationItem.scrollEdgeAppearance = bar
+        modes.addTarget(self,action:#selector(modeChanged),for:.valueChanged)
+        modes.selectedSegmentIndex = store.value.mode
+        modes.selectedSegmentTintColor = store.color
+        modes.setTitleTextAttributes([.foregroundColor:UIColor.black],for:.selected)
+        modes.setTitleTextAttributes([.font:UIFont.systemFont(ofSize:12,weight:.medium)],for:.normal)
+        let header = UIView(frame:CGRect(x:0,y:0,width:tableView.bounds.width,height:52))
+        modes.frame = CGRect(x:10,y:6,width:max(1,header.bounds.width-20),height:38)
+        modes.autoresizingMask = [.flexibleWidth]; header.addSubview(modes)
+        tableView.tableHeaderView = header
+        let options = UIBarButtonItem(image:UIImage(systemName:"slider.horizontal.3"),style:.plain,target:self,action:#selector(settings))
+        options.accessibilityLabel = "Настроить ленту"
+        let history = UIBarButtonItem(image:UIImage(systemName:"clock"),style:.plain,target:self,action:#selector(historyTapped))
+        history.accessibilityLabel = "История открытий"
+        navigationItem.rightBarButtonItems = [options,history]
+        let refresh = UIRefreshControl()
+        refresh.addTarget(self,action:#selector(reset),for:.valueChanged)
+        refreshControl = refresh
+        NotificationCenter.default.addObserver(self,selector:#selector(background),name:UIApplication.didEnterBackgroundNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(resume),name:UIApplication.didBecomeActiveNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(background),name:UIApplication.didReceiveMemoryWarningNotification,object:nil)
+    }
+    override func viewDidAppear(_ animated:Bool) { super.viewDidAppear(animated); resume() }
+    override func viewWillDisappear(_ animated:Bool) {
+        super.viewWillDisappear(animated); cancel()
+    }
+    @objc private func background() {
+        cancel(); clear(); reloadOnReturn = true
+        if presentedViewController is UIAlertController { dismiss(animated:false) }
+        tableView.reloadData()
+    }
+    @objc private func resume() {
+        guard active else { return }
+        if reloadOnReturn { reset() } else { tableView.reloadData() }
+    }
+    private func cancel() {
+        aiKey += 1; aiWork.set(nil); navigationItem.prompt = nil
+        serial += 1; deadline?.cancel(); work.set(nil); busy = false
+        batch.removeAll()
+        if !pending.isEmpty { appendBatch() }
+        refreshControl?.endRefreshing()
+    }
+    private func clear() {
+        pages = [:]; done = []; seen = []; posts = []; pending = []
+        sourceIndex = 0; auto = false; failed = 0; filtered = 0; status = ""
+    }
+    @objc private func settings() {
+        guard active else { return }
+        reloadOnReturn = true
+        navigationController?.pushViewController(GoldUniverseOptions(store),animated:true)
+    }
+    @objc private func historyTapped() {
+        guard active else { return }
+        cancel(); readingHistory.toggle(); title = readingHistory ? "История" : "Gold Universe"
+        modes.isHidden = readingHistory
+        tableView.reloadData(); top()
+        if !readingHistory && posts.isEmpty { loadMore() }
+    }
+    private func top() {
+        tableView.setContentOffset(CGPoint(x:0,y:-tableView.adjustedContentInset.top),animated:false)
+    }
+    @objc private func reset() {
+        guard active else { refreshControl?.endRefreshing(); return }
+        cancel(); clear(); reloadOnReturn = false
+        tableView.reloadData()
+        if !readingHistory { loadMore() }
+    }
+    @objc private func modeChanged() {
+        guard active else { return }
+        store.value.mode = modes.selectedSegmentIndex
+        persist(); posts = sorted(posts); tableView.reloadData(); top()
+    }
+    private func persist() {
+        if !store.save() { navigationItem.prompt = "Настройки не сохранены" }
+    }
+    static func allowed(_ peer:EnginePeer,publicSource:Bool) -> Bool {
+        guard case let .channel(c) = peer,case .broadcast = c.info,c.participationStatus != .kicked,
+              GoldgramMediaEntry.acceptsPeer(peer) else { return false }
+        if publicSource { return GoldgramPublicSource.username(peer.addressName ?? "") != nil }
+        return c.participationStatus == .member
+    }
+    private func loadMore() {
+        guard active,!busy,!readingHistory,presentedViewController == nil else { return }
+        let channels = store.value.channels
+        guard !channels.isEmpty else { status = "Выберите каналы для вашей ленты."; tableView.reloadData(); return }
+        let count = economy ? 2 : 4
+        var scanned = 0
+        while scanned < channels.count && batch.count < count {
+            let item = channels[sourceIndex % channels.count]
+            sourceIndex = (sourceIndex+1) % channels.count; scanned += 1
+            if !done.contains(item.id) { batch.append(item) }
+        }
+        guard !batch.isEmpty else { status = "Публикации закончились."; tableView.reloadData(); return }
+        busy = true; failed = 0; filtered = 0; auto = false; status = "Проверяю источники…"
+        if posts.isEmpty { tableView.reloadData() }
+        advance()
+    }
+    private func advance() {
+        guard active,busy else { cancel(); return }
+        guard !batch.isEmpty else {
+            busy = false; refreshControl?.endRefreshing()
+            let added = pending.count
+            appendBatch()
+            status = "Добавлено \(added) · скрыто \(filtered) · недоступно \(failed)"
+            auto = added > 0 && !economy && failed == 0
+            tableView.reloadData()
+            return
+        }
+        let source = batch.removeFirst()
+        let id = EnginePeer.Id(namespace:Namespaces.Peer.CloudChannel,id:._internalFromInt64Value(source.id))
+        let key = arm()
+        if let name = source.username {
+            work.set((context.engine.peers.resolvePeerByName(name:name,referrer:nil,ageLimit:300) |> deliverOnMainQueue).start(next:{ [weak self] value in
+                if case let .result(peer) = value {
+                    self?.receive(key) { $0.read(source,id,peer) }
+                }
+            }))
+        } else {
+            work.set((context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id:id)) |> take(1) |> deliverOnMainQueue).start(next:{ [weak self] peer in
+                self?.receive(key) { $0.read(source,id,peer) }
+            }))
+        }
+    }
+    private func arm() -> Int {
+        deadline?.cancel(); serial += 1
+        let key = serial
+        let timer = DispatchWorkItem { [weak self] in
+            self?.receive(key) { owner in owner.failed += 1; owner.advance() }
+        }
+        deadline = timer; DispatchQueue.main.asyncAfter(deadline:.now()+14,execute:timer)
+        return key
+    }
+    private func receive(_ key:Int,_ body:@escaping (GoldUniverseScreen)->Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self,self.serial == key,self.busy else { return }
+            self.serial += 1; self.deadline?.cancel(); self.work.set(nil)
+            guard self.active else { self.cancel(); return }
+            body(self)
+        }
+    }
+    private func read(_ source:Source,_ id:EnginePeer.Id,_ peer:EnginePeer?) {
+        guard let peer,peer.id == id,Self.allowed(peer,publicSource:source.username != nil) else {
+            failed += 1; advance(); return
+        }
+        if store.value.clean,case let .channel(channel) = peer,channel.flags.contains(.isScam) || channel.flags.contains(.isFake) {
+            filtered += 1; done.insert(source.id); advance(); return
+        }
+        let previous = pages[source.id]
+        let location: SearchMessagesLocation = .peer(peerId:id,fromId:nil,tags:nil,reactions:nil,threadId:nil,minDate:nil,maxDate:nil)
+        let signal = context.engine.messages.goldgramMediaSearch(location:location,query:"",state:previous,limit:economy ? 5 : 10,recentHistory:true)
+        let key = arm()
+        work.set((signal |> take(1) |> deliverOnMainQueue).start(next:{ [weak self] result,state in
+            self?.receive(key) { owner in
+                guard !result.goldgramRemoteUnavailable else { owner.failed += 1; owner.advance(); return }
+                let cursor = state.goldgramHistoryCursor
+                if result.completed || previous == cursor || result.messages.isEmpty { owner.done.insert(source.id) }
+                owner.pages[source.id] = cursor
+                var items: [Post] = []
+                for raw in result.messages {
+                    let message = EngineMessage(raw)
+                    guard message.id.peerId == id,!owner.seen.contains(message.id),message.timestamp > 0,
+                          GoldgramMediaEntry.eligible(message,verifiedPeer:peer),
+                          GoldgramMediaEntry.autoRemoveAttributes(message).isEmpty,
+                          raw.textEntitiesAttribute?.entities.contains(where:{ $0.type == .Spoiler }) != true,
+                          GoldgramAuthorSearchBridge.pluginPersonalSelection(context:owner.context,message:message) != nil else { continue }
+                    let current = message.enginePeers[id] ?? peer
+                    guard Self.allowed(current,publicSource:source.username != nil) else { continue }
+                    let body = message.text.trimmingCharacters(in:.whitespacesAndNewlines)
+                    guard !body.isEmpty else { continue }
+                    let text = String(body.prefix(3000)) + (body.count > 3000 ? "…" : "")
+                    let views = raw.attributes.compactMap { ($0 as? ViewCountMessageAttribute)?.count }.first
+                    let ai = GoldgramIntelligenceEntry.rejection(context:owner.context,message:message,peer:current) == nil
+                    items.append(Post(id:message.id,date:message.timestamp,title:source.title,text:text,views:views,ai:ai,words:[],tags:[]))
+                }
+                owner.classify(items)
+            }
+        }))
+    }
+    private func classify(_ items:[Post]) {
+        let options = store.value
+        let key = arm()
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let recognizer = NLLanguageRecognizer()
+            let analyzed = items.compactMap { post -> Post? in
+                guard !options.hidden.contains(post.key),!options.clean || !GoldDiscoveryPolicy.promo(post.text) else { return nil }
+                if options.russian {
+                    recognizer.reset()
+                    let text = post.text.replacingOccurrences(of:#"(?i)https?://\S+|t\.me/\S+|@[a-z0-9_]+"#,with:" ",options:.regularExpression)
+                    recognizer.processString(text)
+                    guard recognizer.dominantLanguage == .russian else { return nil }
+                }
+                let words = Array(GoldResearch.words(post.text).prefix(48))
+                let tags = options.interests.filter { GoldDiscoveryPolicy.relevant(post.text,terms:[$0]) }
+                return Post(id:post.id,date:post.date,title:post.title,text:post.text,views:post.views,ai:post.ai,words:words,tags:tags)
+            }
+            self?.receive(key) { owner in
+                owner.filtered += items.count - analyzed.count
+                for item in analyzed {
+                    guard owner.seen.insert(item.id).inserted else { continue }
+                    if options.unique {
+                        let words = Set(item.words)
+                        let duplicate: (Post)->Bool = { other in
+                            other.text == item.text || (abs(other.words.count - words.count) <= 10 && GoldResearch.similar(words,Set(other.words)))
+                        }
+                        if owner.pending.contains(where:duplicate) || owner.posts.contains(where:duplicate) { owner.filtered += 1; continue }
+                    }
+                    owner.pending.append(item)
+                }
+                owner.advance()
+            }
+        }
+    }
+    private func sorted(_ list:[Post]) -> [Post] {
+        let v = store.value
+        let visited = Set(v.visits.map { $0.key })
+        var frequency: [String:Int] = [:]
+        for post in list { for word in post.words.prefix(12) { frequency[word,default:0] += 1 } }
+        var scores: [ID:Double] = [:]
+        for post in list {
+            let preference = post.words.reduce(0) { $0 + (v.feedback[$1] ?? 0) }
+            let repeats = post.words.prefix(12).reduce(0) { $0 + (frequency[$1] ?? 0) }
+            let average = post.words.isEmpty ? 1000 : repeats*100 / min(12,post.words.count)
+            scores[post.id] = GoldEvolution.rank(mode:v.mode,date:post.date,views:post.views,interest:post.tags.count,preference:preference,seen:visited.contains(post.key),repeats:average)
+        }
+        return list.sorted { a,b in
+            let x = scores[a.id] ?? 0,y = scores[b.id] ?? 0
+            return x == y ? a.date > b.date : x > y
+        }
+    }
+    private func appendBatch() {
+        posts += sorted(pending); pending.removeAll()
+        if posts.count > 240 {
+            let removed = posts.count-240
+            let first = tableView.indexPathsForVisibleRows?.map { $0.row }.min()
+            posts.removeFirst(removed)
+            if let first,first >= removed {
+                tableView.reloadData()
+                let anchor = IndexPath(row:min(first-removed,posts.count-1),section:0)
+                tableView.scrollToRow(at:anchor,at:.top,animated:false)
+            }
+        }
+        if seen.count > 600 { seen = Set(posts.map { $0.id }) }
+    }
+    override func tableView(_ tableView:UITableView,willDisplay cell:UITableViewCell,forRowAt path:IndexPath) {
+        guard auto,!busy,!readingHistory,path.row >= posts.count-2,
+              tableView.isDragging || tableView.isDecelerating else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.auto,!self.economy else { return }
+            self.loadMore()
+        }
+    }
+    override func tableView(_ tableView:UITableView,numberOfRowsInSection section:Int) -> Int {
+        guard store.current else { return 0 }
+        return readingHistory ? store.value.visits.count : posts.count+1
+    }
+    override func tableView(_ tableView:UITableView,titleForHeaderInSection section:Int) -> String? {
+        if readingHistory { return store.value.visits.isEmpty ? "История пуста · нажмите часы для возврата" : "Открытые посты · часы для возврата" }
+        return economy ? "Экономия · загрузка вручную" : "Каналов \(store.value.channels.count) · сортировка по порциям"
+    }
+    private func why(_ post:Post) -> String {
+        if store.value.mode == 1 { return "По просмотрам в Telegram" }
+        if store.value.mode == 2 { return "По времени публикации" }
+        if store.value.mode == 3 { return "По редкости слов в подборке" }
+        if !post.tags.isEmpty { return "По темам · " + post.tags.prefix(3).joined(separator:", ") }
+        if post.words.contains(where:{ (store.value.feedback[$0] ?? 0) > 0 }) { return "Похоже на понравившиеся записи" }
+        return "Из выбранного канала"
+    }
+    override func tableView(_ tableView:UITableView,cellForRowAt path:IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier:"post") ?? UITableViewCell(style:.subtitle,reuseIdentifier:"post")
+        cell.backgroundColor = UIColor(white:0.065,alpha:1)
+        cell.textLabel?.textColor = store.color
+        cell.detailTextLabel?.textColor = .white
+        cell.textLabel?.font = .preferredFont(forTextStyle:.headline)
+        cell.detailTextLabel?.font = .preferredFont(forTextStyle:.body)
+        cell.textLabel?.numberOfLines = 2
+        cell.detailTextLabel?.numberOfLines = 9
+        cell.accessoryType = .disclosureIndicator
+        if readingHistory {
+            let visit = store.value.visits[path.row]
+            cell.textLabel?.text = store.value.channels.first(where:{ $0.id == visit.channel })?.title ?? "Канал"
+            cell.detailTextLabel?.text = DateFormatter.localizedString(from:Date(timeIntervalSince1970:visit.date),dateStyle:.short,timeStyle:.short) + " · №\(visit.message)"
+        } else if path.row == posts.count {
+            cell.textLabel?.text = store.value.channels.isEmpty ? "Выбрать каналы" : busy ? "Загрузка…" : done.count == store.value.channels.count ? "Обновить ленту" : "Загрузить ещё"
+            cell.detailTextLabel?.text = status
+        } else {
+            let post = posts[path.row]
+            let date = DateFormatter.localizedString(from:Date(timeIntervalSince1970:Double(post.date)),dateStyle:.short,timeStyle:.short)
+            let views = post.views.map { "   ◉ \($0)" } ?? ""
+            cell.textLabel?.text = post.title
+            cell.detailTextLabel?.text = date + views + "\n" + why(post) + "\n\n" + post.text
+        }
+        return cell
+    }
+    override func tableView(_ tableView:UITableView,didSelectRowAt path:IndexPath) {
+        tableView.deselectRow(at:path,animated:true)
+        guard active else { return }
+        if readingHistory {
+            let visit = store.value.visits[path.row]
+            let id = EnginePeer.Id(namespace:Namespaces.Peer.CloudChannel,id:._internalFromInt64Value(visit.channel))
+            GoldgramPublicAuthorScreen.openPublic(from:self,context:context,id:ID(peerId:id,namespace:Namespaces.Message.Cloud,id:visit.message))
+            return
+        }
+        if path.row == posts.count {
+            if store.value.channels.isEmpty { settings() }
+            else if !busy { if done.count == store.value.channels.count { reset() } else { loadMore() } }
+            return
+        }
+        let post = posts[path.row]
+        store.value.visit(.init(channel:post.id.peerId.id._internalGetInt64Value(),message:post.id.id,date:Date().timeIntervalSince1970))
+        persist()
+        let alert = UIAlertController(title:post.title,message:post.text,preferredStyle:.alert)
+        func add(_ name:String,_ block:@escaping (GoldUniverseScreen)->Void) {
+            alert.addAction(UIAlertAction(title:name,style:.default) { [weak self] _ in
+                guard let self,self.active else { return }
+                let run = { [weak self] in
+                    guard let self,self.active else { return }
+                    block(self)
+                }
+                if let shown = self.presentedViewController as? UIAlertController { shown.dismiss(animated:true,completion:run) }
+                else { run() }
+            })
+        }
+        add("Открыть оригинал") { GoldgramPublicAuthorScreen.openPublic(from:$0,context:$0.context,id:post.id) }
+        if post.ai {
+            add("Анализ с ИИ") { owner in
+                guard goldgramAIAllowed(account:owner.storeAccount) else { GoldgramPersonalUI.error(owner,"ИИ недоступен."); return }
+                owner.analyze(post.id)
+            }
+        }
+        add("Больше подобного") { $0.vote(post,true) }
+        add("Не интересно") { $0.vote(post,false) }
+        alert.addAction(UIAlertAction(title:"Закрыть",style:.cancel))
+        present(alert,animated:true)
+    }
+    private func analyze(_ id:ID) {
+        aiKey += 1
+        let key = aiKey
+        navigationItem.prompt = "Проверяю оригинал…"
+        let finish: (Bool)->Void = { [weak self] success in
+            DispatchQueue.main.async { [weak self] in
+                guard let self,self.aiKey == key else { return }
+                self.aiKey += 1; self.aiWork.set(nil); self.navigationItem.prompt = nil
+                guard self.active,self.presentedViewController == nil,!self.readingHistory else { return }
+                guard success,goldgramAIAllowed(account:self.storeAccount) else {
+                    GoldgramPersonalUI.error(self,"Оригинал недоступен для анализа."); return
+                }
+                let report = GoldgramIntelligenceScreen(context:self.context,ids:[id],didReturn:{}) { [weak self] selected,screen in
+                    guard let self,self.store.current,selected == id else { return false }
+                    GoldgramPublicAuthorScreen.openPublic(from:screen,context:self.context,id:id)
+                    return true
+                }
+                self.navigationController?.pushViewController(report,animated:true)
+            }
+        }
+        aiWork.set((context.engine.messages.getMessagesLoadIfNecessary([id],strategy:.cloud(skipLocal:false))
+            |> deliverOnMainQueue).start(next:{ result in
+                if case .result = result { finish(true) }
+            },error:{ _ in finish(false) }))
+        DispatchQueue.main.asyncAfter(deadline:.now()+20) { finish(false) }
+    }
+    private var storeAccount:String { String(store.account) }
+    private func vote(_ post:Post,_ like:Bool) {
+        store.value.vote(post.key,words:post.words,positive:like)
+        persist()
+        if !like { posts.removeAll { $0.id == post.id } }
+        navigationItem.prompt = like ? "Будем чаще показывать похожее" : "Публикация скрыта"
+        if store.value.mode == 0 { posts = sorted(posts) }
+        tableView.reloadData()
+    }
+}
+
+
 // BEGIN GOLD_RESEARCH_V1
 private enum GoldResearch {
     enum Mode: String, CaseIterable {
@@ -1175,6 +2234,7 @@ private final class GoldResearchScreen: UITableViewController {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             UIAccessibility.post(notification:.announcement,argument:"Новые темы: " + added.sorted().joined(separator:", "))
         }
+        GoldEvolutionStore.radar = (accountId,Date(),bursts.count,bursts.first?.phrase ?? "Всплесков нет")
         priorSignals = signals
         summary = "Всплесков: \(events.count). Совпадение слов не подтверждает событие. " + (live ? "Новых тем: \(added.count). Следующая проверка через 5 минут." : "")
         if live {
@@ -1331,7 +2391,7 @@ private final class GoldMomentPicker: UIViewController {
 private final class GoldgramHelpScreen: UITableViewController, UISearchBarDelegate {
     enum Target {
         case panel(Int)
-        case memory, detective, radar, time
+        case memory, detective, radar, time, os, universe
         case discovery, author, channel, compare, comments, model, studio, assistant
     }
 
@@ -1352,6 +2412,10 @@ private final class GoldgramHelpScreen: UITableViewController, UISearchBarDelega
 
     private typealias Group = (name: String, entries: [Entry])
     private static let groups: [Group] = [
+        ("Evolution 1.0", [
+            Entry(.os, "square.grid.2x2", "Gold OS · Рабочий стол", "Переключайте столы вверху панели. Зажмите виджет и перетащите. В режиме правки нажмите плитку, чтобы изменить ширину, переместить в начало или скрыть. Через значок настроек можно вернуть виджет, создать до пяти столов и выбрать цвет. Поисковая строка открывает поиск Telegram и архива. Радар показывает результат последней проверки в этом сеансе. DeepSeek показывает верхнюю оценку расходов AI-поиска за месяц по известным тарифам. В «Плагинах» нажмите название для открытия карточки.", "Evolution виджеты рабочие столы размер оформление"),
+            Entry(.universe, "globe", "Gold Universe · Лента", "Откройте настройки ленты и добавьте до 12 каналов из подписок или по публичному @имени. Укажите интересы через запятую. Выберите режим. «Для меня» учитывает темы и оценки, «Популярное» — просмотры Telegram, «Новое» — дату, «Необычное» — редкие слова. Нажмите пост, чтобы открыть оригинал, оценить рекомендацию или разобрать подходящую публикацию с подпиской через ИИ. Часы открывают историю ссылок. Фильтры языка, рекламы и повторов могут ошибаться. Потяните вниз для обновления. В экономичном режиме нажимайте «Загрузить ещё».", "новости рекомендации подписки интересы реклама спам история просмотров")
+        ]),
         ("Память, новости и история", [
             Entry(.memory, "brain", "Gold Memory", "Добавьте до шести диалогов и задайте вопрос, например «Когда обсуждали отпуск?». DeepSeek по желанию предложит слова для поиска по вашему вопросу. Проверьте их и нажмите «Найти в истории». Откройте совпадение → «Запомнить факт» и напишите заметку. Она останется вместе со ссылкой даже после удаления сообщения. Изменить или забыть запись можно по нажатию. Личные чаты и заметки в ИИ не отправляются. Хранится до 200 заметок на аккаунт. Результаты Telegram ограничены 30 сообщениями на фразу в каждом диалоге.", "долговременная память факты вспомнить разговор обещания ИИ"),
             Entry(.detective, "magnifyingglass", "Gold Detective", "Вставьте короткую фразу из новости и выберите каналы. Для поиска за пределами подписок включите «Искать публичные каналы». Telegram подберёт до шести дополнительных источников по первой фразе. Нажмите «Расследовать». Список идёт от ранних сообщений к поздним. Пометки сходства показывают близкие тексты и не доказывают копирование. Первая находка может быть перепечаткой. Для разбора версий откройте доступные посты каналов с подпиской → «Выбрать для ИИ» → «Разобрать с ИИ». Проверьте состав перед отправкой.", "расследование новости проверка первоисточник детектив"),
@@ -1585,6 +2649,23 @@ public final class GoldgramAuthorSearchBridge: NSObject {
                 "pinned": value.dashboardPinned.map { NSNumber(value: $0) }] as NSDictionary
     }
 
+    @objc(evolutionTotals:edited:deleted:)
+    public static func evolutionTotals(_ account:NSNumber,edited:NSNumber,deleted:NSNumber) {
+        DispatchQueue.main.async {
+            guard let context = primaryContext,context.account.peerId.id._internalGetInt64Value() == account.int64Value else { return }
+            let format = NumberFormatter()
+            format.numberStyle = .decimal
+            GoldEvolutionStore.counts = (account.int64Value,format.string(from:edited) ?? "—",format.string(from:deleted) ?? "—")
+            NotificationCenter.default.post(name:GoldEvolutionStore.changed,object:nil)
+        }
+    }
+
+    @objc(presentEvolutionFromController:open:)
+    public static func presentEvolution(from controller:UIViewController,open:@escaping (UIViewController,Int)->Void) {
+        guard let context = primaryContext,isCurrentAccount(context) else { return }
+        presentPersonal(GoldDeskScreen(context:context,open:open),from:controller)
+    }
+
     @objc(presentHelpFromController:open:)
     public static func presentHelp(from controller: UIViewController, open: @escaping (UIViewController, Int) -> Void) {
         let help = GoldgramHelpScreen(style: .insetGrouped)
@@ -1607,6 +2688,8 @@ public final class GoldgramAuthorSearchBridge: NSObject {
             }
             let screen: UIViewController
             switch target {
+            case .os: screen = GoldDeskScreen(context:context,open:open)
+            case .universe: screen = GoldUniverseScreen(store:GoldEvolutionStore(context:context))
             case .memory: screen = GoldResearchScreen(context:context,mode:.memory)
             case .detective: screen = GoldResearchScreen(context:context,mode:.detective)
             case .radar: screen = GoldResearchScreen(context:context,mode:.radar)
@@ -5200,6 +6283,7 @@ private final class GoldgramPublicAuthorScreen: UITableViewController {
 // END GOLDGRAM_PUBLIC_AUTHOR_SCREEN
 
 private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearchBarDelegate {
+    var evolutionQuery: String?
     private let ownMessagesMode: Bool
     private var ownSelection = Set<EngineMessage.Id>()
     private let ownSelectAllButton = UIButton(type: .system)
@@ -5535,6 +6619,11 @@ private final class GoldgramUnifiedSearchScreen: UITableViewController, UISearch
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if let text = evolutionQuery, accountOK {
+            evolutionQuery = nil
+            input.text = text
+            submitSearch(deep:false)
+        }
         if autoStartPending && intelligenceActive {
             autoStartPending = false; submitSearch(deep:false)
         }
