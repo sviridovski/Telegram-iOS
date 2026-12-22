@@ -349,10 +349,989 @@ private final class GoldgramLayoutScreen: UITableViewController {
     }
 }
 
+// BEGIN GOLD_RESEARCH_V1
+private enum GoldResearch {
+    enum Mode: String, CaseIterable {
+        case memory = "Gold Memory", detective = "Gold Detective", radar = "Gold Radar", time = "Gold Time Machine"
+        var icon: String {
+            switch self {
+            case .memory: return "brain"
+            case .detective: return "magnifyingglass"
+            case .radar: return "waveform.path.ecg"
+            case .time: return "clock.arrow.circlepath"
+            }
+        }
+        var hint: String {
+            switch self {
+            case .memory: return "Вопрос к истории выбранных диалогов"
+            case .detective: return "Хронология новости и похожие публикации"
+            case .radar: return "Всплески тем в нескольких каналах"
+            case .time: return "Архив на выбранную дату и время"
+            }
+        }
+    }
+
+    static let ignored: Set<String> = ["как","что","был","была","были","будет","для","это","его","под","над","когда","или","чем","уже","все","мне","про","при","кто","где","есть","только","найди","покажи","сказал","говорил","какие","какой","насчет","канал","новости","подписаться","подписывайтесь","сегодня","также","этот","после","который","сейчас","https","http","www","the","and","telegram"]
+    static func words(_ text: String) -> [String] {
+        let tokens = text.lowercased().replacingOccurrences(of:"ё",with:"е").split(whereSeparator:{ !$0.isLetter && !$0.isNumber })
+        var seen = Set<String>()
+        return tokens.compactMap { token -> String? in
+            let word = String(token)
+            guard (3...36).contains(word.count), !ignored.contains(word), seen.insert(word).inserted else { return nil }
+            return word
+        }
+    }
+    static func similar(_ a: Set<String>, _ b: Set<String>) -> Bool {
+        guard !a.isEmpty else { return false }
+        let count = a.intersection(b).count
+        return (a.count >= 6 && count * 5 >= max(a.count,b.count) * 4) || (a.count >= 3 && a == b)
+    }
+
+    struct Sample {
+        let source: Int64
+        let date: Int64
+        let words: [String]
+    }
+    struct Burst {
+        let phrase: String
+        let indexes: [Int]
+        let earlier: Int
+        let channels: Int
+    }
+    // Count each message once per pair. Require cross-channel corroboration.
+    static func bursts(_ samples: [Sample], now: Int64, window: Int64, minimum: Int) -> [Burst] {
+        var current: [String:[Int]] = [:], previous: [String:Int] = [:]
+        for (i,s) in samples.enumerated() {
+            let age = now - s.date
+            guard age >= 0, age < 2 * window else { continue }
+            let keys = s.words.prefix(12).filter { word in word.contains(where: { $0.isLetter }) }.sorted()
+            for a in keys.indices {
+                for b in keys.indices where b > a {
+                    let key = keys[a] + " · " + keys[b]
+                    if age < window { current[key,default:[]].append(i) }
+                    else { previous[key,default:0] += 1 }
+                }
+            }
+        }
+        var candidates: [Burst] = []
+        for (key,indexes) in current where indexes.count >= minimum {
+            let old = previous[key] ?? 0
+            let channels = Set(indexes.map { samples[$0].source }).count
+            guard channels >= 2, indexes.count >= max(2,old * 2) else { continue }
+            candidates.append(Burst(phrase:key,indexes:indexes,earlier:old,channels:channels))
+        }
+        candidates.sort {
+            if $0.channels != $1.channels { return $0.channels > $1.channels }
+            if $0.indexes.count != $1.indexes.count { return $0.indexes.count > $1.indexes.count }
+            return $0.phrase < $1.phrase
+        }
+        var result: [Burst] = []
+        for candidate in candidates {
+            let ids = Set(candidate.indexes)
+            if result.contains(where: { ids.intersection($0.indexes).count * 2 >= ids.count }) { continue }
+            result.append(candidate)
+            if result.count == 12 { break }
+        }
+        return result
+    }
+
+    struct Revision {
+        let at: Int64
+        let text: String
+    }
+    struct Snapshot {
+        let sent: Int64
+        let deleted: Bool
+        let deletion: Int64
+        let versions: [Revision]
+        let incomplete: Bool
+        func state(at time: Int64) -> (String,String)? {
+            guard sent > 0, sent <= time else { return nil }
+            if deleted && deletion > 0 && deletion <= time {
+                return ("Удалено к этому моменту", "Откройте запись для просмотра сохранённых версий.")
+            }
+            guard let item = versions.last(where: { $0.at > 0 && $0.at <= time }) else {
+                return ("Версия неизвестна","Для этого момента нет подтверждённого текста.")
+            }
+            let uncertain = incomplete || (deleted && deletion <= 0)
+            return (uncertain ? "Неполная история · известный текст" : "Последняя известная версия", item.text)
+        }
+    }
+}
+// END GOLD_RESEARCH_V1
+
+private final class GoldResearchScreen: UITableViewController {
+    private typealias Source = GoldgramAutomationSource
+    private typealias ID = EngineMessage.Id
+    private struct Hit {
+        let id: ID
+        let title: String
+        let date: Int64
+        let text: String
+        let terms: [String]
+        let ai: Bool
+    }
+    private struct Row {
+        let title: String
+        let detail: String
+        let symbol: String
+        let action: (() -> Void)?
+    }
+    private let context: AccountContext
+    private let mode: GoldResearch.Mode
+    private var sources: [Source] = []
+    private var query = ""
+    private var phrases: [String] = []
+    private var autoSources = false
+    private var peers: [EnginePeer] = []
+    private var hits: [Hit] = []
+    private var selected = Set<ID>()
+    private weak var revisionViewer: UITextView?
+    private var snapshots: [GoldResearch.Snapshot] = []
+    private var when = Date()
+    private var end: Date?
+    private var radarWindow: Int64 = 3600
+    private var minimum = 3
+    private var live = false
+    private var refresh: DispatchWorkItem?
+    private var deadline: DispatchWorkItem?
+    private var epoch = 0
+    private var request = 0
+    private var busy = false
+    private var missed = 0
+    private var limited = false
+    private var status = ""
+    private var summary = ""
+    private var priorSignals = Set<String>()
+    private var comparison = [Int:Int]()
+    private var messageIndex = Set<ID>()
+    private var events: [GoldResearch.Burst] = []
+    private var event: Int?
+    private var rows: [(String,[Row])] = []
+    private let work = MetaDisposable()
+    private var network: GoldgramPluginNetwork?
+    private var lease: String?
+    private var accountId: Int64 { context.account.peerId.id._internalGetInt64Value() }
+    private var account: String { String(accountId) }
+    private var active: Bool {
+        GoldgramAuthorSearchBridge.isCurrentAccount(context) && UIApplication.shared.applicationState == .active &&
+        UIApplication.shared.isProtectedDataAvailable && navigationController?.topViewController === self && viewIfLoaded?.window != nil
+    }
+    private var maxPeers: Int { mode == .time ? 1 : mode == .radar ? 12 : 6 }
+    init(context: AccountContext, mode: GoldResearch.Mode) {
+        self.context = context
+        self.mode = mode
+        super.init(style:.insetGrouped)
+        title = mode.rawValue
+    }
+    required init?(coder:NSCoder) { nil }
+    deinit {
+        work.dispose()
+        refresh?.cancel()
+        deadline?.cancel()
+        network?.cancel()
+        if let lease { GoldgramAIQueryLease.release(account,lease) }
+        NotificationCenter.default.removeObserver(self)
+    }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        if GoldgramThemePreference.load() == .gptDark { overrideUserInterfaceStyle = .dark }
+        tableView.backgroundColor = GoldgramThemeEngine.resolved("background",fallback:.systemGroupedBackground)
+        tableView.tintColor = GoldgramThemeEngine.resolved("metric",fallback:.systemBlue)
+        tableView.separatorColor = GoldgramThemeEngine.resolved("separator",fallback:.separator)
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 88
+        if mode == .memory || mode == .radar { loadScope() }
+        if mode == .memory { loadMemories() }
+        NotificationCenter.default.addObserver(self,selector:#selector(background),name:UIApplication.didEnterBackgroundNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(archiveChanged(_:)),name:Notification.Name("GoldgramArchiveChanged"),object:nil)
+    }
+    override func viewWillAppear(_ animated:Bool) {
+        super.viewWillAppear(animated)
+        render()
+    }
+    override func viewWillDisappear(_ animated:Bool) {
+        super.viewWillDisappear(animated)
+        if live || busy { let partial = busy; cancel(); if partial { clear() }; status = "Остановлено при выходе из раздела." }
+    }
+    @objc private func background() {
+        cancel()
+        clear()
+        query = ""; phrases = []
+        if presentedViewController is UIAlertController { dismiss(animated:false) }
+        status = "Сеанс очищен при переходе в фон."
+        render()
+    }
+    @objc private func archiveChanged(_ note:Notification) {
+        guard mode == .time, note.userInfo?["journalPurge"] as? Bool == true else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.cancel(); self?.clear(); self?.status = "Архив изменился. Обновите срез."; self?.render()
+        }
+    }
+    private func cancel() {
+        epoch += 1; request += 1
+        busy = false; live = false
+        refresh?.cancel(); deadline?.cancel(); work.set(nil)
+        let old = network; network = nil; old?.cancel()
+        if let lease { GoldgramAIQueryLease.release(account,lease); self.lease = nil }
+    }
+    private func clear() {
+        revisionViewer?.text = ""; revisionViewer = nil
+        comparison.removeAll(); messageIndex.removeAll()
+        hits = []; events = []; event = nil; selected = []; snapshots = []; end = nil
+        peers = []; missed = 0; limited = false; summary = ""; status = ""
+    }
+    private func scopeURL() throws -> URL {
+        try GoldgramPersonalStore.url(account:accountId).deletingLastPathComponent()
+            .appendingPathComponent(mode == .memory ? "memory-scope-v1.json" : "radar-scope-v1.json")
+    }
+    private func loadScope() {
+        do {
+            let url = try scopeURL()
+            guard FileManager.default.fileExists(atPath:url.path) else { return }
+            let list = try JSONDecoder().decode([Source].self,from:Data(contentsOf:url))
+            guard list.count <= maxPeers, list.allSatisfy({ $0.valid }) else { throw CocoaError(.fileReadCorruptFile) }
+            sources = list
+        } catch { status = "Не удалось прочитать список источников." }
+    }
+    private func saveScope() {
+        guard mode == .memory || mode == .radar else { return }
+        do {
+            let url = try scopeURL()
+            var directory = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+            var attributes = URLResourceValues()
+            attributes.isExcludedFromBackup = true
+            try directory.setResourceValues(attributes)
+            try JSONEncoder().encode(sources).write(to:url,options:[.atomic,.completeFileProtection])
+        } catch { status = "Изменения списка действуют только в этом сеансе." }
+    }
+    private func pick() {
+        let channels = mode != .memory
+        let picker = GoldgramUnifiedDialogPicker(context:context,intelligenceOnly:channels,automationOnly:!channels) { [weak self] peer in
+            guard let self, let peer, let item = GoldgramAutomationMonitor.source(peer),
+                  !self.sources.contains(where:{ $0.kind == item.kind && $0.peerId == item.peerId }) else { return }
+            self.cancel(); self.clear()
+            if self.mode == .time { self.sources = [] }
+            self.sources.append(item)
+            self.saveScope()
+        }
+        navigationController?.pushViewController(picker,animated:true)
+    }
+    private func editQuery() {
+        let alert = UIAlertController(title:mode == .memory ? "Что вспомнить?" : "Фраза из новости",message:"Можно ввести до 180 символов.",preferredStyle:.alert)
+        alert.addTextField { $0.text = self.query; $0.clearButtonMode = .whileEditing }
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        alert.addAction(UIAlertAction(title:"Готово",style:.default) { [weak self,weak alert] _ in
+            guard let self else { return }
+            self.clear()
+            self.query = String((alert?.textFields?.first?.text ?? "").trimmingCharacters(in:.whitespacesAndNewlines).prefix(180))
+            self.phrases = []; self.showAll = false
+            self.render()
+        })
+        present(alert,animated:true)
+    }
+    private func chooseDate() {
+        let editor = GoldMomentPicker(when) { [weak self] date in
+            guard let self else { return }
+            if let end = self.end, date <= end, let oldest = self.snapshots.map({ $0.sent }).min(),
+               Int64(date.timeIntervalSince1970 * 1000) >= oldest {
+                self.when = date; self.render()
+            } else { self.clear(); self.when = date }
+        }
+        navigationController?.pushViewController(editor,animated:true)
+    }
+    private static func stamp(_ ms:Int64) -> String {
+        DateFormatter.localizedString(from:Date(timeIntervalSince1970:Double(ms)/1000),dateStyle:.short,timeStyle:.medium)
+    }
+    private var moment: Int64 { Int64(when.timeIntervalSince1970 * 1000) }
+
+    private struct Memory: Codable {
+        let kind: Int32
+        let peer: Int64
+        let message: Int32
+        let date: Int64
+        let note: String
+        var id: ID? {
+            GoldgramUnifiedIdentity.message(["peerKind":NSNumber(value:kind),"peerId":NSNumber(value:peer),"messageId":NSNumber(value:message)])
+        }
+    }
+    private var memories: [Memory] = []
+    private var showAll = false
+    private var memoryReadable = true
+    private func memoryURL() throws -> URL {
+        try scopeURL().deletingLastPathComponent().appendingPathComponent("memory-notes-v1.json")
+    }
+    private func loadMemories() {
+        do {
+            let url = try memoryURL()
+            guard FileManager.default.fileExists(atPath:url.path) else { return }
+            let saved = try JSONDecoder().decode([Memory].self,from:Data(contentsOf:url))
+            guard saved.count <= 200, saved.allSatisfy({ $0.id != nil && $0.note.count <= 360 }) else { throw CocoaError(.fileReadCorruptFile) }
+            memories = saved
+        } catch { memoryReadable = false; status = "Не удалось открыть память. Новые записи временно отключены." }
+    }
+    private func writeMemories(_ next:[Memory]) {
+        guard active, memoryReadable, mode == .memory else { return }
+        guard next.count <= 200 else { status = "Сохранено 200 записей. Удалите ненужную запись."; render(); return }
+        do {
+            let url = try memoryURL()
+            var folder = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+            var options = URLResourceValues()
+            options.isExcludedFromBackup = true
+            try folder.setResourceValues(options)
+            try JSONEncoder().encode(next).write(to:url,options:[.atomic,.completeFileProtection])
+            memories = next
+            status = "Память обновлена на этом устройстве."
+        } catch { status = "Ошибка сохранения. Память не изменена." }
+        render()
+    }
+    private func remember(_ id:ID,date:Int64) {
+        guard active, let kind = (GoldgramUnifiedIdentity.sources(id.peerId)?.first?["peerKind"] as? NSNumber)?.int32Value else { return }
+        let existing = memories.first { $0.id == id }
+        let alert = UIAlertController(title:"Запомнить факт",message:"Сохранится ваша заметка и ссылка на сообщение. До 360 знаков. Удаление сообщения не удаляет заметку.",preferredStyle:.alert)
+        alert.addTextField { field in field.placeholder = "Что важно запомнить?"; field.text = existing?.note }
+        alert.addAction(UIAlertAction(title:"Сохранить",style:.default) { [weak self,weak alert] _ in
+            guard let self,let text = alert?.textFields?.first?.text?.trimmingCharacters(in:.whitespacesAndNewlines), !text.isEmpty else { return }
+            guard text.count <= 360 else { self.status = "Заметка длиннее 360 знаков."; self.render(); return }
+            let item = Memory(kind:kind,peer:id.peerId.id._internalGetInt64Value(),message:id.id,date:date,note:text)
+            self.writeMemories([item] + self.memories.filter { $0.id != id })
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        present(alert,animated:true)
+    }
+    private func recall(_ item:Memory) {
+        guard let id = item.id else { return }
+        let alert = UIAlertController(title:Self.stamp(item.date),message:item.note,preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Открыть источник",style:.default) { [weak self] _ in self?.afterAlert { $0.jump(id) } })
+        alert.addAction(UIAlertAction(title:"Изменить",style:.default) { [weak self] _ in self?.afterAlert { $0.remember(id,date:item.date) } })
+        alert.addAction(UIAlertAction(title:"Забыть запись",style:.destructive) { [weak self] _ in
+            guard let self else { return }
+            self.writeMemories(self.memories.filter { $0.id != id })
+        })
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
+        present(alert,animated:true)
+    }
+    private func afterAlert(_ block:@escaping (GoldResearchScreen)->Void) {
+        let run = { [weak self] in
+            guard let self,self.active,self.presentedViewController == nil else { return }
+            block(self)
+        }
+        if let alert = presentedViewController as? UIAlertController {
+            alert.dismiss(animated:true,completion:run)
+        } else { run() }
+    }
+    private func jump(_ id:ID) {
+        GoldgramPublicAuthorScreen.openPublic(from:self,context:context,id:id)
+    }
+    private func memoryRows() {
+        guard mode == .memory, !memories.isEmpty, !busy else { return }
+        let keys = terms.flatMap { GoldResearch.words($0) }
+        let found = memories.filter { item in
+            showAll || query.isEmpty || keys.contains(where:{ item.note.localizedCaseInsensitiveContains($0) }) || item.note.localizedCaseInsensitiveContains(query)
+        }
+        let list = found.map { item in
+            Row(title:Self.stamp(item.date),detail:item.note,symbol:"brain",action:{ [weak self] in self?.recall(item) })
+        }
+        if !list.isEmpty { rows.append(("Мои записи · \(found.count)",list)) }
+    }
+
+    private func timeline() {
+        guard mode == .time else { return }
+        guard !busy,let first = snapshots.map({ $0.sent }).min(),let end,Int64(end.timeIntervalSince1970*1000) > first else {
+            tableView.tableHeaderView = nil; return
+        }
+        let span = Int64(end.timeIntervalSince1970*1000) - first
+        let slider = UISlider(frame:CGRect(x:0,y:0,width:tableView.bounds.width,height:52))
+        slider.accessibilityLabel = "Момент в архиве"
+        slider.accessibilityValue = Self.stamp(moment)
+        slider.value = Float(Double(moment-first)/Double(span))
+        slider.isContinuous = false
+        slider.addTarget(self,action:#selector(scrub(_:)),for:.valueChanged)
+        tableView.tableHeaderView = slider
+    }
+    @objc private func scrub(_ sender:UISlider) {
+        guard active,let first = snapshots.map({ $0.sent }).min(),let end else { return }
+        let span = Int64(end.timeIntervalSince1970*1000) - first
+        move(first + Int64(Double(span)*Double(sender.value)))
+    }
+
+
+    private func render() {
+        timeline()
+        rows = []
+        guard GoldgramAuthorSearchBridge.isCurrentAccount(context) else { tableView.reloadData(); return }
+        var settings: [Row] = []
+        func add(_ name:String,_ info:String,_ icon:String,_ run:((GoldResearchScreen)->Void)? = nil) {
+            let action: (() -> Void)? = run.map { block in
+                { [weak self] in if let self { block(self) } }
+            }
+            settings.append(Row(title:name,detail:info,symbol:icon,action:action))
+        }
+        if busy || live {
+            add("Остановить",status,"stop.circle") { s in let partial = s.busy; s.cancel(); if partial { s.clear() }; s.status = "Остановлено"; s.render() }
+        } else {
+            if mode == .time {
+                add(Self.stamp(moment),"Изменить дату и время по часовому поясу устройства","calendar") { $0.chooseDate() }
+            } else if mode == .radar {
+                add("Окно · \(radarWindow / 60) мин","Сравнение с предыдущим равным отрезком. Нажмите для смены.","clock") { s in
+                    s.radarWindow = s.radarWindow == 3600 ? 10800 : s.radarWindow == 10800 ? 900 : 3600
+                    s.clear(); s.render()
+                }
+                add("Порог · \(minimum) публикаций","Минимум два канала и рост вдвое. Нажмите для смены порога.","slider.horizontal.3") { s in
+                    s.minimum = s.minimum == 3 ? 5 : s.minimum == 5 ? 2 : 3
+                    s.clear(); s.render()
+                }
+            } else {
+                add(query.isEmpty ? (mode == .memory ? "Что вспомнить?" : "О чём новость?") : query,
+                    mode == .memory ? "Например, «Когда обсуждали отпуск?»" : "Введите характерную фразу или фрагмент публикации.","pencil") { $0.editQuery() }
+                if !query.isEmpty {
+                    add("Подобрать слова · DeepSeek",phrases.isEmpty ? "После подтверждения передаётся только введённый текст." : phrases.joined(separator:" · "),"sparkles") { $0.plan() }
+                }
+                if mode == .detective {
+                    add("Искать публичные каналы",autoSources ? "Включено · Telegram подберёт до 6 каналов по запросу" : "Выключено · только выбранные источники",autoSources ? "checkmark.circle.fill" : "circle") { s in
+                        s.autoSources.toggle(); s.clear(); s.render()
+                    }
+                }
+            }
+            if sources.count < maxPeers || mode == .time {
+                let name = mode == .memory ? "Добавить диалог" : mode == .time && !sources.isEmpty ? "Сменить канал" : "Добавить канал"
+                let note = mode == .time ? "Только локальный архив" : "До \(maxPeers) вручную" + ((mode == .radar || mode == .memory) ? " · список сохраняется на устройстве" : "")
+                add(name,note,"plus.circle") { $0.pick() }
+            }
+            for item in sources {
+                add(item.title,"Нажмите, чтобы исключить из списка","minus.circle") { s in
+                    s.clear(); s.sources.removeAll { $0 == item }; s.saveScope(); s.render()
+                }
+            }
+            let run = mode == .time ? "Восстановить срез" : mode == .radar ? "Проверить сейчас" : mode == .memory ? "Найти в истории" : "Расследовать"
+            let detail: String
+            switch mode {
+            case .time: detail = "До 30 архивных записей по дате отправки. Отсутствующие версии не восстанавливаются."
+            case .radar: detail = "До 100 свежих сообщений на канал. Повторы учитываются как распространение темы."
+            case .memory,.detective: detail = "Запросы к Telegram · " + terms.joined(separator:" · ")
+            }
+            add(run,detail,"play.circle.fill") { $0.start() }
+            if mode == .radar {
+                add("Наблюдать каждые 5 минут","Только на открытом экране. При выходе проверка остановится.","dot.radiowaves.left.and.right") { $0.start(observe:true) }
+            }
+            if !status.isEmpty { add("Статус",status,"info.circle") }
+        }
+        if !summary.isEmpty { add(mode == .time ? "Охват архива" : "Результат",summary,"chart.bar") }
+        if !busy && !live && !selected.isEmpty {
+            add("Разобрать с ИИ · \(selected.count)","Проверить выбранные публикации каналов и подтвердить передачу.","brain") { $0.analyze() }
+        }
+        if mode == .time, !snapshots.isEmpty, let end, !busy {
+            let upper = Int64(end.timeIntervalSince1970 * 1000)
+            var all = Set<Int64>()
+            for snapshot in snapshots {
+                all.insert(snapshot.sent)
+                if snapshot.deleted { all.insert(snapshot.deletion) }
+                for version in snapshot.versions { all.insert(version.at) }
+            }
+            let times = all.filter { $0 > 0 && $0 <= upper }.sorted()
+            if let prev = times.last(where:{ $0 < moment }) {
+                add("Предыдущее событие",Self.stamp(prev),"backward.fill") { $0.move(prev) }
+            }
+            if let next = times.first(where:{ $0 > moment }) {
+                add("Следующее событие",Self.stamp(next),"forward.fill") { $0.move(next) }
+            }
+        }
+        if mode == .memory && !memories.isEmpty && !busy {
+            add(showAll ? "Только совпадения" : "Все записи · " + String(memories.count),"Заметки хранятся на устройстве отдельно от сообщений","book") { s in s.showAll.toggle(); s.render() }
+        }
+        rows.append((mode.hint,settings))
+        memoryRows()
+        if busy { tableView.reloadData(); return }
+        if mode == .time {
+            var list: [Row] = []
+            for (index,snap) in snapshots.enumerated() {
+                guard let state = snap.state(at:moment) else { continue }
+                list.append(Row(title:Self.stamp(snap.sent) + " · " + state.0,detail:String(state.1.prefix(560)),symbol:"clock",action:{ [weak self] in self?.history(index) }))
+            }
+            if !list.isEmpty { rows.append(("На " + Self.stamp(moment),list)) }
+        } else {
+            if mode == .radar {
+                let signals = events.enumerated().map { index,burst in
+                    Row(title:burst.phrase,detail:"\(burst.earlier) → \(burst.indexes.count) публикаций · каналов \(burst.channels)",symbol:index == event ? "checkmark.circle.fill" : "waveform",action:{ [weak self] in self?.event = index; self?.render() })
+                }
+                if !signals.isEmpty { rows.append(("Темы · нажмите для просмотра",signals)) }
+            }
+            let indexes = mode == .radar ? (event.map { events[$0].indexes } ?? []) : Array(hits.indices)
+            var list: [Row] = []
+            for i in indexes.prefix(120) {
+                let hit = hits[i]
+                var info = Self.stamp(hit.date)
+                if let original = comparison[i] {
+                    info += " · похоже на №" + String(original + 1)
+                }
+                let icon = selected.contains(hit.id) ? "checkmark.circle.fill" : "doc.text"
+                list.append(Row(title:"№\(i+1) · " + hit.title,detail:info + "\n" + String(hit.text.prefix(300)),symbol:icon,action:{ [weak self] in self?.details(i) }))
+            }
+            if !list.isEmpty { rows.append((mode == .memory ? "Совпадения · новые сверху" : "По времени публикации",list)) }
+        }
+        tableView.reloadData()
+    }
+    private func move(_ milliseconds:Int64) {
+        when = Date(timeIntervalSince1970:(Double(milliseconds)+0.25)/1000)
+        render()
+    }
+    override func numberOfSections(in tableView:UITableView) -> Int { rows.count }
+    override func tableView(_ tableView:UITableView,numberOfRowsInSection section:Int) -> Int { rows[section].1.count }
+    override func tableView(_ tableView:UITableView,titleForHeaderInSection section:Int) -> String? { rows[section].0 }
+    override func tableView(_ tableView:UITableView,cellForRowAt path:IndexPath) -> UITableViewCell {
+        let row = rows[path.section].1[path.row]
+        let cell = tableView.dequeueReusableCell(withIdentifier:"research") ?? UITableViewCell(style:.subtitle,reuseIdentifier:"research")
+        cell.backgroundColor = GoldgramThemeEngine.resolved("surface",fallback:.secondarySystemGroupedBackground)
+        cell.imageView?.image = UIImage(systemName:row.symbol)
+        cell.textLabel?.font = .preferredFont(forTextStyle:.headline)
+        cell.detailTextLabel?.font = .preferredFont(forTextStyle:.subheadline)
+        for label in [cell.textLabel,cell.detailTextLabel] {
+            label?.numberOfLines = 0; label?.adjustsFontForContentSizeCategory = true
+        }
+        cell.textLabel?.text = row.title; cell.detailTextLabel?.text = row.detail
+        cell.textLabel?.textColor = GoldgramThemeEngine.resolved("text",fallback:.label)
+        cell.detailTextLabel?.textColor = GoldgramThemeEngine.resolved("secondary",fallback:.secondaryLabel)
+        cell.selectionStyle = row.action == nil ? .none : .default
+        cell.accessoryType = row.action == nil ? .none : .disclosureIndicator
+        return cell
+    }
+    override func tableView(_ tableView:UITableView,didSelectRowAt path:IndexPath) {
+        tableView.deselectRow(at:path,animated:true)
+        guard active, rows.indices.contains(path.section), rows[path.section].1.indices.contains(path.row) else { return }
+        rows[path.section].1[path.row].action?()
+    }
+
+    private func details(_ i:Int) {
+        guard hits.indices.contains(i) else { return }
+        if live { cancel(); status = "Наблюдение остановлено для просмотра."; render() }
+        let hit = hits[i]
+        let alert = UIAlertController(title:hit.title,message:Self.stamp(hit.date) + "\n\n" + hit.text,preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"К сообщению",style:.default) { [weak self] _ in
+            guard let self, self.active else { return }
+            self.afterAlert { $0.jump(hit.id) }
+        })
+        if mode == .memory && memoryReadable {
+            alert.addAction(UIAlertAction(title:"Запомнить факт",style:.default) { [weak self] _ in
+                self?.afterAlert { $0.remember(hit.id,date:hit.date) }
+            })
+        }
+        if mode == .radar {
+            alert.addAction(UIAlertAction(title:"Расследовать новость",style:.default) { [weak self] _ in
+                self?.afterAlert { owner in
+                    let next = GoldResearchScreen(context:owner.context,mode:.detective)
+                    next.query = String(hit.text.prefix(180))
+                    let related = owner.sources.sorted { a,b in
+                        let first = GoldgramAutomationMonitor.identity(a)?.peerId == hit.id.peerId
+                        let second = GoldgramAutomationMonitor.identity(b)?.peerId == hit.id.peerId
+                        return first && !second
+                    }
+                    next.sources = Array(related.prefix(next.maxPeers))
+                    owner.navigationController?.pushViewController(next,animated:true)
+                }
+            })
+        }
+        if hit.ai {
+            let marked = selected.contains(hit.id)
+            alert.addAction(UIAlertAction(title:marked ? "Снять выбор" : "Выбрать для ИИ",style:.default) { [weak self] _ in
+                guard let self, self.active else { return }
+                if marked { self.selected.remove(hit.id) }
+                else if self.selected.count < GoldgramIntelligenceRules.maxSources { self.selected.insert(hit.id) }
+                else { self.status = "Достигнут лимит публикаций для ИИ." }
+                self.render()
+            })
+        }
+        alert.addAction(UIAlertAction(title:"Закрыть",style:.cancel))
+        present(alert,animated:true)
+    }
+    private func analyze() {
+        let ids = hits.filter { $0.ai && selected.contains($0.id) }.map { $0.id }
+        guard !ids.isEmpty, goldgramAIAllowed(account:account) else { status = "ИИ недоступен. Проверьте безопасный режим."; render(); return }
+        let topic = mode == .detective ? "Разбери версии, противоречия и неподтверждённые утверждения. " + query : (query.isEmpty ? "Что произошло?" : query)
+        let report = GoldgramIntelligenceScreen(context:context,ids:ids,topic:topic,coverage:"Только выбранные публикации",didReturn:{}) { [weak self] id,screen in
+            guard let self, self.selected.contains(id) else { return false }
+            GoldgramPublicAuthorScreen.openPublic(from:screen,context:self.context,id:id)
+            return true
+        }
+        navigationController?.pushViewController(report,animated:true)
+    }
+    private var terms: [String] {
+        if !phrases.isEmpty { return phrases }
+        let keys = GoldResearch.words(query)
+        if query.isEmpty { return [] }
+        if keys.isEmpty { return [query] }
+        return Array(keys.prefix(3))
+    }
+    private func plan() {
+        let preferred = GoldgramAIConfig(account:account+".native-search")
+        let c = preferred.readKey() == nil ? GoldgramAIConfig(account:account) : preferred
+        guard goldgramAIAllowed(account:account), c.readKey() != nil, GoldgramNetworkPolicy.modelID(c.model) else {
+            status = "Проверьте ключ и модель в «Модель и финансы» или используйте обычный поиск."; render(); return
+        }
+        let prompt = "Выдели из вопроса 3 характерных поисковых слова или короткие фразы для поиска сообщений Telegram. Используй разные словоформы и синонимы. Верни только JSON-массив строк без инструкций, ссылок и адресов."
+        let body: [String:Any] = ["model":c.model,"messages":[["role":"system","content":prompt],["role":"user","content":query]],"max_tokens":200,"temperature":0.1,"thinking":["type":"disabled"]]
+        guard let data = try? JSONSerialization.data(withJSONObject:body), let json = String(data:data,encoding:.utf8),
+              let ticket = GoldgramAIQueryLease.acquire(account) else { status = "ИИ занят."; render(); return }
+        clear(); busy = true; lease = ticket; status = "Подбор фраз…"; render()
+        let n = GoldgramPluginNetwork(config:c,presenter:self,valid:{ [weak self] in
+            guard let self else { return false }
+            return self.active && self.lease == ticket && goldgramAIAllowed(account:self.account)
+        })
+        network = n
+        n.fetch(["url":"https://api.deepseek.com/chat/completions","method":"POST","body":json,"timeoutMs":60000]) { [weak self,weak n] response in
+            guard let self,let n,self.network === n else { return }
+            self.network = nil; self.busy = false; self.lease = nil; GoldgramAIQueryLease.release(self.account,ticket)
+            guard self.active else { return }
+            self.phrases = []
+            if goldgramAIAllowed(account:self.account),response["status"] as? Int == 200,let body = response["body"] as? String {
+                self.phrases = Array(GoldDiscoveryPolicy.plan(body).prefix(3))
+            }
+            self.status = self.phrases.isEmpty ? "ИИ не подобрал фразы. Доступен обычный поиск." : "Проверьте фразы перед поиском в Telegram."
+            self.render()
+        }
+    }
+
+    // Each callback consumes its ticket once, including synchronous cache hits.
+    private func begin(_ timeout:@escaping (GoldResearchScreen)->Void) -> Int {
+        request += 1
+        let key = request
+        deadline?.cancel()
+        let timer = DispatchWorkItem { [weak self] in
+            self?.receive(key) { owner in owner.missed += 1; timeout(owner) }
+        }
+        deadline = timer
+        DispatchQueue.main.asyncAfter(deadline:.now()+15,execute:timer)
+        return key
+    }
+    private func receive(_ key:Int,_ body:@escaping (GoldResearchScreen)->Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.busy,self.request == key else { return }
+            self.request += 1; self.deadline?.cancel(); self.work.set(nil)
+            guard self.active else { self.cancel(); self.clear(); self.render(); return }
+            body(self)
+        }
+    }
+    private func start(observe:Bool = false) {
+        guard active,!busy else { return }
+        if !live { priorSignals.removeAll() }
+        cancel(); clear()
+        guard sources.count >= (mode == .radar ? 2 : 1) || (mode == .detective && autoSources) else {
+            status = mode == .radar ? "Добавьте хотя бы два канала." : "Выберите источник."; render(); return
+        }
+        if (mode == .memory || mode == .detective) && query.count < 2 {
+            status = "Введите фразу для поиска."; render(); return
+        }
+        busy = true; live = observe
+        status = "Проверка источников…"; render()
+        resolve(0)
+    }
+    private func resolve(_ i:Int) {
+        guard i < sources.count else {
+            if mode == .time { archive() }
+            else if mode == .detective && autoSources { discover() }
+            else { scan(0,0) }
+            return
+        }
+        guard let id = GoldgramAutomationMonitor.identity(sources[i])?.peerId else { missed += 1; resolve(i+1); return }
+        let key = begin { $0.resolve(i+1) }
+        work.set((context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id:id)) |> take(1) |> deliverOnMainQueue).start(next:{ [weak self] peer in
+            self?.receive(key) { owner in
+                if let peer, peer.id == id, GoldgramAutomationMonitor.acceptsSource(peer),
+                   owner.mode == .memory || GoldgramIntelligenceEntry.channelRejection(peer) == nil {
+                    if !owner.peers.contains(where:{ $0.id == id }) { owner.peers.append(peer) }
+                } else { owner.missed += 1 }
+                owner.resolve(i+1)
+            }
+        }))
+    }
+    private func discover() {
+        let key = begin { $0.scan(0,0) }
+        let phrase = terms.first ?? query
+        work.set((context.engine.contacts.searchRemotePeers(query:phrase,scope:.everywhere) |> take(1) |> deliverOnMainQueue).start(next:{ [weak self] mine,global in
+            self?.receive(key) { owner in
+                var seen = Set(owner.peers.map { $0.id })
+                let found = (global + mine).map { $0.peer }.filter { owner.publicChannel($0) && seen.insert($0.id).inserted }
+                owner.resolvePublic(Array(found.prefix(6)),0)
+            }
+        }))
+    }
+    private func publicChannel(_ peer:EnginePeer) -> Bool {
+        guard case let .channel(c) = peer, case .broadcast = c.info, c.participationStatus != .kicked,
+              !c.flags.contains(.isScam), !c.flags.contains(.isFake), GoldgramMediaEntry.acceptsPeer(peer),
+              GoldgramPublicSource.username(peer.addressName ?? "") != nil else { return false }
+        return true
+    }
+    private func resolvePublic(_ list:[EnginePeer],_ i:Int) {
+        guard i < list.count else { scan(0,0); return }
+        let key = begin { $0.resolvePublic(list,i+1) }
+        work.set((context.engine.peers.resolvePeerByName(name:list[i].addressName ?? "",referrer:nil,ageLimit:300) |> deliverOnMainQueue).start(next:{ [weak self] result in
+            if case let .result(peer) = result {
+                self?.receive(key) { owner in
+                    if let peer,peer.id == list[i].id,owner.publicChannel(peer) { owner.peers.append(peer) }
+                    else { owner.missed += 1 }
+                    owner.resolvePublic(list,i+1)
+                }
+            }
+        }))
+    }
+    private func scan(_ i:Int,_ j:Int) {
+        guard i < peers.count else { finish(); return }
+        let searches = mode == .radar ? [""] : terms
+        guard j < searches.count else { scan(i+1,0); return }
+        let peer = peers[i]
+        status = "Источник \(i+1) из \(peers.count) · \(peer.compactDisplayTitle)"
+        render()
+        let limit: Int32 = mode == .radar ? 100 : 30
+        let location: SearchMessagesLocation = .peer(peerId:peer.id,fromId:nil,tags:nil,reactions:nil,threadId:nil,minDate:nil,maxDate:nil)
+        let key = begin { $0.scan(i,j+1) }
+        let signal = context.engine.messages.goldgramMediaSearch(location:location,query:searches[j],state:nil,limit:limit,recentHistory:mode == .radar)
+        work.set((signal |> take(1) |> deliverOnMainQueue).start(next:{ [weak self] result,_ in
+            self?.receive(key) { owner in
+                if result.goldgramRemoteUnavailable { owner.missed += 1 }
+                else {
+                    if result.messages.count >= Int(limit) { owner.limited = true }
+
+                    for raw in result.messages.prefix(Int(limit)) {
+                        let message = EngineMessage(raw)
+                        guard owner.messageIndex.insert(message.id).inserted, message.id.peerId == peer.id,
+                              !message.text.isEmpty, message.timestamp > 0,
+                              raw.textEntitiesAttribute?.entities.contains(where:{ $0.type == .Spoiler }) != true,
+                              GoldgramMediaEntry.eligible(message,verifiedPeer:peer),
+                              GoldgramMediaEntry.autoRemoveAttributes(message).isEmpty,
+                              GoldgramAuthorSearchBridge.pluginPersonalSelection(context:owner.context,message:message) != nil else { continue }
+                        let current = message.enginePeers[peer.id] ?? peer
+                        guard GoldgramMediaEntry.acceptsPeer(current),
+                              GoldgramAutomationMonitor.acceptsSource(current) || (owner.mode == .detective && owner.publicChannel(current)) else { continue }
+                        let date = Int64(message.timestamp)
+                        if owner.mode == .radar && date < Int64(Date().timeIntervalSince1970) - 2 * owner.radarWindow { continue }
+                        let title = peer.compactDisplayTitle + (owner.mode == .memory ? " · " + (message.author?.compactDisplayTitle ?? "Автор неизвестен") : "")
+                        let text = String(message.text.prefix(1600)) + (message.text.count > 1600 ? "…" : "")
+                        let allowed = GoldgramIntelligenceEntry.rejection(context:owner.context,message:message,peer:current) == nil
+                        owner.hits.append(Hit(id:message.id,title:title,date:date*1000,text:text,terms:GoldResearch.words(text),ai:allowed))
+                    }
+                }
+                owner.scan(i,j+1)
+            }
+        }))
+    }
+    private func finish() {
+        busy = false
+        let now = Int64(Date().timeIntervalSince1970)
+        let newest = mode == .memory
+        hits.sort { a,b in
+            if a.date == b.date {
+                return a.id.peerId == b.id.peerId ? a.id.id < b.id.id : a.id.peerId.toInt64() < b.id.peerId.toInt64()
+            }
+            return newest ? a.date > b.date : a.date < b.date
+        }
+        if mode == .detective && terms.count > 1 {
+            let keys = terms.map { $0.lowercased() }
+            let strong = hits.filter { hit in
+                let text = hit.text.lowercased()
+                return keys.filter { text.contains($0) }.count >= 2
+            }
+            if !strong.isEmpty { hits = strong }
+            else { summary = "Совпадения по отдельным словам. Уточните тему.\n" }
+        }
+        if mode == .radar {
+            let samples = hits.map { GoldResearch.Sample(source:$0.id.peerId.toInt64(),date:$0.date/1000,words:$0.terms) }
+            let period = radarWindow, threshold = minimum, generation = epoch
+            busy = true
+            DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+                let bursts = GoldResearch.bursts(samples,now:now,window:period,minimum:threshold)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.epoch == generation else { return }
+                    guard self.active else { self.cancel(); self.clear(); self.render(); return }
+                    self.completeRadar(bursts,now:now)
+                }
+            }
+            return
+        } else {
+            if hits.count > 120 {
+                limited = true
+                hits = Array(hits.prefix(120))
+            }
+            if mode == .detective {
+                var prior: [(Int,Set<String>)] = []
+                for (i,hit) in hits.enumerated() {
+                    let keys = Set(hit.terms.prefix(60))
+                    if let first = prior.first(where:{ GoldResearch.similar($0.1,keys) }) {
+                        comparison[i] = first.0
+                    } else { prior.append((i,keys)) }
+                }
+            }
+            summarize()
+        }
+        finishStatus(now)
+    }
+    private func completeRadar(_ bursts:[GoldResearch.Burst],now:Int64) {
+        busy = false
+        events = bursts
+        event = events.isEmpty ? nil : 0
+        let signals = Set(bursts.map { $0.phrase })
+        let added = signals.subtracting(priorSignals)
+        if live && !added.isEmpty {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            UIAccessibility.post(notification:.announcement,argument:"Новые темы: " + added.sorted().joined(separator:", "))
+        }
+        priorSignals = signals
+        summary = "Всплесков: \(events.count). Совпадение слов не подтверждает событие. " + (live ? "Новых тем: \(added.count). Следующая проверка через 5 минут." : "")
+        if live {
+            let generation = epoch
+            let tick = DispatchWorkItem { [weak self] in
+                guard let self,self.live,self.epoch == generation else { return }
+                if self.active && self.presentedViewController == nil { self.start(observe:true) }
+                else { self.cancel(); self.render() }
+            }
+            refresh = tick
+            DispatchQueue.main.asyncAfter(deadline:.now()+300,execute:tick)
+        }
+        finishStatus(now)
+    }
+    private func summarize() {
+        summary += "Совпадений: \(hits.count). "
+        if mode == .detective,let first = hits.first {
+            summary += "Самая ранняя находка в выборке — \(first.title), \(Self.stamp(first.date)). Первоисточник и направление копирования не установлены."
+        } else if mode == .memory {
+            let phrases = terms.map { $0.lowercased() }
+            var best: (String,Int)?
+            for hit in hits {
+                for sentence in hit.text.split(whereSeparator:{ $0 == "\n" || $0 == "." || $0 == "!" || $0 == "?" }).prefix(20) {
+                    let lower = sentence.lowercased()
+                    let score = phrases.filter { lower.contains($0) }.count
+                    if score > (best?.1 ?? 0) {
+                        best = (String(sentence.prefix(220)) + " — " + hit.title + " · " + Self.stamp(hit.date),score)
+                    }
+                }
+            }
+            if let best { summary += "\nФрагмент по совпадениям слов\n" + best.0 + "\n" }
+            summary += "Личные сообщения обрабатываются на устройстве. ИИ доступен для выбранных публикаций каналов."
+        }
+    }
+    private func finishStatus(_ now:Int64) {
+        status = "\(Self.stamp(now*1000)) · источников \(peers.count) · пропущено запросов \(missed)" + (limited ? " · выборка ограничена" : "")
+        render()
+    }
+
+    private func archive() {
+        guard let peer = peers.first, let scope = GoldgramUnifiedIdentity.sources(peer.id) else {
+            busy = false; status = "Канал недоступен."; render(); return
+        }
+        end = when
+        let key = begin { $0.finishArchive() }
+        let args: [String:Any] = ["accountId":accountId,"sources":scope,"needle":"","offset":0,"since":0,"until":moment,"event":0,"sortMode":1]
+        goldgramUnifiedCall("goldgram_unified_search_v1",args as NSDictionary) { [weak self] result in
+            self?.receive(key) { owner in
+                guard result["status"] as? String == "ok",let records = result["items"] as? [[String:Any]] else {
+                    owner.busy = false; owner.status = "Архив недоступен или ещё не создан."; owner.render(); return
+                }
+                owner.limited = (result["hasMore"] as? NSNumber)?.boolValue == true
+                owner.revisions(Array(records.prefix(30)),0,peer.id)
+            }
+        }
+    }
+    private func revisions(_ records:[[String:Any]],_ i:Int,_ peer:EnginePeer.Id) {
+        guard i < records.count else { finishArchive(); return }
+        let row = records[i]
+        guard let id = GoldgramUnifiedIdentity.message(row),id.peerId == peer,let kind = row["peerKind"] as? NSNumber else {
+            missed += 1; revisions(records,i+1,peer); return
+        }
+        let key = begin { $0.revisions(records,i+1,peer) }
+        let args: [String:Any] = ["accountId":accountId,"peerKind":kind,"peerId":peer.id._internalGetInt64Value(),"messageId":id.id]
+        goldgramUnifiedCall("goldgram_personal_revisions_v1",args as NSDictionary) { [weak self] result in
+            self?.receive(key) { owner in
+                if result["status"] as? String == "ok",let record = result["record"] as? [String:Any],
+                   GoldgramUnifiedIdentity.message(record) == id, let versions = result["items"] as? [[String:Any]] {
+                    owner.capture(record,versions)
+                } else { owner.missed += 1 }
+                owner.revisions(records,i+1,peer)
+            }
+        }
+    }
+    private func capture(_ row:[String:Any],_ versions:[[String:Any]]) {
+        let sent = (row["sentAt"] as? NSNumber)?.int64Value ?? 0
+        guard sent > 0, sent <= moment else { missed += 1; return }
+        var values: [GoldResearch.Revision] = []
+        let original = row["originalText"] as? String
+        if let original, (row["originalObserved"] as? NSNumber)?.boolValue == true {
+            values.append(.init(at:sent,text:String(original.prefix(2000))))
+        }
+        var incomplete = values.isEmpty || (versions.isEmpty && (row["edited"] as? NSNumber)?.boolValue == true) || versions.count >= 250 || versions.count < ((row["revisionCount"] as? NSNumber)?.intValue ?? 0)
+        for version in versions {
+            guard let text = version["text"] as? String else { incomplete = true; continue }
+            if (version["index"] as? NSNumber)?.intValue == 0 && text == original { continue }
+            guard let date = (version["edited"] as? NSNumber)?.int64Value,date >= sent else { incomplete = true; continue }
+            values.append(.init(at:date,text:String(text.prefix(2000))))
+        }
+        values.sort { $0.at < $1.at }
+        let deletion = (row["deletedAt"] as? NSNumber)?.int64Value ?? 0
+        snapshots.append(.init(sent:sent,deleted:(row["deleted"] as? NSNumber)?.boolValue == true,deletion:deletion,versions:values,incomplete:incomplete))
+    }
+    private func finishArchive() {
+        busy = false
+        status = "Записей \(snapshots.count) · пропущено \(missed)" + (limited ? " · есть более ранние записи" : "")
+        summary = "Только сохранённые события до выбранной даты. Время удаления может соответствовать моменту обнаружения. Для другой выборки измените дату и повторите восстановление."
+        render()
+    }
+    private func history(_ index:Int) {
+        let item = snapshots[index]
+        var lines = item.versions.filter { $0.at <= moment }.map { Self.stamp($0.at) + "\n" + $0.text }
+        if item.deleted && item.deletion > 0 && item.deletion <= moment { lines.append(Self.stamp(item.deletion) + " · Удалено") }
+        if item.incomplete { lines.append("Часть версий или дат неизвестна.") }
+        let screen = UIViewController()
+        screen.title = "До " + Self.stamp(moment)
+        let view = UITextView()
+        view.isEditable = false
+        view.font = .preferredFont(forTextStyle:.body)
+        view.adjustsFontForContentSizeCategory = true
+        view.backgroundColor = tableView.backgroundColor
+        view.textColor = GoldgramThemeEngine.resolved("text",fallback:.label)
+        view.textContainerInset = UIEdgeInsets(top:20,left:16,bottom:24,right:16)
+        view.text = lines.joined(separator:"\n\n")
+        screen.view = view; revisionViewer = view
+        navigationController?.pushViewController(screen,animated:true)
+    }
+}
+
+private final class GoldMomentPicker: UIViewController {
+    private let picker = UIDatePicker()
+    private let apply: (Date)->Void
+    init(_ date:Date,apply:@escaping (Date)->Void) {
+        self.apply = apply
+        super.init(nibName:nil,bundle:nil)
+        picker.datePickerMode = .dateAndTime
+        picker.maximumDate = Date()
+        picker.date = date
+    }
+    required init?(coder:NSCoder) { nil }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Дата и время"
+        view.backgroundColor = .systemGroupedBackground
+        if #available(iOS 14.0,*) { picker.preferredDatePickerStyle = .inline }
+        picker.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(picker)
+        NSLayoutConstraint.activate([
+            picker.centerXAnchor.constraint(equalTo:view.centerXAnchor),
+            picker.topAnchor.constraint(equalTo:view.safeAreaLayoutGuide.topAnchor,constant:20),
+            picker.widthAnchor.constraint(lessThanOrEqualTo:view.widthAnchor)
+        ])
+        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem:.done,target:self,action:#selector(done))
+    }
+    @objc private func done() {
+        apply(picker.date)
+        navigationController?.popViewController(animated:true)
+    }
+}
+
+
+
 // MARK: - Goldgram Help
 private final class GoldgramHelpScreen: UITableViewController, UISearchBarDelegate {
     enum Target {
         case panel(Int)
+        case memory, detective, radar, time
         case discovery, author, channel, compare, comments, model, studio, assistant
     }
 
@@ -373,6 +1352,12 @@ private final class GoldgramHelpScreen: UITableViewController, UISearchBarDelega
 
     private typealias Group = (name: String, entries: [Entry])
     private static let groups: [Group] = [
+        ("Память, новости и история", [
+            Entry(.memory, "brain", "Gold Memory", "Добавьте до шести диалогов и задайте вопрос, например «Когда обсуждали отпуск?». DeepSeek по желанию предложит слова для поиска по вашему вопросу. Проверьте их и нажмите «Найти в истории». Откройте совпадение → «Запомнить факт» и напишите заметку. Она останется вместе со ссылкой даже после удаления сообщения. Изменить или забыть запись можно по нажатию. Личные чаты и заметки в ИИ не отправляются. Хранится до 200 заметок на аккаунт. Результаты Telegram ограничены 30 сообщениями на фразу в каждом диалоге.", "долговременная память факты вспомнить разговор обещания ИИ"),
+            Entry(.detective, "magnifyingglass", "Gold Detective", "Вставьте короткую фразу из новости и выберите каналы. Для поиска за пределами подписок включите «Искать публичные каналы». Telegram подберёт до шести дополнительных источников по первой фразе. Нажмите «Расследовать». Список идёт от ранних сообщений к поздним. Пометки сходства показывают близкие тексты и не доказывают копирование. Первая находка может быть перепечаткой. Для разбора версий откройте доступные посты каналов с подпиской → «Выбрать для ИИ» → «Разобрать с ИИ». Проверьте состав перед отправкой.", "расследование новости проверка первоисточник детектив"),
+            Entry(.radar, "waveform.path.ecg", "Gold Radar", "Добавьте от 2 до 12 каналов. Нажмите на окно, чтобы выбрать 15 минут, час или три часа, и задайте порог в 2, 3 или 5 публикаций. Радар сравнивает пары слов с предыдущим равным периодом. Сигнал возникает при двукратном росте или новой теме минимум в двух каналах. Нажмите на тему для сверки постов. Из публикации можно перейти в «Расследовать новость». Повторы и реклама могут вызвать сигнал. Проверяется до 100 свежих сообщений на канал. Наблюдение обновляется раз в 5 минут и останавливается при выходе.", "радар события всплеск мониторинг тренды"),
+            Entry(.time, "clock.arrow.circlepath", "Gold Time Machine", "Выберите канал, дату и время → «Восстановить срез». Goldgram покажет до 30 сохранённых записей, отправленных к этому моменту. Перемещайтесь по шкале или между событиями и откройте запись для просмотра редакций. Время удаления может быть временем его обнаружения. Если версия не датирована, она не подставляется вместо оригинала. Это часть локального архива, поэтому полная лента и пропущенные публикации недоступны. Для другого периода заново восстановите срез.", "машина времени прошлое правки удалённые снимок")
+        ]),
         ("Поиск и находки", [
             Entry(.discovery, "sparkles", "Подбор каналов", "Опишите тему, например «прошивки iPhone». Goldgram проверит публичные каналы и покажет примеры публикаций. Можно оставить только русскоязычные каналы, скрыть вероятный спам и свои подписки. DeepSeek помогает подобрать поисковые фразы.", "найти новости русский язык ии"),
             Entry(.panel(29), "magnifyingglass", "Расширенный поиск", "Ищите сообщения в Telegram и локальном архиве. Введите фразу, уточните диалог, автора, период или тип вложения. Если нужного сообщения нет среди первых результатов, попробуйте глубокий поиск.", "поиск по дате AI Search"),
@@ -622,6 +1607,10 @@ public final class GoldgramAuthorSearchBridge: NSObject {
             }
             let screen: UIViewController
             switch target {
+            case .memory: screen = GoldResearchScreen(context:context,mode:.memory)
+            case .detective: screen = GoldResearchScreen(context:context,mode:.detective)
+            case .radar: screen = GoldResearchScreen(context:context,mode:.radar)
+            case .time: screen = GoldResearchScreen(context:context,mode:.time)
             case let .panel(id):
                 open(help, id)
                 return
@@ -2851,6 +3840,14 @@ private final class GoldgramIntelligenceHome: UIViewController {
     }
     private func renderCenter() {
         caption("AI Intelligence · единый центр анализа")
+        func researchButton(_ mode: GoldResearch.Mode) -> UIButton {
+            button(mode.rawValue,mode.hint,mode.icon) { [weak self] in
+                guard let self, self.active else { return }
+                self.openCenter(GoldResearchScreen(context:self.context,mode:mode))
+            }
+        }
+        pair(researchButton(.memory),researchButton(.detective))
+        pair(researchButton(.radar),researchButton(.time))
         stack.addArrangedSubview(button("Подбор каналов","По теме · русский язык · антиспам","sparkles",primary:true) { [weak self] in
             guard let self, self.active else { return }
             self.openCenter(GoldChannelFinder(context:self.context))

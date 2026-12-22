@@ -686,8 +686,68 @@ assert 'isCurrentAccount(context)' in routes and 'weak help' in routes
 ids = [int(x) for x in re.findall(r'Entry\(\.panel\((\d+)\)', guide)]
 assert sorted(ids) == [0,3,4,5,6,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40]
 deep = re.findall(r'Entry\(\.(\w+),', guide)
-assert sorted(deep) == sorted('discovery author channel compare comments model studio assistant'.split())
+assert sorted(deep) == sorted('discovery author channel compare comments model studio assistant memory detective radar time'.split())
 assert all('case .' + key + ':' in routes for key in deep)
 assert 'words.allSatisfy' in guide and 'visibleGroups[indexPath.section].entries[indexPath.row]' in guide
 assert 'open?(entry.target)' in guide and 'UserDefaults' not in guide
-print('Goldgram Help: 26 dashboard targets and 8 direct links PASS')
+print('Goldgram Help: 26 dashboard targets and 12 direct links PASS')
+
+# Gold research policies are the production implementations, compiled without UIKit.
+research = native.split('// BEGIN GOLD_RESEARCH_V1\n',1)[1].split('// END GOLD_RESEARCH_V1',1)[0]
+research_screen = native.split('private final class GoldResearchScreen:',1)[1].split('// MARK: - Goldgram Help',1)[0]
+for mode in ('memory','detective','radar','time'):
+    assert f'Entry(.{mode},' in guide
+    assert f'case .{mode}: screen = GoldResearchScreen(context:context,mode:.{mode})' in routes
+    assert f'researchButton(.{mode})' in native
+for guard in ('GoldgramMediaEntry.eligible','GoldgramMediaEntry.autoRemoveAttributes','pluginPersonalSelection',
+              'GoldgramIntelligenceEntry.rejection','goldgramAIAllowed','GoldgramAIQueryLease.acquire',
+              'self.request == key','self.epoch == generation','GoldgramArchiveChanged','journalPurge',
+              'GoldgramUnifiedIdentity.message(record) == id','self.active','completeFileProtection',
+              'UIApplication.didEnterBackgroundNotification','GoldgramPersonalStore.url(account:accountId)',
+              'GoldgramPublicAuthorScreen.openPublic','GoldgramIntelligenceScreen(context:context,ids:ids'):
+    assert guard in research_screen, guard
+for bad in ('joinChannel','sendMessage(','URLSession','skipRequestConfirmation','UserDefaults','sqlite3_'):
+    assert bad not in research_screen
+assert research_screen.count('.fetch(') == 1
+assert '"role":"user","content":query' in research_screen
+machine = research_screen.split('private func archive()',1)[1]
+assert 'goldgram_personal_revisions_v1' in machine and 'goldgram_unified_search_v1' in machine
+assert '.fetch(' not in machine and 'latestText' not in machine
+research_cases = r'''
+private func checkResearch() {
+    typealias R = GoldResearch
+    let words = R.words("Когда Вологда мост и МОСТ, где Вологда?")
+    precondition(words == ["вологда","мост"])
+    let a = Set(["one","two","three","four","five","six"])
+    precondition(R.similar(a,a))
+    precondition(!R.similar(a,Set(["one","two"])))
+    func row(_ channel:Int64,_ time:Int64) -> R.Sample {
+        R.Sample(source:channel,date:time,words:words)
+    }
+    func scan(_ values:[R.Sample]) -> [R.Burst] {
+        R.bursts(values,now:100,window:10,minimum:3)
+    }
+    let fresh = [row(1,100),row(1,98),row(2,91)]
+    precondition(scan(fresh).count == 1 && scan(fresh)[0].channels == 2)
+    precondition(scan([row(1,99),row(1,97),row(1,94)]).isEmpty)
+    precondition(scan([row(1,100),row(2,98),row(2,90),row(2,101)]).isEmpty)
+    precondition(scan(fresh + [row(1,90),row(1,81)]).isEmpty)
+    precondition(scan(fresh + [row(1,90),row(2,80)])[0].earlier == 1)
+    let versions = [R.Revision(at:10,text:"before"),R.Revision(at:20,text:"after")]
+    let s = R.Snapshot(sent:10,deleted:true,deletion:30,versions:versions,incomplete:false)
+    precondition(s.state(at:9) == nil)
+    precondition(s.state(at:10)?.1 == "before" && s.state(at:19)?.1 == "before")
+    precondition(s.state(at:20)?.1 == "after" && s.state(at:30)?.0 == "Удалено к этому моменту")
+    let gap = R.Snapshot(sent:1,deleted:false,deletion:0,versions:versions,incomplete:true)
+    precondition(gap.state(at:5)?.0 == "Версия неизвестна")
+    precondition(gap.state(at:20)?.0.contains("Неполная") == true)
+}
+checkResearch()
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp) / 'main.swift'
+    binary = Path(tmp) / 'research'
+    source.write_text("import Foundation\n" + research + research_cases)
+    subprocess.run(["swiftc", str(source), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+print("Gold research navigation and privacy guards PASS")
