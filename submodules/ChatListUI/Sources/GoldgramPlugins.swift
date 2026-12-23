@@ -2492,6 +2492,137 @@ private final class GoldgramPluginStudio: UIViewController, UITextViewDelegate {
 }
 // END GOLDGRAM_STUDIO_UI
 
+// Native Workspace adapter. No file or conversation access from JavaScript.
+@MainActor
+final class GoldWorkspaceOU {
+    private let store: GoldgramPluginStore
+    private let account: String
+    private var session: URLSession?
+    private var finish: ((GoldgramOUFinanceLedger.Outcome,[String:Int])->Void)?
+    init(account:String,current:@escaping ()->Bool) {
+        self.account = account
+        store = GoldgramPluginStore(account:account,isCurrent:current)
+    }
+    private func commander() -> GoldgramPluginRecord? {
+        store.refresh()
+        guard store.isCurrent(), store.failure == nil, !store.state.safe else { return nil }
+        return store.state.plugins.first { p in
+            p.enabled && GoldgramPluginStore.profileEngine(p) && p.manifest.required.isSubset(of:Set(p.grants)) &&
+            Set(["gold.ai","network.fetch","storage"]).isSubset(of:Set(p.grants))
+        }
+    }
+    func controls(ou:Bool) -> UIViewController? {
+        guard let p = commander() else { return nil }
+        if ou { return GoldgramOUChatScreen(store:store,record:p,account:account) }
+        return GoldgramPersonalChatScreen(store:store,record:p,account:account)
+    }
+    func models() -> [String] {
+        guard let p = commander() else { return [] }
+        let state = GoldgramOUCoreStore(account:account+"."+p.id.uuidString).read()
+        let names = state.personalModels.map { $0.id }
+        if let selected = state.selectedModel, names.contains(selected) {
+            return [selected] + names.filter { $0 != selected }
+        }
+        return names
+    }
+    func cancel() {
+        session?.invalidateAndCancel()
+        session = nil
+        let close = finish
+        finish = nil
+        close?(.stopped,[:])
+    }
+    func run(presenter:UIViewController,modelID:String,history:[[String:String]],prompt:String,question:String,
+             style:GoldgramOUResponseStyle,maximum:Bool,confirm:Bool,valid:@escaping ()->Bool,
+             progress:@escaping (String)->Void,complete:@escaping (String?,Bool,String)->Void) {
+        guard let p = commander(),valid() else { complete(nil,false,"Включите AI Commander и проверьте разрешения."); return }
+        let scope = account+"."+p.id.uuidString
+        let storage = GoldgramOUCoreStore(account:scope)
+        let credential = GoldgramOUCredential(account:scope)
+        let state = storage.read()
+        guard let key = credential.read(),let model = state.personalModels.first(where:{ $0.id == modelID }),
+              let url = URL(string:GoldgramOUProtocol.completionURL) else { complete(nil,false,"Задайте ключ OU и обновите модели в AI Commander."); return }
+        var tuned = state
+        tuned.responseStyle = style
+        tuned.personalLengthOverride = maximum ? "unbounded" : nil
+        tuned.personalOutputTokens = maximum ? state.personalOutputTokens : nil
+        let plan = tuned.personalPlan(for:modelID)
+        guard let data = GoldgramOUProtocol.payload(model:modelID,history:state.personalContext ? history : [],question:question,
+            prompt:prompt,style:style,adaptive:true,personalOutputTokens:tuned.personalOutputTokens,personalPlan:plan,
+            personalLengthOverride:tuned.personalLengthOverride) else { complete(nil,false,"Запрос не помещается в контекст OU."); return }
+        let usage = p.grants.contains("gold.ai.usage")
+        let warnings = storage.financeWarnings(projected:GoldgramOUProtocol.requestEstimate(data,model:model)?.cost,canUsage:usage,canBalance:p.grants.contains("gold.ai.balance"))
+        let check = { [weak self] () -> Bool in
+            guard valid(),let now = self?.commander() else { return false }
+            return now.id == p.id && now.code == p.code && now.grants == p.grants && credential.read() == key
+        }
+        let launch = { [weak self] in
+            guard let self,check(),storage.read() == state,let lease = GoldgramPluginRun.reserve(account:self.account,id:p.id) else {
+                complete(nil,false,"OU занят или настройки изменились."); return
+            }
+            var saved = state
+            saved.balanceDirty = true
+            let op = UUID()
+            if usage && saved.financeEpoch == nil { saved.financeEpoch = UUID() }
+            guard storage.write(saved) else { GoldgramPluginRun.releaseUpdateLease(lease); complete(nil,false,"Ошибка сохранения OU."); return }
+            if usage {
+                guard let epoch = saved.financeEpoch,var ledger = storage.financeLedger(epoch:epoch),
+                      ledger.begin(id:op,now:Date(),model:modelID,profile:nil),storage.writeFinance(ledger) else {
+                    GoldgramPluginRun.releaseUpdateLease(lease); complete(nil,false,"Журнал расходов OU недоступен."); return
+                }
+            }
+            self.finish = { outcome,tokens in
+                GoldgramPluginRun.releaseUpdateLease(lease)
+                if usage,let epoch = saved.financeEpoch,storage.read().financeEpoch == epoch,
+                   var ledger = storage.financeLedger(epoch:epoch),
+                   ledger.finish(id:op,outcome:outcome,usage:tokens,estimateUSD:GoldgramOUProtocol.listEstimate(model,usage:tokens)) {
+                    _ = storage.writeFinance(ledger)
+                }
+            }
+            let large = plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit
+            let transport = GoldgramSSETransport(providerName:"OpenUncensored",largeResponse:true,extendedResponse:large,update:{ [weak self] value in
+                guard let self,self.finish != nil else { return }
+                guard check() else { self.cancel(); complete(nil,false,"Доступ к OU изменился."); return }
+                progress(value.text)
+            },result:{ [weak self] value,error in
+                guard let self,let close = self.finish else { return }
+                self.finish = nil
+                self.session?.finishTasksAndInvalidate()
+                self.session = nil
+                let cut = value?.reason == "length"
+                close(value?.done == true ? (cut ? .truncated : .completed) : .incomplete,value?.usage ?? [:])
+                guard check(),let value,value.done,!value.text.isEmpty else { complete(nil,false,error ?? "Поток OU прерван."); return }
+                complete(value.text,cut,"")
+            })
+            var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:large ? 300 : 180)
+            request.httpMethod = "POST"
+            request.httpBody = data
+            request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.setValue("text/event-stream",forHTTPHeaderField:"Accept")
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.httpShouldSetCookies = false
+            cfg.httpCookieStorage = nil
+            cfg.urlCache = nil
+            cfg.urlCredentialStorage = nil
+            cfg.timeoutIntervalForResource = large ? 1200 : 600
+            let session = URLSession(configuration:cfg,delegate:transport,delegateQueue:nil)
+            self.session = session
+            session.dataTask(with:request).resume()
+        }
+        let document = GoldgramPersonalChatRules.Document.requiresConfirmation(String(decoding:data,as:UTF8.self))
+        if confirm || document || !warnings.isEmpty || state.isManualPersonal(modelID) || plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit {
+            let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any]
+            let lines = (json?["messages"] as? [[String:String]] ?? []).compactMap { $0["content"] }
+            let alert = UIAlertController(title:"Передать контекст в OU?",message:([modelID,"Платный запрос · до \(plan.outputTokens) токенов"] + lines + warnings).joined(separator:"\n"),preferredStyle:.alert)
+            alert.addAction(UIAlertAction(title:"Отмена",style:.cancel) { _ in complete(nil,false,"Отменено") })
+            alert.addAction(UIAlertAction(title:"Передать",style:.default) { _ in launch() })
+            presenter.present(alert,animated:true)
+        } else { launch() }
+    }
+}
+
+
 final class GoldgramPluginManager: UITableViewController, UIDocumentPickerDelegate {
     private let store: GoldgramPluginStore
     private let aiAccount: String

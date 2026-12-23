@@ -776,7 +776,11 @@ mind = native.split('private final class GoldMindScreen:',1)[1].split('// BEGIN 
 for item in ('GoldgramAIQueryLease.acquire', 'GoldgramAIQueryLease.release', 'goldgramAIAllowed(account:',
              'Rules.webSources(result)', 'webSearch:web', '.completeFileProtection', 'stop()', 'loaded.account == book.account'):
     assert item in mind, item
-assert 'personalConsent:' not in mind and 'webConsent:' not in mind
+assert 'personalConsent:{ direct && valid() }' in mind and 'webConsent:' not in mind
+assert 'let direct = !web && !sensitive' in mind and 'var ask = false' in mind
+for marker in ('GoldWorkspace.command(draft)', 'Data(contentsOf:url) == data', 'checkpoint(item,in:&next)', 'thread.webSearchEnabled != true', 'ou.run(presenter:self'):
+    assert marker in mind, marker
+evo += native.split('// BEGIN GOLD_WORKSPACE_MODEL',1)[1].split('// END GOLD_WORKSPACE_MODEL',1)[0]
 assert 'Архив изменился. Обновите срез.' not in native
 assert store_source.count('"journalScopes":') == 2
 assert purge.index('archiveSQL("COMMIT;"') < purge.index('didCommit(scopes)')
@@ -800,6 +804,16 @@ private func checkEvolution() throws {
     precondition(GoldMindPolicy.intent("Проверь новость") == "Gold Detective")
     precondition(GoldMindPolicy.intent("Найди каналы") == "Подбор каналов")
     precondition(GoldMindPolicy.instruction(source:1,period:2,date:Date()).contains("site:github.com"))
+    var directory = GoldWorkspace.Folder()
+    let lastID = UUID()
+    for i in 1...8 { directory.checkpoint(id:lastID,title:"A",model:"OU",question:"Q",answer:"A",count:i) }
+    let disk = try JSONEncoder().encode(directory)
+    let decoded = try JSONDecoder().decode(GoldWorkspace.Folder.self,from:disk)
+    precondition(decoded.last == lastID && decoded.documents["START_HERE.md"]?.count == 5)
+    precondition(decoded.documents["START_HERE.md"]?.last?.version == 8)
+    precondition(GoldWorkspace.name("../file") == nil && GoldWorkspace.name("notes") == "notes.md")
+    precondition(GoldWorkspace.command("Сохрани всё") == "save" && GoldWorkspace.command("/continue") == "resume")
+    precondition(GoldWorkspace.command("Привет") == nil && GoldWorkspace.lengths.count == 4)
     typealias E = GoldEvolution
     var state = E.Settings(account:123)
     precondition(state.valid && state.desks.count == 2)
