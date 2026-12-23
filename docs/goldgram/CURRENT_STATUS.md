@@ -1,5 +1,17 @@
 # CURRENT_STATUS — verified checkpoint
 
+## 23.12.2026 · #449 · исправление компиляции Library в Gold Mind
+
+[Код e4546eb3e6447a375777ee63fe3a5c0437ddebdc](https://github.com/sviridovski/Telegram-iOS/commit/e4546eb3e6447a375777ee63fe3a5c0437ddebdc) поверх #448 одним коммитом. [#449 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51332921447). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
+
+[#448 FAILURE, попытка 2](https://github.com/sviridovski/Telegram-iOS/actions/runs/51302388407/job/158497104322). От создания до результата 37 мин 34 с с повтором, задание 12 минут. Раннер получен через 13 с после старта попытки, восстановлен Bazel по ключу #447, сохранение кэша и Mx пропущены, IPA нет. SwiftCompile ChatListUI выдал четыре ошибки в GoldgramAuthorSearch.swift. ImplicitStrongCapture на 915, 960, 965, устаревший UIDocumentPickerViewController на 919. Повторять #448 без правок бессмысленно. Последняя успешная сборка [#447](https://github.com/sviridovski/Telegram-iOS/actions/runs/51144346952).
+
+В GoldgramAuthorSearch.swift три вызова создания, правки и восстановления файла теперь используют общий метод editLibraryFile с одним слабым захватом и проверкой проекта. Импорт через UniformTypeIdentifiers и forOpeningContentTypes с asCopy. Без новых функций. Чаты OU и DeepSeek, параметры отправки, формат Library, архив и Collector не менялись.
+
+Проверены все четыре диагностики по логу. Добавлены статические проверки вызовов редактора и современного импорта. Локально пройдены статические проверки test_personal_metadata.py без блоков swiftc, патч меню, центр ИИ и проверка пробелов. Xcode и устройство не проверены.
+
+Приёмка #449. Gold OS → Gold Mind → Library. Создать файл, обновить текст, восстановить предыдущую версию, импортировать файл .md и убедиться, что он открывается после перезапуска. Проверка функциональности #448 остаётся открытой.
+
 ## 23.12.2026 · #448 · Gold Mind Workspace 2.0 · этапы 1 и 2
 
 [Код 8a56aabc78e98effff6fd8f5e4d93d2cd8adb097](https://github.com/sviridovski/Telegram-iOS/commit/8a56aabc78e98effff6fd8f5e4d93d2cd8adb097) поверх #447 одним коммитом. [#448 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51302388407). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
