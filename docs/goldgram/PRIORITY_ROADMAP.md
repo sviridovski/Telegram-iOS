@@ -1,5 +1,11 @@
 # PRIORITY ROADMAP — Goldgram
 
+## 23.12.2026 · #448 · Gold Mind Workspace 2.0 · этапы 1 и 2
+
+[Код 8a56aabc78e98effff6fd8f5e4d93d2cd8adb097](https://github.com/sviridovski/Telegram-iOS/commit/8a56aabc78e98effff6fd8f5e4d93d2cd8adb097) поверх #447 одним коммитом. [#448 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51302388407). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
+
+Goldgram → Evolution → Gold OS → Gold Mind. OU через включённый AI Commander и DeepSeek через AI-поиск или основной профиль, проекты, ветки, правка и повтор последнего вопроса через копию, поиск, закрепление. «Стиль» предлагает четыре длины, тон, эмоции, креативность, эмодзи, режим DeepSeek, число пар, поток, сохранение фрагмента. Обычная ручная отправка прямая, разрешение на автоотправку памяти отдельно. В Library есть /save («сохрани всё»), /continue («продолжаем с последней точки»), импорт UTF-8 и экспорт Markdown. Обновлена статья Gold Mind. Отдельная приёмка Time Machine из #447 остаётся открытой.
+
 ## 22.12.2026 · #447 · Evolution 1.0, этап 2 · Gold Mind, Gold Internet и Gold Time Machine
 
 [Код 9ecb1d0734549942ee245f8184db7a4f0791be8a](https://github.com/sviridovski/Telegram-iOS/commit/9ecb1d0734549942ee245f8184db7a4f0791be8a) поверх #446 одним коммитом. [#447 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51144346952). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
