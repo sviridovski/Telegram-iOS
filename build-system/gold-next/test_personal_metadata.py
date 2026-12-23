@@ -776,6 +776,10 @@ mind = native.split('private final class GoldMindScreen:',1)[1].split('// BEGIN 
 for item in ('GoldgramAIQueryLease.acquire', 'GoldgramAIQueryLease.release', 'goldgramAIAllowed(account:',
              'Rules.webSources(result)', 'webSearch:web', '.completeFileProtection', 'stop()', 'loaded.account == book.account'):
     assert item in mind, item
+assert mind.count('self.editLibraryFile(name,') == 3
+assert 'editor(name,text) { [weak self] value in' in mind
+assert 'UIDocumentPickerViewController(documentTypes:' not in mind
+assert 'UIDocumentPickerViewController(forOpeningContentTypes:types,asCopy:true)' in mind
 assert 'personalConsent:{ direct && valid() }' in mind and 'webConsent:' not in mind
 assert 'let direct = !web && !sensitive' in mind and 'var ask = false' in mind
 for marker in ('GoldWorkspace.command(draft)', 'Data(contentsOf:url) == data', 'checkpoint(item,in:&next)', 'thread.webSearchEnabled != true', 'ou.run(presenter:self'):

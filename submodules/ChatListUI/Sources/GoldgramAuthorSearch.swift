@@ -5,6 +5,7 @@ import NaturalLanguage
 import CoreFoundation
 import Darwin
 import UIKit
+import UniformTypeIdentifiers
 import TelegramCore
 import SwiftSignalKit
 import LocalizedPeerData
@@ -886,6 +887,13 @@ private final class GoldMindScreen: UITableViewController, UIDocumentPickerDeleg
     private func editor(_ name:String,_ text:String,apply:@escaping (String)->Void) {
         navigationController?.pushViewController(GoldWorkspaceEditor(name,text,apply:apply),animated:true)
     }
+    private func editLibraryFile(_ name:String,_ text:String) {
+        let owner = project
+        editor(name,text) { [weak self] value in
+            guard let self, self.project == owner else { return }
+            self.writeFile(name,value)
+        }
+    }
     @objc private func newConversation() {
         guard ready,active,ticket == nil else { return }
         reset()
@@ -912,11 +920,12 @@ private final class GoldMindScreen: UITableViewController, UIDocumentPickerDeleg
                     guard let name = GoldWorkspace.name(raw),name.uppercased() != "CURRENT_CHAT.MD",!names.contains(where:{ $0.localizedCaseInsensitiveCompare(name) == .orderedSame }) else {
                         self.report("Укажите новое имя без пути."); return
                     }
-                    self.editor(name,"") { [weak self] in self?.writeFile(name,$0) }
+                    self.editLibraryFile(name,"")
                 }
             case 3:
                 self.picking = self.project
-                let picker = UIDocumentPickerViewController(documentTypes:["public.plain-text","net.daringfireball.markdown"],in:.import)
+                let types = [UTType.plainText, UTType(filenameExtension:"md") ?? .plainText]
+                let picker = UIDocumentPickerViewController(forOpeningContentTypes:types,asCopy:true)
                 picker.delegate = self
                 self.present(picker,animated:true)
             default: self.fileActions(names[i-4])
@@ -957,12 +966,12 @@ private final class GoldMindScreen: UITableViewController, UIDocumentPickerDeleg
                 self.attached = name
                 self.report("Прикреплено · \(name). Перед отправкой проверьте фрагмент.")
             case 3:
-                self.editor(name,text) { [weak self] in self?.writeFile(name,$0) }
+                self.editLibraryFile(name,text)
             case 4:
                 let versions = Array((self.folder.documents[name] ?? []).reversed())
                 guard !versions.isEmpty else { self.report("Нет сохранённых версий."); return }
                 self.choose("Открыть для восстановления",versions.map { "v\($0.version) · "+DateFormatter.localizedString(from:$0.date,dateStyle:.short,timeStyle:.short) }) { index in
-                    self.editor(name,versions[index].body) { [weak self] in self?.writeFile(name,$0) }
+                    self.editLibraryFile(name,versions[index].body)
                 }
             default:
                 self.choose("Удалить все версии?",["Удалить"]) { _ in
