@@ -1,5 +1,11 @@
 # PRIORITY ROADMAP — Goldgram
 
+## 24.12.2026 · #452 · Gold Mind Memory 2.0, тёмные меню и балансы
+
+[Код d78cb9f895058462b36c081932f827c1a19b5f29](https://github.com/sviridovski/Telegram-iOS/commit/d78cb9f895058462b36c081932f827c1a19b5f29) поверх #451 одним коммитом. [#452 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51662397009). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
+
+Goldgram → Gold OS → Gold Mind → ⋯ → Балансы ❇️. Две независимые кнопки обновления, время и статус. Тёмные плитки, белые подписи, мятные акценты, перенос по словам. В ⋯ → Сводка памяти доступны поиск, добавление, правка и удаление. В Центре памяти есть построение из истории и настройки обмена сводками OU и DeepSeek. Временный чат очищается при сворачивании или выходе. Справка обновлена.
+
 ## 24.12.2026 · #451 · Gold Mind · меню, фото, память и перенос OU
 
 [Код 5f797c7e33240c40e1b55bb2dc16430ce9fdad22](https://github.com/sviridovski/Telegram-iOS/commit/5f797c7e33240c40e1b55bb2dc16430ce9fdad22) поверх #450 одним коммитом. [#451 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51584999507). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
