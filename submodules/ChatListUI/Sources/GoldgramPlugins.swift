@@ -2002,6 +2002,10 @@ private final class GoldgramPluginStudio: UIViewController, UITextViewDelegate {
     private var checked: String?
     private var previous: String?
     private var problem: String?
+    fileprivate func workspaceBrief(_ input:String) {
+        loadViewIfNeeded()
+        if !input.isEmpty { brief.text = String(input.prefix(2000)) }
+    }
     private let brief = UITextView()
     private let source = UITextView()
     private let stack = UIStackView()
@@ -2495,6 +2499,27 @@ private final class GoldgramPluginStudio: UIViewController, UITextViewDelegate {
 // Native Workspace adapter. No file or conversation access from JavaScript.
 @MainActor
 final class GoldWorkspaceOU {
+    static func drawer(project:String,items:[(UUID,String,Bool,Date)],active:UUID?,close:@escaping ()->Void,new:@escaping ()->Void,settings:@escaping ()->Void,choose:@escaping (UUID)->Void,manage:@escaping (UUID)->Void) -> UIView {
+        let data = items.map { GoldgramOUChatScreen.DialogueDrawer.Item(id:$0.0,title:$0.1,pinned:$0.2,updated:$0.3) }
+        return GoldgramOUChatScreen.DialogueDrawer(items:data,active:active,workspace:project,onClose:close,onNew:new,onSettings:settings,onChoose:choose,onManage:manage)
+    }
+    static func message(_ text:String,user:Bool,live:Bool) -> UITableViewCell {
+        let cell = GoldgramOUChatScreen.ConversationCell(style:.default,reuseIdentifier:nil)
+        cell.configure(user:user,truncated:false,partial:false)
+        let display = text.utf8.count > 65536 ? String(text.prefix(16000))+"\n… Нажмите для полного текста" : text
+        if user || live { cell.messageLabel.text = display }
+        else { cell.messageLabel.attributedText = GoldgramPersonalRichText.render(display) }
+        cell.messageLabel.accessibilityHint = user ? "Ваш вопрос" : "Ответ модели"
+        return cell
+    }
+    nonisolated static func extract(_ url:URL) -> (String?,String) {
+        switch GoldgramPersonalFileReader.read(url) {
+        case let .success(doc): return (doc.chunks.joined(separator:"\n"),doc.detail)
+        case let .failure(error): return (nil,error.message)
+        }
+    }
+
+
     private let store: GoldgramPluginStore
     private let account: String
     private var session: URLSession?
@@ -2515,6 +2540,10 @@ final class GoldWorkspaceOU {
         guard let p = commander() else { return nil }
         if ou { return GoldgramOUChatScreen(store:store,record:p,account:account) }
         return GoldgramPersonalChatScreen(store:store,record:p,account:account)
+    }
+    func contextEnabled() -> Bool {
+        guard let p = commander() else { return false }
+        return GoldgramOUCoreStore(account:account+"."+p.id.uuidString).read().personalContext
     }
     func models() -> [String] {
         guard let p = commander() else { return [] }
@@ -2645,6 +2674,11 @@ final class GoldgramPluginManager: UITableViewController, UIDocumentPickerDelega
         store.refresh()
         guard store.isCurrent(),store.failure == nil,store.record(id) != nil else { return nil }
         return GoldgramPluginDetail(store:store,id:id,account:aiAccount)
+    }
+    func workspaceStudio(_ input:String) -> UIViewController? {
+        guard let studio = makeStudio() as? GoldgramPluginStudio else { return nil }
+        studio.workspaceBrief(input)
+        return studio
     }
     func makeStudio() -> UIViewController? {
         store.refresh()
@@ -6687,7 +6721,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         private let onSettings:()->Void
         private let onChoose:(UUID)->Void
         private let onManage:(UUID)->Void
-        init(items:[Item],active:UUID?,imageMode:Bool = false,onClose:@escaping ()->Void,onNew:@escaping ()->Void,onSettings:@escaping ()->Void,onChoose:@escaping (UUID)->Void,onManage:@escaping (UUID)->Void) {
+        init(items:[Item],active:UUID?,imageMode:Bool = false,workspace:String? = nil,onClose:@escaping ()->Void,onNew:@escaping ()->Void,onSettings:@escaping ()->Void,onChoose:@escaping (UUID)->Void,onManage:@escaping (UUID)->Void) {
             self.items = items; self.active = active; self.imageMode = imageMode
             self.onClose = onClose; self.onNew = onNew; self.onSettings = onSettings
             self.onChoose = onChoose; self.onManage = onManage
@@ -6713,7 +6747,9 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                 panel.widthAnchor.constraint(lessThanOrEqualToConstant:380)
             ])
             let heading = UILabel()
-            heading.text = imageMode ? "OU Image Studio" : "OpenUncensored"; heading.font = .preferredFont(forTextStyle:.headline)
+            heading.text = imageMode ? "OU Image Studio" : "OpenUncensored"
+            if let workspace { heading.text = workspace }
+            heading.font = .preferredFont(forTextStyle:.headline)
             heading.textColor = .white; heading.adjustsFontForContentSizeCategory = true
             heading.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
             let close = UIButton(type:.system)
@@ -6729,7 +6765,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             configure(new,title:"Новый чат",symbol:"square.and.pencil")
             new.addTarget(self,action:#selector(newTapped),for:.touchUpInside)
             let settings = UIButton(type:.system)
-            configure(settings,title:imageMode ? "Пресеты и промпт" : "Настройки OU",symbol:imageMode ? "wand.and.stars" : "gearshape")
+            configure(settings,title:workspace != nil ? "Проекты" : (imageMode ? "Пресеты и промпт" : "Настройки OU"),symbol:imageMode ? "wand.and.stars" : "gearshape")
             settings.addTarget(self,action:#selector(settingsTapped),for:.touchUpInside)
             list.dataSource = self; list.delegate = self
             list.backgroundColor = .clear; list.separatorStyle = .none
@@ -6820,7 +6856,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
     }
     // Native, bounded table cells. Keep the existing rich text renderer and
     // full-text/branch actions; only presentation changes.
-    private final class ConversationCell: UITableViewCell {
+    fileprivate final class ConversationCell: UITableViewCell {
         let messageLabel = UILabel()
         private let note = UILabel()
         private let bubble = UIStackView()

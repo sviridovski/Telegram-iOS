@@ -784,6 +784,13 @@ assert 'personalConsent:{ direct && valid() }' in mind and 'webConsent:' not in 
 assert 'let direct = !web && !sensitive' in mind and 'var ask = false' in mind
 for marker in ('GoldWorkspace.command(draft)', 'Data(contentsOf:url) == data', 'checkpoint(item,in:&next)', 'thread.webSearchEnabled != true', 'ou.run(presenter:self'):
     assert marker in mind, marker
+for marker in ('GoldWorkspaceOU.drawer(', 'GoldWorkspaceOU.message(', 'GoldWorkspace.limit', 'pageCursor', 'pageData(page,root:',
+               'thread.turns = recent(', 'adaptiveMind:adaptive', 'self.ou.run(presenter:self', 'options.ou ? "ou" : "ds"',
+               'NLEmbedding.sentenceEmbedding', 'workspaceStudio(self.draft)', 'self.workEpoch == key', 'value.account == book.account'):
+    assert marker in mind, marker
+pair = mind.split('private func startPair(',1)[1]
+assert pair.index('if search && links.isEmpty') < pair.index('self.ou.run(')
+assert 'history:[]' in pair and 'providerNote' not in pair and 'markdown(' not in pair
 evo += native.split('// BEGIN GOLD_WORKSPACE_MODEL',1)[1].split('// END GOLD_WORKSPACE_MODEL',1)[0]
 assert 'Архив изменился. Обновите срез.' not in native
 assert store_source.count('"journalScopes":') == 2
@@ -808,6 +815,9 @@ private func checkEvolution() throws {
     precondition(GoldMindPolicy.intent("Проверь новость") == "Gold Detective")
     precondition(GoldMindPolicy.intent("Найди каналы") == "Подбор каналов")
     precondition(GoldMindPolicy.instruction(source:1,period:2,date:Date()).contains("site:github.com"))
+    precondition(GoldWorkspace.limit == 268435456)
+    precondition(GoldWorkspace.remember("Запомни, что ответ нужен краткий") == "ответ нужен краткий")
+    precondition(GoldWorkspace.remember("Как запомнить пароль?") == nil)
     var directory = GoldWorkspace.Folder()
     let lastID = UUID()
     for i in 1...8 { directory.checkpoint(id:lastID,title:"A",model:"OU",question:"Q",answer:"A",count:i) }

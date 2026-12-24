@@ -827,10 +827,16 @@ precondition(GoldgramPersonalChatRules.cleanMessages(expandedRows,conversation:t
 precondition(GoldgramPersonalChatRules.cleanMessages(expandedRows,conversation:false) == nil)
 let oversizedRows = [expandedRows[0],["role":"user","content":"extra"],["role":"assistant","content":"extra"]] + Array(expandedRows.dropFirst())
 precondition(GoldgramPersonalChatRules.cleanMessages(oversizedRows,conversation:true) == nil)
+// Only the native Workspace can select adaptive history. Existing callers stay bounded.
+let mindExpanded = GoldgramPersonalChatRules.request(thread:expanded,prompt:prompt,question:"new",adaptiveMind:true)!
+precondition(mindExpanded.pairs == 50 && mindExpanded.available == 50)
+precondition(GoldgramPersonalChatRules.cleanMessages(oversizedRows,conversation:true,adaptiveMind:true)?.count == 100)
+precondition(GoldgramPersonalChatRules.cleanMessages(oversizedRows,conversation:false,adaptiveMind:true) == nil)
 let expandedBook = GoldgramPersonalChatRules.Book(active:expanded.id,threads:[expanded])
 precondition(GoldgramPersonalChatRules.read(GoldgramPersonalChatRules.encode(expandedBook)!)?.threads.first?.preferences?.contextPairs == 48)
 expanded.turns = Array(repeating:.init(question:String(repeating:"я",count:500),answer:String(repeating:"x",count:2000),truncated:false),count:50)
 let byteLimited = GoldgramPersonalChatRules.request(thread:expanded,prompt:prompt,question:"new")!
+precondition(GoldgramPersonalChatRules.request(thread:expanded,prompt:prompt,question:"new",adaptiveMind:true)?.pairs == 9)
 precondition(byteLimited.pairs == 9 && byteLimited.body.utf8.count <= 48000)
 precondition(GoldgramPersonalChatRules.request(thread:expanded,prompt:prompt,question:"new",replacingLast:true)?.available == 49)
 

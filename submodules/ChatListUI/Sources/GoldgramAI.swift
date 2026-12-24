@@ -3446,6 +3446,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
     private let conversation: Bool
     private let personalConsent: () -> Bool
     private let webSearch: Bool
+    private let adaptiveMind: Bool
     private let webConsent: () -> Bool
     private var streamID: UUID?
     private var streamState: GoldgramSSEParser?
@@ -3466,7 +3467,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
         return duration
     }
     func usageReport() -> [String: Any] { config.usageReport() }
-    init(config: GoldgramAIConfig, presenter: UIViewController, valid: @escaping () -> Bool, skipRequestConfirmation: @escaping () -> Bool = { false }, streamingOptions: @escaping () -> GoldgramStreamOptions = { GoldgramStreamOptions() }, conversation: Bool = false, personalConsent: @escaping () -> Bool = { false }, webSearch: Bool = false, webConsent: @escaping () -> Bool = { false }) { self.config = config; self.presenter = presenter; self.valid = valid; self.skipRequestConfirmation = skipRequestConfirmation; self.streamingOptions = streamingOptions; self.conversation = conversation; self.personalConsent = personalConsent; self.webSearch = webSearch; self.webConsent = webConsent; super.init() }
+    init(config: GoldgramAIConfig, presenter: UIViewController, valid: @escaping () -> Bool, skipRequestConfirmation: @escaping () -> Bool = { false }, streamingOptions: @escaping () -> GoldgramStreamOptions = { GoldgramStreamOptions() }, conversation: Bool = false, personalConsent: @escaping () -> Bool = { false }, webSearch: Bool = false, webConsent: @escaping () -> Bool = { false }, adaptiveMind: Bool = false) { self.adaptiveMind = adaptiveMind; self.config = config; self.presenter = presenter; self.valid = valid; self.skipRequestConfirmation = skipRequestConfirmation; self.streamingOptions = streamingOptions; self.conversation = conversation; self.personalConsent = personalConsent; self.webSearch = webSearch; self.webConsent = webConsent; super.init() }
     func cancel() {
         _ = endUsage("cancelled")
         cancelled = true; streamID = nil; streamReply = nil; streamGuard = nil; streamState = nil; streamPanel?.removeFromSuperview(); streamPanel = nil
@@ -3622,7 +3623,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
             guard let raw = raw as? String, raw.utf8.count <= 48000,
                   let body = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
                   let model = body["model"] as? String, GoldgramNetworkPolicy.modelID(model),
-                  let messages = GoldgramPersonalChatRules.cleanMessages(body["messages"], conversation: conversation),
+                  let messages = GoldgramPersonalChatRules.cleanMessages(body["messages"], conversation: conversation, adaptiveMind:adaptiveMind),
                   let prompt = messages.first?["content"], let text = messages.last?["content"] else { completion(["error":"Некорректный запрос к DeepSeek."]); return }
             var clean: [String: Any] = ["model":model,"messages":messages,"stream":streaming,"max_tokens":max(1,min(2048,body["max_tokens"] as? Int ?? 900))]
             if isWeb {
@@ -4061,9 +4062,9 @@ enum GoldgramPersonalChatRules {
         conversation ? (completion && personalConsent) : ordinaryConsent
     }
     // Native conversation route is explicitly enabled by its host, never by a worker argument.
-    static func cleanMessages(_ raw: Any?, conversation: Bool) -> [[String: String]]? {
+    static func cleanMessages(_ raw: Any?, conversation: Bool, adaptiveMind: Bool = false) -> [[String: String]]? {
         guard let rows = raw as? [[String: Any]], rows.count >= 2, rows.count % 2 == 0,
-              conversation ? rows.count <= 2 + maxContextPairs * 2 : rows.count == 2 else { return nil }
+              conversation ? (adaptiveMind || rows.count <= 2 + maxContextPairs * 2) : rows.count == 2 else { return nil }
         var result: [[String: String]] = []
         var total = 0
         for (index, row) in rows.enumerated() {
@@ -4079,7 +4080,7 @@ enum GoldgramPersonalChatRules {
         }
         return result
     }
-    static func request(thread: Thread, prompt: String, question: String, replacingLast: Bool = false) -> (body: String, pairs: Int, available: Int, memoryCount: Int)? {
+    static func request(thread: Thread, prompt: String, question: String, replacingLast: Bool = false, adaptiveMind: Bool = false) -> (body: String, pairs: Int, available: Int, memoryCount: Int)? {
         guard nonempty(question, max: maxQuestionBytes), nonempty(prompt, max: 16000), GoldgramNetworkPolicy.modelID(thread.model),
               ["adaptive", "fast", "smart", "max"].contains(thread.mode), !replacingLast || !thread.turns.isEmpty else { return nil }
         let preferences = thread.preferences ?? Preferences()
@@ -4088,7 +4089,7 @@ enum GoldgramPersonalChatRules {
         let history = replacingLast ? Array(thread.turns.dropLast()) : thread.turns
         var pairs: [Turn] = []
         var bytes = question.utf8.count
-        for turn in history.suffix(preferences.contextPairs).reversed() {
+        for turn in history.suffix(adaptiveMind ? history.count : preferences.contextPairs).reversed() {
             let amount = turn.question.utf8.count + turn.answer.utf8.count
             guard bytes + amount <= 28000 else { break }
             pairs.insert(turn, at: 0); bytes += amount
@@ -4099,7 +4100,7 @@ enum GoldgramPersonalChatRules {
             messages.append(["role":"user", "content":question])
             var body: [String: Any] = ["model":thread.model,"messages":messages,"max_tokens":preferences.maxTokens,"temperature":Double(preferences.creativity)/10.0,"thinking":["type":["smart","max"].contains(thread.mode) ? "enabled" : "disabled"]]
             if thread.mode == "smart" || thread.mode == "max" { body["reasoning_effort"] = thread.mode == "max" ? "max" : "high" }
-            if cleanMessages(messages, conversation: true) != nil, let data = try? JSONSerialization.data(withJSONObject: body), data.count <= 48000,
+            if cleanMessages(messages, conversation: true, adaptiveMind:adaptiveMind) != nil, let data = try? JSONSerialization.data(withJSONObject: body), data.count <= 48000,
                let raw = String(data:data,encoding:.utf8) { return (raw, pairs.count, history.count, memory.includedCount) }
             guard !pairs.isEmpty else { return nil }; pairs.removeFirst()
         }
