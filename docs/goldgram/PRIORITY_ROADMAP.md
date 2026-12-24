@@ -1,5 +1,11 @@
 # PRIORITY ROADMAP — Goldgram
 
+## 24.12.2026 · #450 · Gold Mind Workspace · этапы 3 и 4
+
+[Код 4f0e40c3d01c315f7a8bb73f379c9739710289ed](https://github.com/sviridovski/Telegram-iOS/commit/4f0e40c3d01c315f7a8bb73f379c9739710289ed) поверх #449 одним коммитом. [#450 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51485035642). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
+
+Goldgram → Gold OS → Gold Mind. Боковое меню и ячейки из AI Commander, нижняя строка ввода, меню ⋯ и +. Автоконтекст без фиксированного числа пар, общий лимит 256 МиБ на аккаунт. Общая память раздельно OU и DeepSeek между проектами Workspace, команда «Запомни, что …». В Центре памяти есть поиск похожих чатов, экспорт и восстановление. Поддержаны PDF с текстом, публичный файл GitHub по пути, передача задания в Gold Studio, переход в поиск Telegram, веб-поиск DeepSeek для OU и Gold Council. Обновлена статья Gold Mind.
+
 ## 23.12.2026 · #448 · Gold Mind Workspace 2.0 · этапы 1 и 2
 
 [Код 8a56aabc78e98effff6fd8f5e4d93d2cd8adb097](https://github.com/sviridovski/Telegram-iOS/commit/8a56aabc78e98effff6fd8f5e4d93d2cd8adb097) поверх #447 одним коммитом. [#448 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51302388407). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
