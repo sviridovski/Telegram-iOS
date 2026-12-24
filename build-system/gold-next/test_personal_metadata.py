@@ -788,6 +788,11 @@ for marker in ('GoldWorkspaceOU.drawer(', 'GoldWorkspaceOU.message(', 'GoldWorks
                'thread.turns = recent(', 'adaptiveMind:adaptive', 'self.ou.run(presenter:self', 'options.ou ? "ou" : "ds"',
                'NLEmbedding.sentenceEmbedding', 'workspaceStudio(self.draft)', 'self.workEpoch == key', 'value.account == book.account'):
     assert marker in mind, marker
+for marker in ('source.archive.readPage(ref)', 'self.ou.sourceBook()?.index.revision', 'item.count', 'local.pendingText = draft',
+               'd.mixed != true', 'GoldWorkspace.terms(turn.answer)', 'self.workEpoch == key', 'trustRecall', 'StylePage(style:.insetGrouped)',
+               'PHPickerConfiguration()', 'photo:photo', 'mindPhoto:photo', 'existing.id', 'self.reset(d.id)'):
+    assert marker in mind, marker
+assert "UIAlertController" not in mind.split("private func choose(_ title:",1)[1].split("private func edit(_ title:",1)[0]
 pair = mind.split('private func startPair(',1)[1]
 assert pair.index('if search && links.isEmpty') < pair.index('self.ou.run(')
 assert 'history:[]' in pair and 'providerNote' not in pair and 'markdown(' not in pair
@@ -816,6 +821,11 @@ private func checkEvolution() throws {
     precondition(GoldMindPolicy.intent("Найди каналы") == "Подбор каналов")
     precondition(GoldMindPolicy.instruction(source:1,period:2,date:Date()).contains("site:github.com"))
     precondition(GoldWorkspace.limit == 268435456)
+    precondition(GoldWorkspace.topic("Бро, начинаем говорить о путешествиях") == "о путешествиях")
+    precondition(GoldWorkspace.terms("путешествиях").contains("путеш"))
+    precondition(!GoldWorkspace.terms("о машинах").isDisjoint(with:GoldWorkspace.terms("автомобиль")))
+    precondition(GoldWorkspace.terms("привет давай поговорим").isEmpty)
+    precondition(GoldWorkspace.terms(String(repeating:"текст ",count:200)+"телескоп").contains("телес"))
     precondition(GoldWorkspace.remember("Запомни, что ответ нужен краткий") == "ответ нужен краткий")
     precondition(GoldWorkspace.remember("Как запомнить пароль?") == nil)
     var directory = GoldWorkspace.Folder()

@@ -3444,6 +3444,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
     private let streamingOptions: () -> GoldgramStreamOptions
     // Native standalone chat opt-in, not exposed to plugin JavaScript.
     private let conversation: Bool
+    private let mindPhoto: Data?
     private let personalConsent: () -> Bool
     private let webSearch: Bool
     private let adaptiveMind: Bool
@@ -3467,7 +3468,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
         return duration
     }
     func usageReport() -> [String: Any] { config.usageReport() }
-    init(config: GoldgramAIConfig, presenter: UIViewController, valid: @escaping () -> Bool, skipRequestConfirmation: @escaping () -> Bool = { false }, streamingOptions: @escaping () -> GoldgramStreamOptions = { GoldgramStreamOptions() }, conversation: Bool = false, personalConsent: @escaping () -> Bool = { false }, webSearch: Bool = false, webConsent: @escaping () -> Bool = { false }, adaptiveMind: Bool = false) { self.adaptiveMind = adaptiveMind; self.config = config; self.presenter = presenter; self.valid = valid; self.skipRequestConfirmation = skipRequestConfirmation; self.streamingOptions = streamingOptions; self.conversation = conversation; self.personalConsent = personalConsent; self.webSearch = webSearch; self.webConsent = webConsent; super.init() }
+    init(config: GoldgramAIConfig, presenter: UIViewController, valid: @escaping () -> Bool, skipRequestConfirmation: @escaping () -> Bool = { false }, streamingOptions: @escaping () -> GoldgramStreamOptions = { GoldgramStreamOptions() }, conversation: Bool = false, personalConsent: @escaping () -> Bool = { false }, webSearch: Bool = false, webConsent: @escaping () -> Bool = { false }, adaptiveMind: Bool = false, mindPhoto: Data? = nil) { self.mindPhoto = mindPhoto; self.adaptiveMind = adaptiveMind; self.config = config; self.presenter = presenter; self.valid = valid; self.skipRequestConfirmation = skipRequestConfirmation; self.streamingOptions = streamingOptions; self.conversation = conversation; self.personalConsent = personalConsent; self.webSearch = webSearch; self.webConsent = webConsent; super.init() }
     func cancel() {
         _ = endUsage("cancelled")
         cancelled = true; streamID = nil; streamReply = nil; streamGuard = nil; streamState = nil; streamPanel?.removeFromSuperview(); streamPanel = nil
@@ -3637,9 +3638,13 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
             if let effort = body["reasoning_effort"] as? String, ["low","high","max"].contains(effort) { clean["reasoning_effort"] = effort }
             guard let data = try? JSONSerialization.data(withJSONObject: clean), !isWeb || data.count <= 48000 else { completion(["error":"Invalid request"]); return }
             url = URL(string:"https://api.deepseek.com/chat/completions")!
-            method = "POST"; payload = data
+            guard mindPhoto == nil || (conversation && !isWeb && model == "deepseek-flash"),
+                  let encoded = GoldgramPersonalChatRules.withPhoto(data,mindPhoto) else {
+                completion(["error":"Для фото выберите deepseek-flash."]); return
+            }
+            method = "POST"; payload = encoded
             if conversation {
-                title = isWeb ? "Разрешить веб-поиск DeepSeek?" : "Отправить диалог в DeepSeek?"
+                title = mindPhoto != nil ? "Передать фото и текст в DeepSeek?" : (isWeb ? "Разрешить веб-поиск DeepSeek?" : "Отправить диалог в DeepSeek?")
                 let transcript = messages.dropFirst().map { row in (row["role"] == "user" ? "Вы:\n" : "DeepSeek:\n") + (row["content"] ?? "") }.joined(separator:"\n\n")
                 message = (isWeb ? "DeepSeek может использовать данные ниже для поисковых запросов и чтения ссылок. Не передавайте конфиденциальную информацию. Оплачиваются токены; модель сама решает, нужен ли поиск.\n\n" : "") + "Модель: "+model+"\nПредыдущих пар: "+String((messages.count-2)/2)+"\n\nПрофиль:\n"+prompt+"\n\n"+transcript
             } else {
@@ -3708,7 +3713,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
             if isWeb {
                 if self.webConsent() { send(); return }
             } else if route != .balance {
-                if GoldgramPersonalChatRules.canSkipConfirmation(conversation: self.conversation, completion: route == .completion, ordinaryConsent: self.conversation ? false : self.skipRequestConfirmation(), personalConsent: self.conversation ? self.personalConsent() : false) && !(payload.flatMap { String(data:$0,encoding:.utf8) }.map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? false) { send(); return }
+                if self.mindPhoto == nil, GoldgramPersonalChatRules.canSkipConfirmation(conversation: self.conversation, completion: route == .completion, ordinaryConsent: self.conversation ? false : self.skipRequestConfirmation(), personalConsent: self.conversation ? self.personalConsent() : false) && !(payload.flatMap { String(data:$0,encoding:.utf8) }.map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? false) { send(); return }
             }
             guard presenter.presentedViewController == nil else { self.busy = false; completion(["error":"Закройте открытое окно и повторите запрос."]); return }
             let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
@@ -3723,6 +3728,19 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
 // BEGIN GOLDGRAM_PERSONAL_CHAT_V1
 // Standalone user-authored Q&A only. No Telegram snapshot or plugin JS receives this history.
 enum GoldgramPersonalChatRules {
+    // Native attachment only. The JS bridge continues to accept text messages only.
+    static func withPhoto(_ data:Data,_ jpeg:Data?) -> Data? {
+        guard let jpeg else { return data }
+        guard jpeg.count <= 2097152, jpeg.starts(with:[0xff,0xd8]),
+              var body = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              var rows = body["messages"] as? [[String:Any]],let last = rows.popLast(),
+              last["role"] as? String == "user",let text = last["content"] as? String else { return nil }
+        let parts:[[String:Any]] = [["type":"text","text":text],
+            ["type":"image_url","image_url":["url":"data:image/jpeg;base64,"+jpeg.base64EncodedString()]]]
+        rows.append(["role":"user","content":parts])
+        body["messages"] = rows
+        return try? JSONSerialization.data(withJSONObject:body)
+    }
     static let historyBudget = 512 * 1024
     static let maxThreads = 40
     static let maxTurns = 80
@@ -3821,6 +3839,7 @@ enum GoldgramPersonalChatRules {
         let truncated: Bool
         var metrics: ResponseMetrics? = nil
         var webSources: [WebSource]? = nil
+        var thumbnail: Data? = nil
     }
     struct Preferences: Codable, Equatable {
         var creativity = 6

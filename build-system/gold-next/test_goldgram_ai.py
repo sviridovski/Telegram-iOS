@@ -801,6 +801,17 @@ thread.turns.append(.init(question:"first",answer:"answer one",truncated:false))
 let two = GoldgramPersonalChatRules.request(thread:thread,prompt:prompt,question:"second")!
 let data = try! JSONSerialization.jsonObject(with:Data(two.body.utf8)) as! [String:Any]
 let rows = data["messages"] as! [[String:String]]
+let photoBody = Data(two.body.utf8)
+precondition(GoldgramPersonalChatRules.withPhoto(photoBody,nil) == photoBody)
+precondition(GoldgramPersonalChatRules.withPhoto(photoBody,Data([0,1])) == nil)
+precondition(GoldgramPersonalChatRules.withPhoto(photoBody,Data(repeating:255,count:2097153)) == nil)
+let photoJSON = GoldgramPersonalChatRules.withPhoto(photoBody,Data([255,216,255,217]))!
+let photoObject = try! JSONSerialization.jsonObject(with:photoJSON) as! [String:Any]
+let photoRows = photoObject["messages"] as! [[String:Any]]
+precondition(photoRows.count == rows.count && photoRows[1]["content"] as? String == "first")
+let photoParts = photoRows.last!["content"] as! [[String:Any]]
+precondition(photoParts[0]["text"] as? String == "second" && photoParts[1]["type"] as? String == "image_url")
+precondition(GoldgramPersonalChatRules.cleanMessages(photoRows,conversation:true) == nil)
 precondition(rows.map{$0["role"]!} == ["system","user","assistant","user"])
 precondition(rows[2]["content"] == "answer one" && rows[3]["content"] == "second")
 precondition(GoldgramPersonalChatRules.cleanMessages(rows,conversation:false) == nil)
