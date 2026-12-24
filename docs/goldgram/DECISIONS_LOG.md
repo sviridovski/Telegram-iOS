@@ -1,5 +1,15 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 24.12.2026 · #451 · Gold Mind · меню, фото, память и перенос OU
+
+[Код 5f797c7e33240c40e1b55bb2dc16430ce9fdad22](https://github.com/sviridovski/Telegram-iOS/commit/5f797c7e33240c40e1b55bb2dc16430ce9fdad22) поверх #450 одним коммитом. [#451 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51584999507). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
+
+[#450 SUCCESS, попытка 8](https://github.com/sviridovski/Telegram-iOS/actions/runs/51485035642), [IPA #450](https://github.com/sviridovski/Telegram-iOS/actions/runs/51485035642/artifacts/17752598951). С повторами 7 ч 12 мин 54 с, последняя попытка 36 мин, задание 35 мин 38 с. Bazel восстановлен по e4546eb3 и сохранён, Mx восстановлен, сборка Mx пропущена. Скриншоты интерфейса Workspace и замечания к меню получены, точный номер установки отдельно не назван.
+
+В mind-v1.json опциональные поля pendingText, topic, imported, mixed, trustRecall и thumbnail. Перед сетевой отправкой сохраняется текст вопроса, после ответа пара и точка проекта. Фото перекодируется локально, передаётся по подтверждению в последнем user через image_url, в истории только миниатюра. JS остаётся текстовым. Постраничное чтение с отменой и проверкой revision OU, запись копии в квоту Workspace 256 МиБ с проверкой и очисткой при отказе. Ключ, заметки и профили не копируются. Повторный импорт открывает существующую копию в проекте. Поиск по словам и локальному сходству заголовка в фоне, без ограничения по дате. Межчатовые выдержки требуют подтверждения до явного разрешения. Нет гарантии полного воспроизведения. SQLite, Ghost, Bridge, Collector не менялись.
+
+Локально прошли проверки исходников metadata, Help, Evolution, AI, OU Image/UI и навигации, тесты plugin engine с Node, git diff --check. Добавлены Swift fixtures темы и фото для CI. Локально Xcode/Swift отсутствуют, живые платные запросы и работа на iPhone не проверены.
+
 ## 24.12.2026 · #450 · Gold Mind Workspace · этапы 3 и 4
 
 [Код 4f0e40c3d01c315f7a8bb73f379c9739710289ed](https://github.com/sviridovski/Telegram-iOS/commit/4f0e40c3d01c315f7a8bb73f379c9739710289ed) поверх #449 одним коммитом. [#450 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51485035642). Ожидаются CI, время, кэш, IPA и проверка на устройстве.

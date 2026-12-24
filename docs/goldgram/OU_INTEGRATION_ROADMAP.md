@@ -1,5 +1,11 @@
 # Goldgram — OpenUncensored 2.x integration roadmap
 
+## 24.12.2026 · #451 · Gold Mind · меню, фото, память и перенос OU
+
+[Код 5f797c7e33240c40e1b55bb2dc16430ce9fdad22](https://github.com/sviridovski/Telegram-iOS/commit/5f797c7e33240c40e1b55bb2dc16430ce9fdad22) поверх #450 одним коммитом. [#451 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51584999507). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
+
+В mind-v1.json опциональные поля pendingText, topic, imported, mixed, trustRecall и thumbnail. Перед сетевой отправкой сохраняется текст вопроса, после ответа пара и точка проекта. Фото перекодируется локально, передаётся по подтверждению в последнем user через image_url, в истории только миниатюра. JS остаётся текстовым. Постраничное чтение с отменой и проверкой revision OU, запись копии в квоту Workspace 256 МиБ с проверкой и очисткой при отказе. Ключ, заметки и профили не копируются. Повторный импорт открывает существующую копию в проекте. Поиск по словам и локальному сходству заголовка в фоне, без ограничения по дате. Межчатовые выдержки требуют подтверждения до явного разрешения. Нет гарантии полного воспроизведения. SQLite, Ghost, Bridge, Collector не менялись.
+
 ## 24.12.2026 · #450 · Gold Mind Workspace · этапы 3 и 4
 
 [Код 4f0e40c3d01c315f7a8bb73f379c9739710289ed](https://github.com/sviridovski/Telegram-iOS/commit/4f0e40c3d01c315f7a8bb73f379c9739710289ed) поверх #449 одним коммитом. [#450 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51485035642). Ожидаются CI, время, кэш, IPA и проверка на устройстве.

@@ -1,5 +1,11 @@
 # PRIORITY ROADMAP — Goldgram
 
+## 24.12.2026 · #451 · Gold Mind · меню, фото, память и перенос OU
+
+[Код 5f797c7e33240c40e1b55bb2dc16430ce9fdad22](https://github.com/sviridovski/Telegram-iOS/commit/5f797c7e33240c40e1b55bb2dc16430ce9fdad22) поверх #450 одним коммитом. [#451 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51584999507). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
+
+Goldgram → Gold OS → Gold Mind → ⋯ → Центр Gold Mind. Вместо списков в окнах открываются тёмные плитки, в «Стиль и контекст» есть ползунки и переключатели с сохранением. Через + → Фотография можно задать вопрос по снимку в deepseek-flash и OU с признаком imageInput. Через + → Импорт чата OU создаётся отдельная копия всех пар из AI Commander. Автоконтекст ищет в полном тексте старых страниц и близких чатов того же проекта и провайдера. Модель получает выдержки в пределах окна. Обновлена Справка.
+
 ## 24.12.2026 · #450 · Gold Mind Workspace · этапы 3 и 4
 
 [Код 4f0e40c3d01c315f7a8bb73f379c9739710289ed](https://github.com/sviridovski/Telegram-iOS/commit/4f0e40c3d01c315f7a8bb73f379c9739710289ed) поверх #449 одним коммитом. [#450 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51485035642). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
