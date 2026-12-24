@@ -793,6 +793,13 @@ for marker in ('source.archive.readPage(ref)', 'self.ou.sourceBook()?.index.revi
                'PHPickerConfiguration()', 'photo:photo', 'mindPhoto:photo', 'existing.id', 'self.reset(d.id)'):
     assert marker in mind, marker
 assert "UIAlertController" not in mind.split("private func choose(_ title:",1)[1].split("private func edit(_ title:",1)[0]
+for marker in ('guard ready, active,!temporary', 'value.united = nil', 'value.summaries?[key]?.auto = false',
+               'if temporary {', 'book.dialogs = [item]', 'if !web && !temporary', 'case -1: self.balances()',
+               'value.waiting >= 4', 'let initial = auto ? value.live : value.progress', 'pair.thumbnail == nil',
+               'Rules.Document.requiresConfirmation(text)', 'self.memoryKey == scope', 'self.memo.auto',
+               'let other = united ?', 'self.acceptBatch(part,facts', 'c.titleLineBreakMode = .byWordWrapping'):
+    assert marker in mind, marker
+assert 'Self.gold' not in mind and 'GoldMindScreen.gold' not in mind
 pair = mind.split('private func startPair(',1)[1]
 assert pair.index('if search && links.isEmpty') < pair.index('self.ou.run(')
 assert 'history:[]' in pair and 'providerNote' not in pair and 'markdown(' not in pair
@@ -821,6 +828,21 @@ private func checkEvolution() throws {
     precondition(GoldMindPolicy.intent("Найди каналы") == "Подбор каналов")
     precondition(GoldMindPolicy.instruction(source:1,period:2,date:Date()).contains("site:github.com"))
     precondition(GoldWorkspace.limit == 268435456)
+    var summary452 = GoldWorkspace.Memory()
+    let record452 = GoldWorkspace.Memory.Proposal(section:"Поездки",subject:"Маршрут",text:"Север")
+    precondition(summary452.merge(record452,manual:false))
+    precondition(summary452.context("Маршрут поездки",limit:200).contains("Север"))
+    precondition(summary452.context("Музыка",limit:200).isEmpty)
+    precondition(summary452.context("Маршрут",limit:3).isEmpty)
+    precondition(summary452.merge(.init(section:"Поездки",subject:"маршрут",text:"Восток"),manual:true))
+    precondition(!summary452.merge(record452,manual:false))
+    precondition(summary452.entries.count == 1 && summary452.entries[0].history.count == 1)
+    summary452.forget(summary452.entries[0].id)
+    let storage452 = try JSONEncoder().encode(summary452)
+    var saved452 = try JSONDecoder().decode(GoldWorkspace.Memory.self,from:storage452)
+    precondition(saved452.entries.isEmpty && !saved452.merge(record452,manual:false))
+    precondition(saved452.merge(record452,manual:true))
+    precondition(!saved452.merge(.init(section:"",subject:"",text:""),manual:false))
     precondition(GoldWorkspace.topic("Бро, начинаем говорить о путешествиях") == "о путешествиях")
     precondition(GoldWorkspace.terms("путешествиях").contains("путеш"))
     precondition(!GoldWorkspace.terms("о машинах").isDisjoint(with:GoldWorkspace.terms("автомобиль")))

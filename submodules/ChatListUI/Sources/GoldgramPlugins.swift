@@ -2536,6 +2536,54 @@ final class GoldWorkspaceOU {
             Set(["gold.ai","network.fetch","storage"]).isSubset(of:Set(p.grants))
         }
     }
+    func balanceSession(isOU:Bool,config:GoldgramAIConfig,valid:@escaping ()->Bool,done:@escaping (String?,String)->Void) -> URLSession? {
+        guard valid(),goldgramAIAllowed(account:account) else { done(nil,"Проверьте доступ к ИИ."); return nil }
+        let address = isOU ? GoldgramOUProtocol.creditsURL : "https://api.deepseek.com/user/balance"
+        let check:()->Bool
+        let key:String
+        if isOU {
+            guard let p = commander(),p.grants.contains("gold.ai.balance") else {
+                done(nil,"Включите AI Commander и разрешите просмотр баланса."); return nil
+            }
+            let credential = GoldgramOUCredential(account:account+"."+p.id.uuidString)
+            guard let token = credential.read() else { done(nil,"Добавьте ключ OU."); return nil }
+            key = token
+            check = { [weak self] in
+                guard let current = self?.commander() else { return false }
+                return current.id == p.id && current.grants == p.grants && current.code == p.code && credential.read() == token
+            }
+        } else {
+            guard let token = config.readKey() else { done(nil,"Добавьте ключ DeepSeek."); return nil }
+            key = token
+            check = { config.readKey() == token }
+        }
+        guard let url = URL(string:address) else { done(nil,"Адрес недоступен."); return nil }
+        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:30)
+        request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+        request.setValue("no-cache, no-store",forHTTPHeaderField:"Cache-Control")
+        request.setValue("application/json",forHTTPHeaderField:"Accept")
+        let transport = GoldgramOUMetadataTransport(authenticated:true) { [weak self] data,_ in
+            guard let self,valid(),goldgramAIAllowed(account:self.account),check() else { done(nil,"Доступ изменился."); return }
+            if let data,isOU,let snapshot = GoldgramOUProtocol.creditSnapshot(data) {
+                let pending = snapshot.pending.map { String(format:"Ожидает списания  %.6f USD",$0) } ?? ""
+                done(String(format:"%.6f USD",snapshot.remaining),pending)
+            } else if let data,!isOU,let info = GoldgramAIUsagePolicy.balance(data),let rows = info["balance_infos"] as? [[String:String]] {
+                let amounts = rows.map { ($0["total_balance"] ?? "")+" "+($0["currency"] ?? "") }
+                done(amounts.joined(separator:"\n"),info["is_available"] as? Bool == false ? "Сервис недоступен для запросов" : "")
+            } else { done(nil,"Не удалось обновить. Проверьте сеть и ключ.") }
+        }
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieStorage = nil
+        cfg.urlCache = nil
+        cfg.urlCredentialStorage = nil
+        let connection = URLSession(configuration:cfg,delegate:transport,delegateQueue:nil)
+        connection.dataTask(with:request).resume()
+        connection.finishTasksAndInvalidate()
+        return connection
+    }
+
+
     func sourceBook() -> GoldgramOULiveBook? {
         guard let p = commander(),let base = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first,
               let archive = GoldgramOULiveBook.location(account:account,plugin:p.id,base:base) else { return nil }
