@@ -1,5 +1,13 @@
 # Goldgram — OpenUncensored 2.x integration roadmap
 
+## 25.12.2026 · #453 · Gold Mind Memory 3.0
+
+[Код 2d1fea4eec36ecd453a2ba45bbc2a921414bebd2](https://github.com/sviridovski/Telegram-iOS/commit/2d1fea4eec36ecd453a2ba45bbc2a921414bebd2) поверх #452 одним коммитом. [#453 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51706770827). Проверены HEAD и оба blob, локальные проверки исходников прошли. Swift и Xcode локально недоступны. Ожидаются итог CI, кэш, время, IPA и тест iPhone.
+
+[#452 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/51662397009) · [IPA #452](https://github.com/sviridovski/Telegram-iOS/actions/runs/51662397009/artifacts/17815554258). По журналу build 33 мин 28 с, Bazel и Mx восстановлены, сборка Mx пропущена. Установка и приёмка не подтверждены.
+
+Далее при подтверждении пользователя Gold Developer для GitHub. Доступ, сборки из Gold Mind и авторемонт пока не реализованы.
+
 ## 24.12.2026 · #452 · Gold Mind Memory 2.0, тёмные меню и балансы
 
 [Код d78cb9f895058462b36c081932f827c1a19b5f29](https://github.com/sviridovski/Telegram-iOS/commit/d78cb9f895058462b36c081932f827c1a19b5f29) поверх #451 одним коммитом. [#452 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51662397009). Ожидаются CI, время, кэш, IPA и проверка на устройстве.
