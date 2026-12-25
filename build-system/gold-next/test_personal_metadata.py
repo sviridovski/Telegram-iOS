@@ -814,6 +814,9 @@ assert 'self.when =' not in handler and 'self.end =' not in handler
 assert 'self.clear()' not in handler and 'self.cancel()' not in handler
 evo += native.split('// BEGIN GOLD_SNAPSHOT_POLICY',1)[1].split('// END GOLD_SNAPSHOT_POLICY',1)[0]
 evo += native.split('// BEGIN GOLD_MIND_POLICY',1)[1].split('// END GOLD_MIND_POLICY',1)[0]
+evo += native.split('// BEGIN GOLD_DEVELOPER_POLICY',1)[1].split('// END GOLD_DEVELOPER_POLICY',1)[0]
+for guard457 in ('"force":false','guard latest == expected', 'guard completeListing', 'ou.run(presenter:self', 'Rules.request(thread:thread', 'self.publish(changes,message)', 'self.lease == slot','Goldgram.GitHub.v1','self.staged.removeAll()', 'key.read()', 'name:"head_sha"', 'GoldDeveloper(account:page.account'):
+    assert guard457 in native, guard457
 evo_checks = r'''
 private func checkEvolution() throws {
     let ids = (1...30).map { "channel/\($0)" }
@@ -827,6 +830,17 @@ private func checkEvolution() throws {
     precondition(GoldMindPolicy.intent("Проверь новость") == "Gold Detective")
     precondition(GoldMindPolicy.intent("Найди каналы") == "Подбор каналов")
     precondition(GoldMindPolicy.instruction(source:1,period:2,date:Date()).contains("site:github.com"))
+    typealias Dev457 = GoldDeveloperPolicy
+    precondition(Dev457.repo("owner/project") && !Dev457.repo("host/owner/project"))
+    precondition(Dev457.branch("fix/issue-12") && !Dev457.branch("../main"))
+    precondition(!Dev457.safe("dir/.env.local") && !Dev457.safe("dir/../key"))
+    let file457 = Dev457.File(path:"Sources/A.swift",mode:"100755",original:"a\nb",text:"a\nc")
+    precondition(Dev457.tree([file457])?.first?["mode"] == "100755")
+    precondition(Dev457.tree([file457,file457]) == nil)
+    precondition(Dev457.diff(file457).contains("- b\n+ c"))
+    precondition(Dev457.replacement(#"{"replacement":"ABC"}"#) == "ABC")
+    precondition(Dev457.replacement("bad JSON") == nil)
+    precondition(Dev457.replacement(#"{"replacement":"github_pat_0123456789example"}"#) == nil)
     precondition(GoldWorkspace.limit == 268435456)
     var summary452 = GoldWorkspace.Memory()
     let record452 = GoldWorkspace.Memory.Proposal(section:"Поездки",subject:"Маршрут",text:"Север")
