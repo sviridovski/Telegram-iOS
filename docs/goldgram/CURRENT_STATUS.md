@@ -1,5 +1,15 @@
 # CURRENT_STATUS — verified checkpoint
 
+## 25.12.2026 · #457 · Gold Developer
+
+[Код c816d2341cbcfa1c49bd8e1b04f4d85966def0ce](https://github.com/sviridovski/Telegram-iOS/commit/c816d2341cbcfa1c49bd8e1b04f4d85966def0ce) поверх #456. [#457](https://github.com/sviridovski/Telegram-iOS/actions/runs/51835037928) run failure, job build queued · [#456 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/51804713976) · [IPA в архиве](https://github.com/sviridovski/Telegram-iOS/actions/runs/51804713976/artifacts/17859821424) · [#455 failure](https://github.com/sviridovski/Telegram-iOS/actions/runs/51803441954).
+
+#457 добавляет работу с репозиторием, редактирование с DeepSeek и OU, просмотр изменений перед коммитом и GitHub Actions. Изменены GoldgramAuthorSearch.swift и test_personal_metadata.py. Для #457 job 160266688350 в очереди без шагов при статусе failure у run. У #455 job cancelled. Для обеих нет логов и IPA, причина, длительность и кэш неизвестны. Ошибка компиляции не подтверждена.
+
+#456 успешно собрана за ~33 мин 18 с по логу, Bazel 1324,958 с, 8247 попаданий в дисковый кэш, кэш восстановлен и сохранён, Mx-кэш восстановлен. После заглушек на #454 в #455 изменена плашка канала, в #456 — отображение полученных постов публичного канала при единственной причине appleterms для ios. Наличие оригиналов на сервере и результат на iPhone не подтверждены.
+
+На iPhone открыть канал из списка, сравнить текст и медиа с Web после повторного входа. На #457 после успешного CI открыть Gold Mind → обычный чат → ⋯ → Gold Developer · GitHub → GitHub → Открыть ветку. Проверить чтение docs/goldgram/START_HERE.md из goldgram-project-docs. На тестовой ветке выбрать помощника, выделить несекретный фрагмент, нажать ИИ, проверить запрос с ? и правку для обоих провайдеров. Принять должно оставить локальный черновик. Отмена публикации должна сохранить HEAD. После подтверждения сверить один коммит и статус Actions по SHA.
+
 ## 25.12.2026 · #456 · Отображение публикаций в открытой ленте
 
 [Код 93fb02904b3e4db9af85b70afe33ecf0bb04fa40](https://github.com/sviridovski/Telegram-iOS/commit/93fb02904b3e4db9af85b70afe33ecf0bb04fa40) поверх #455. [#456 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51804713976) · [#455 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51803441954). Ожидаются CI, время, кэш, IPA и тест #456. HEAD и единственный файл ChatMessageBubbleItemNode.swift проверены чтением. Локально проверены условия в исходниках и шесть комбинаций правил, Swift/Xcode недоступны.

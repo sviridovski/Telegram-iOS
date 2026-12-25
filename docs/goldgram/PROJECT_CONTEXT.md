@@ -1,5 +1,9 @@
 # PROJECT_CONTEXT — архитектура и инварианты Goldgram
 
+## 25.12.2026 · Gold Developer #457 · c816d2341cbcfa1c49bd8e1b04f4d85966def0ce
+
+В Gold Mind добавлен клиент GitHub для iOS 15+. Токен хранится в связке ключей. Помощник использует DeepSeek или модель OU из AI Commander. Перед отправкой фрагмента требуется подтверждение. Правки временные до публикации, просмотр изменений и подтверждение коммита отделены от ручного запуска workflow_dispatch. Проверка на устройстве ожидается.
+
 ## 25.12.2026 · #453 · Gold Mind Memory 3.0
 
 [Код 2d1fea4eec36ecd453a2ba45bbc2a921414bebd2](https://github.com/sviridovski/Telegram-iOS/commit/2d1fea4eec36ecd453a2ba45bbc2a921414bebd2) поверх #452 одним коммитом. [#453 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51706770827). Проверены HEAD и оба blob, локальные проверки исходников прошли. Swift и Xcode локально недоступны. Ожидаются итог CI, кэш, время, IPA и тест iPhone.
