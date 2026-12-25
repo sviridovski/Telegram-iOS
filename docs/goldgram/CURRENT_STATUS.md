@@ -1,5 +1,9 @@
 # CURRENT_STATUS — verified checkpoint
 
+## 26.12.2026 · [#457 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/51835037928) · [архив IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/51835037928/artifacts/17873794968)
+
+Задание 160296182171 завершилось успешно за ~36 мин 20 с по логу. Bazel 1527,799 с, 8227 попаданий, кэш восстановлен и сохранён, Mx-кэш восстановлен. Установка и тест на iPhone не подтверждены. Следующая задача пользователя — анализ ошибок, ремонт, мониторинг и получение IPA в Gold Developer.
+
 ## 25.12.2026 · #457 · Gold Developer
 
 [Код c816d2341cbcfa1c49bd8e1b04f4d85966def0ce](https://github.com/sviridovski/Telegram-iOS/commit/c816d2341cbcfa1c49bd8e1b04f4d85966def0ce) поверх #456. [#457](https://github.com/sviridovski/Telegram-iOS/actions/runs/51835037928) run failure, job build queued · [#456 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/51804713976) · [IPA в архиве](https://github.com/sviridovski/Telegram-iOS/actions/runs/51804713976/artifacts/17859821424) · [#455 failure](https://github.com/sviridovski/Telegram-iOS/actions/runs/51803441954).
