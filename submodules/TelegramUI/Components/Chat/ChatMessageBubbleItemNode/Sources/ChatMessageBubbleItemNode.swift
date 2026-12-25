@@ -126,6 +126,26 @@ private final class ChatMessageBubbleClippingNode: ASDisplayNode {
     }
 }
 
+// Only choose the normal renderer for a delivered post in its own public feed.
+// Keep the original attributes and the account policy for every other operation.
+private func goldgramNeedsRestrictedBubble(_ attribute: RestrictedContentMessageAttribute, message: Message, item: ChatMessageItem) -> Bool {
+    var settings = item.context.currentContentSettings.with { $0 }
+    let authorId = message.author?.id.id._internalGetInt64Value()
+    if !item.presentationData.isPreview, item.associatedData.subject == nil,
+       case let .peer(id) = item.chatLocation, id == message.id.peerId,
+       let channel = message.peers[id] as? TelegramChannel, case .broadcast = channel.info,
+       let name = channel.addressName, !name.isEmpty,
+       !message.text.isEmpty || !message.media.isEmpty,
+       !attribute.rules.isEmpty,
+       attribute.rules.allSatisfy({ $0.platform == "ios" && $0.reason == "appleterms" }) {
+        settings.ignoreContentRestrictionReasons.insert("appleterms")
+        if channel.restrictionText(platform: "ios", contentSettings: settings) != nil {
+            return true
+        }
+    }
+    return attribute.platformText(platform: "ios", contentSettings: settings, chatId: authorId) != nil
+}
+
 private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([(Message, AnyClass, ChatMessageEntryAttributes, BubbleItemAttributes)], Bool, Bool, Bool) {
     var result: [(Message, AnyClass, ChatMessageEntryAttributes, BubbleItemAttributes)] = []
     var skipText = false
@@ -150,7 +170,7 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
     
     outer: for (message, itemAttributes) in item.content {
         for attribute in message.attributes {
-            if let attribute = attribute as? RestrictedContentMessageAttribute, attribute.platformText(platform: "ios", contentSettings: item.context.currentContentSettings.with { $0 }, chatId: message.author?.id.id._internalGetInt64Value()) != nil { // MARK: Swiftgram
+            if let attribute = attribute as? RestrictedContentMessageAttribute, goldgramNeedsRestrictedBubble(attribute, message: message, item: item) {
                 result.append((message, ChatMessageRestrictedBubbleContentNode.self, itemAttributes, BubbleItemAttributes(isAttachment: false, neighborType: .text, neighborSpacing: .default)))
                 needReactions = false
                 break outer
