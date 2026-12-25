@@ -17,6 +17,15 @@ public final class ChatRecentActionsEmptyNode: ASDisplayNode {
         
     private let backgroundNode: NavigationBackgroundNode
     private let iconNode: ASImageNode
+    private weak var noticeButton: UIButton?
+
+    public func installNoticeButton(_ button: UIButton) {
+        self.noticeButton?.removeFromSuperview()
+        self.noticeButton = button
+        button.frame = self.backgroundNode.frame
+        self.view.addSubview(button)
+    }
+
     private let titleNode: TextNode
     private let textNode: TextNode
     
@@ -100,6 +109,7 @@ public final class ChatRecentActionsEmptyNode: ASDisplayNode {
         
         let backgroundFrame = CGRect(origin: CGPoint(x: floor((size.width - contentSize.width) / 2.0), y: floor((size.height - contentSize.height) / 2.0)), size: contentSize)
         transition.updateFrame(node: self.backgroundNode, frame: backgroundFrame)
+        self.noticeButton?.frame = backgroundFrame
         self.backgroundNode.update(size: self.backgroundNode.bounds.size, cornerRadius: min(14.0, self.backgroundNode.bounds.height / 2.0), transition: transition)
         
         let iconFrame = CGRect(origin: CGPoint(x: backgroundFrame.minX + floor((contentSize.width - iconSize.width) / 2.0), y: backgroundFrame.minY + 5.0), size: iconSize)

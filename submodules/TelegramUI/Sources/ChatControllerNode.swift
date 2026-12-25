@@ -254,6 +254,34 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var didDisplayEmptyGreeting = false
     private var validEmptyNodeLayout: (CGSize, UIEdgeInsets, CGFloat, CGFloat)?
     var restrictedNode: ChatRecentActionsEmptyNode?
+    private var openedPublicChannel: PeerId?
+    private weak var publicChannelButton: UIButton?
+
+    // Keep this exception in the visible chat only. Never change stored peer rules,
+    // message restrictions, server access, search, archive or forwarding policy.
+    private func publicChannelOption(_ state: ChatPresentationInterfaceState, settings: ContentSettings) -> PeerId? {
+        guard !state.isNotAccessible, case let .peer(id) = state.chatLocation,
+              let channel = state.renderedPeer?.peer as? TelegramChannel, channel.id == id,
+              case .broadcast = channel.info, let name = channel.addressName, !name.isEmpty,
+              let rules = channel.restrictionInfo?.rules, !rules.isEmpty,
+              rules.allSatisfy({ $0.platform == "ios" && $0.reason == "appleterms" }) else {
+            return nil
+        }
+        // Re-evaluate the normal policy so Swiftgram's independent forced block still wins.
+        var local = settings
+        local.ignoreContentRestrictionReasons.insert("appleterms")
+        guard channel.restrictionText(platform: "ios", contentSettings: local) == nil else { return nil }
+        return id
+    }
+
+    @objc private func openPublicChannel(_ sender: UIButton) {
+        guard sender === self.publicChannelButton, sender.window != nil,
+              let id = self.publicChannelOption(self.chatPresentationInterfaceState, settings: self.context.currentContentSettings.with { $0 }) else {
+            return
+        }
+        self.openedPublicChannel = id
+        self.updateChatPresentationInterfaceState(self.chatPresentationInterfaceState, transition: .immediate, interactive: false, forceLayout: true, completion: { _ in })
+    }
     
     private(set) var validLayout: (ContainerViewLayout, CGFloat)?
     private var visibleAreaInset = UIEdgeInsets()
@@ -3942,8 +3970,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
             
             var restrictionText: String?
-            if let peer = chatPresentationInterfaceState.renderedPeer?.peer, let restrictionTextValue = peer.restrictionText(platform: "ios", contentSettings: self.context.currentContentSettings.with { $0 }), !restrictionTextValue.isEmpty {
-                restrictionText = restrictionTextValue
+            var publicOption: PeerId?
+            let displaySettings = self.context.currentContentSettings.with { $0 }
+            if let peer = chatPresentationInterfaceState.renderedPeer?.peer, let restrictionTextValue = peer.restrictionText(platform: "ios", contentSettings: displaySettings), !restrictionTextValue.isEmpty {
+                publicOption = self.publicChannelOption(chatPresentationInterfaceState, settings: displaySettings)
+                if publicOption == nil || self.openedPublicChannel != publicOption {
+                    restrictionText = restrictionTextValue
+                }
             } else if chatPresentationInterfaceState.isNotAccessible {
                 if canJoinInaccessibleCommunityChat(chatPresentationInterfaceState) {
                     restrictionText = chatPresentationInterfaceState.strings.Community_Chat_JoinToView
@@ -3956,13 +3989,32 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 }
             }
             
+            if publicOption != self.openedPublicChannel {
+                self.openedPublicChannel = nil
+            }
             if let restrictionText = restrictionText {
                 if self.restrictedNode == nil {
                     let restrictedNode = ChatRecentActionsEmptyNode(theme: chatPresentationInterfaceState.theme, chatWallpaper: chatPresentationInterfaceState.chatWallpaper, chatBubbleCorners: chatPresentationInterfaceState.bubbleCorners, hasIcon: false)
                     self.historyNodeContainer.supernode?.insertSubnode(restrictedNode, aboveSubnode: self.historyNodeContainer)
                     self.restrictedNode = restrictedNode
                 }
-                self.restrictedNode?.setup(title: "", text: processedPeerRestrictionText(restrictionText))
+                let notice = processedPeerRestrictionText(restrictionText)
+                if let node = self.restrictedNode, publicOption != nil {
+                    let actionTitle = "Открыть на этот раз"
+                    node.setup(title: actionTitle + " ›", text: notice)
+                    if self.publicChannelButton == nil {
+                        let button = UIButton(type: .custom)
+                        button.accessibilityLabel = actionTitle
+                        button.addTarget(self, action: #selector(self.openPublicChannel(_:)), for: .touchUpInside)
+                        node.isUserInteractionEnabled = true
+                        node.installNoticeButton(button)
+                        self.publicChannelButton = button
+                    }
+                    self.publicChannelButton?.accessibilityHint = notice
+                } else {
+                    self.publicChannelButton?.removeFromSuperview()
+                    self.restrictedNode?.setup(title: "", text: notice)
+                }
                 self.historyNodeContainer.isHidden = true
                 self.navigateButtons.isHidden = true
                 self.loadingNode.isHidden = true
@@ -3970,6 +4022,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 self.emptyNode?.isHidden = true
                 self.updateIsLoading(isLoading: false, earlier: false, animated: false)
             } else if let restrictedNode = self.restrictedNode {
+                self.publicChannelButton?.removeFromSuperview()
                 self.restrictedNode = nil
                 restrictedNode.removeFromSupernode()
                 self.historyNodeContainer.isHidden = false
