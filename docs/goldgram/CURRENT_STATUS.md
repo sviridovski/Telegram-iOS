@@ -1,5 +1,14 @@
 # CURRENT_STATUS — verified checkpoint
 
+## 25.12.2026 · #455 · Просмотр публичной ленты без кнопки
+
+[Код 61c93f366764cbbe0e414af9630c817e5cbe7ddd](https://github.com/sviridovski/Telegram-iOS/commit/61c93f366764cbbe0e414af9630c817e5cbe7ddd) поверх #454. [#455 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51803441954). Ожидаются CI, время, кэш, IPA и тест на iPhone. Сверены HEAD, список и содержимое двух файлов. Локально проверены исходники и шесть комбинаций правил, Swift/Xcode недоступны.
+
+[#454 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/51729887140) · [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/51729887140/artifacts/17853329635), build 27 мин 58 с. Пользователь воспроизвёл проблему — кнопка видна, лента не открылась. Причина отказа нажатия не доказана. Число в недавних — непрочитанные, доступность контента не подтверждает.
+[#453 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/51706770827) · [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/51706770827/artifacts/17826063792), build 34 мин 16 с. В обоих журналах восстановлены Bazel и Mx. Отдельная приёмка Memory 3.0 не подтверждена.
+
+#455. Открыть тот же канал из недавних без дополнительных нажатий. Проверить чтение, прокрутку старых постов, повторный вход. Если пусто, отличать отсутствие истории от прежнего предупреждения. Исключение действует только в экране публичного вещательного канала с единственным типом правил appleterms на ios. Для ленты и панели перевода используется локальная копия настроек. Убраны кнопка и зависимость от повторной отрисовки. Проверить обычный канал и отсутствие изменений при иных ограничениях. Серверный отказ, принудительный запрет Swiftgram, ограничения отдельных сообщений, архив, поиск и настройки аккаунта не менялись.
+
 ## 25.12.2026 · #454 · Открытие публичного канала на время просмотра
 
 [Код 02e05a8afc785cdaeff31ea79dd328d8e91159eb](https://github.com/sviridovski/Telegram-iOS/commit/02e05a8afc785cdaeff31ea79dd328d8e91159eb) поверх #453. [#454 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51729887140) · [#453 in progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/51706770827). У #453 шла компиляция Swiftgram. Установка обеих версий не подтверждена. Проверены HEAD и содержимое двух файлов на GitHub, 15 статических условий. Swift/Xcode и устройство локально недоступны.
