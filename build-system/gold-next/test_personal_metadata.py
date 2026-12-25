@@ -831,6 +831,16 @@ private func checkEvolution() throws {
     precondition(GoldMindPolicy.intent("Найди каналы") == "Подбор каналов")
     precondition(GoldMindPolicy.instruction(source:1,period:2,date:Date()).contains("site:github.com"))
     typealias Dev457 = GoldDeveloperPolicy
+    let diagnosis = Dev457.diagnose("time /Users/runner/work/Telegram-iOS/Telegram-iOS/submodules/A/File.swift:42:9: error: missing argument")
+    precondition(diagnosis.1?.path == "submodules/A/File.swift" && diagnosis.1?.line == 42)
+    precondition(Dev457.diagnose("##[error]Internal Server Error").1 == nil)
+    precondition(Dev457.diagnose("../secret.swift:5: error: bad").1 == nil)
+    precondition(Dev457.diagnose("A.swift:0: error: bad").1 == nil)
+    precondition(Dev457.package("Swiftgram-13.2-gold-next-Mx-1.0.0"))
+    precondition(!Dev457.package("Swiftgram-dSYMs-abc") && !Dev457.package("goldgram-ci-native-1"))
+    let sampleCI:NSString = "🍎\r\nб\nc"
+    precondition(Dev457.window(sampleCI,2)?.length == sampleCI.length)
+    precondition(Dev457.window(sampleCI,4) == nil)
     precondition(Dev457.repo("owner/project") && !Dev457.repo("host/owner/project"))
     precondition(Dev457.branch("fix/issue-12") && !Dev457.branch("../main"))
     precondition(!Dev457.safe("dir/.env.local") && !Dev457.safe("dir/../key"))
