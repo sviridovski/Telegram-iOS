@@ -1,5 +1,13 @@
 # PRIORITY ROADMAP — Goldgram
 
+## 25.12.2026 · #454 · Открытие публичного канала на время просмотра
+
+[Код 02e05a8afc785cdaeff31ea79dd328d8e91159eb](https://github.com/sviridovski/Telegram-iOS/commit/02e05a8afc785cdaeff31ea79dd328d8e91159eb) поверх #453. [#454 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51729887140) · [#453 in progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/51706770827). У #453 шла компиляция Swiftgram. Установка обеих версий не подтверждена. Проверены HEAD и содержимое двух файлов на GitHub, 15 статических условий. Swift/Xcode и устройство локально недоступны.
+
+На плашке appleterms-ios нажать «Открыть на этот раз». Выбор действует в пределах текущего экрана публичного канала. Только для правил appleterms с платформой ios при отсутствии дополнительного запрета. Не меняет серверный доступ, глобальные настройки, архив, поиск и ограничения отдельных сообщений. Ожидаются CI, время, кэш, IPA и тест устройства.
+
+По запросу пользователя под #454 выпущена точечная правка просмотра. Gold Developer и доступ к GitHub из Gold Mind остаются предложением без номера сборки.
+
 ## 25.12.2026 · #453 · Gold Mind Memory 3.0
 
 [Код 2d1fea4eec36ecd453a2ba45bbc2a921414bebd2](https://github.com/sviridovski/Telegram-iOS/commit/2d1fea4eec36ecd453a2ba45bbc2a921414bebd2) поверх #452 одним коммитом. [#453 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51706770827). Проверены HEAD и оба blob, локальные проверки исходников прошли. Swift и Xcode локально недоступны. Ожидаются итог CI, кэш, время, IPA и тест iPhone.
