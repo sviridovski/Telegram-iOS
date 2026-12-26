@@ -1,5 +1,9 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 26.12.2026 · #460 · Gold Developer 3.0 · исправление компиляции
+
+[Код 1c6e9d2c15c041838d38b24e6cc812a979ef3bbe](https://github.com/sviridovski/Telegram-iOS/commit/1c6e9d2c15c041838d38b24e6cc812a979ef3bbe) поверх #459. [#460 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51921585925), задание 160529834337. Время, кэш и IPA ожидаются. В GoldgramAuthorSearch.swift:1412 добавлен явный [self] во внешний блок readRuns по подсказке Swift. Вложенный таймер по-прежнему использует [weak self]. Одна строка в одном файле, интерфейс и функции #459 сохранены. Проверены diff, HEAD, содержимое файла, синтаксис метода через tree-sitter и условия повторной проверки SHA. Компиляция Xcode и проверка на iPhone ожидаются. После успешного CI установить #460 поверх #458 и проверить в режиме разработчика «На чём остановились?» и «Покажи статус сборки».
+
 ## 26.12.2026 · [#459 FAILURE](https://github.com/sviridovski/Telegram-iOS/actions/runs/51910164080/job/160521385278)
 
 Через 9 мин 39 с по журналу шаг Build clean Swiftgram остановился на компиляции ChatListUI. Кэш Bazel #458 восстановлен. В GoldgramAuthorSearch.swift:1420 компилятор сообщил ImplicitStrongCapture. В followBuild блок readRuns неявно удерживает self, внутри asyncAfter используется weak self. На строке 1412 компилятор предлагает явный захват self. IPA нет. Следующий шаг — явный захват во внешнем блоке и новый CI.
