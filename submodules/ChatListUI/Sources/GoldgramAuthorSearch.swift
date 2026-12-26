@@ -1409,7 +1409,7 @@ private final class GoldDeveloper:UITableViewController {
         return state
     }
     private func followBuild(_ retries:Int = 0) {
-        readRuns { runs in
+        readRuns { [self] runs in
             let value = (self.publishedCode == self.head ? "Коммит сохранён · "+self.head+"\n" : "")+self.buildSummary(runs)
             self.show(value)
             if !self.agentTask.isEmpty { self.recordTask?(self.agentTask,value) }
