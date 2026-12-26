@@ -1,5 +1,11 @@
 # CURRENT_STATUS — verified checkpoint
 
+## 26.12.2026 · #458 · Успешная сборка и установка
+
+Код e8fb258bd94a2ada79a24c5abc34b321943714c9, [#458 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/51858117624) · [архив IPA #458](https://github.com/sviridovski/Telegram-iOS/actions/runs/51858117624/artifacts/17887685933). Повторное задание 160399766075 SUCCESS, ~38 мин 01 с по логу; Bazel 1625,410 с, 8228 disk cache hits, 51 worker, Bazel cache восстановлен и сохранён, Mx cache восстановлен. Доступны архив приложения, dSYM и служебные артефакты. Пользователь сообщил об установке #458. Новые функции на устройстве ещё не подтверждены.
+
+На #457 ранее подтверждены чтение дерева, смена ветки, анализ и редактирование через OU, локальный черновик, diff, сброс и чтение статуса Actions. Следующий тест на #458 — рабочая ветка → GitHub Actions → «Найти IPA #458» → проверить один подходящий архив Swiftgram, «Сохранить ZIP с IPA» в Файлы, распаковать и проверить наличие IPA. Не устанавливать повторно. Затем проверить создание коммита на отдельной документационной ветке, прямой DeepSeek, мониторинг активного запуска и анализ ошибки/ремонт при наличии реального сбоя; не создавать искусственную ошибку сборки. Текст и медиа #456+ ещё требуют проверки на устройстве.
+
 ## 26.12.2026 · #458 · Gold Developer — мониторинг и ремонт
 
 [Код e8fb258bd94a2ada79a24c5abc34b321943714c9](https://github.com/sviridovski/Telegram-iOS/commit/e8fb258bd94a2ada79a24c5abc34b321943714c9) поверх #457 · [#458 failure](https://github.com/sviridovski/Telegram-iOS/actions/runs/51858117624). Первичный job 160326474943 был в очереди. Последний job отменён, время и кэш неизвестны, IPA отсутствует. [#457 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/51835037928) · [архив IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/51835037928/artifacts/17873794968) за ~36 мин 20 с, кэш восстановлен и сохранён. Установка #457 не подтверждена.
