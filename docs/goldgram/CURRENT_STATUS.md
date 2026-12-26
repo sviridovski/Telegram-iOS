@@ -1,5 +1,13 @@
 # CURRENT_STATUS — verified checkpoint
 
+## 26.12.2026 · #461 · Gold Developer 4.0–4.2
+
+[Код 8fb3e285de934400dcffe2a54f1a96d2c138a490](https://github.com/sviridovski/Telegram-iOS/commit/8fb3e285de934400dcffe2a54f1a96d2c138a490) поверх #460, [#461 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52006208514). Задание 160797676299 в очереди. Время, кэш и IPA ожидаются. SHA и оба файла сверены с GitHub. Локально прошли tree-sitter Swift для исходника и тестов, Python AST и проверки интеграции #457. 16 новых precondition добавлены в CI. Нет локального Swift/Xcode и записи симулятора. [#460 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/51921585925) · [IPA #460](https://github.com/sviridovski/Telegram-iOS/actions/runs/51921585925/artifacts/17903158575) за ~38 мин 53 с, кэш восстановлен и сохранён. Последняя подтверждённая установка #458.
+
+В Gold Mind → обычный чат → ⋯ → Gold Developer · GitHub проверить «Инструкции Goldgram», «Память проекта», «Бюджет задачи». В ⋯ → Режим разработчика спросить «Бро, продолжаем Goldgram». Сверить предпросмотр START_HERE, SHA и CI. Проверить другой чат, возврат после перезапуска, раздельные ответы OU и DeepSeek. Для пробной правки попросить добавить TEST к заголовку GOLD_DEVELOPER_QUICKSTART.md, проверить diff и отменить. Проверить отказ от отправки и исчерпание бюджета. На следующем реальном коммите проверить SHA, дерево и три документа. Автодокументация выключена до согласия.
+
+Подтверждённые сценарии #457–458: чтение GitHub, анализ и редактирование через OU, локальный diff и отмена, статус CI, поиск и сохранение ZIP, публикация документа с iPhone 881ed6fea93e61b1317e214c135b55112ff3feb5. Не подтверждены распаковка ZIP, прямой DeepSeek, мониторинг активной сборки и ремонт реальной ошибки. Остаётся проверка текста и медиа #456+.
+
 ## 26.12.2026 · [#460 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/51921585925) · [IPA #460](https://github.com/sviridovski/Telegram-iOS/actions/runs/51921585925/artifacts/17903158575)
 
 CI завершился за 38 мин 53 с по журналу. Bazel 1661,413 с, 8223 disk cache hits, восстановление и сохранение кэша, Mx-кэш восстановлен. Установка #460 не подтверждена. Пользователь поручил объединить Gold Developer 4.0–4.2 в одном коммите кода.
