@@ -1,5 +1,9 @@
 # CURRENT_STATUS — verified checkpoint
 
+## 26.12.2026 · [#460 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/51921585925) · [IPA #460](https://github.com/sviridovski/Telegram-iOS/actions/runs/51921585925/artifacts/17903158575)
+
+CI завершился за 38 мин 53 с по журналу. Bazel 1661,413 с, 8223 disk cache hits, восстановление и сохранение кэша, Mx-кэш восстановлен. Установка #460 не подтверждена. Пользователь поручил объединить Gold Developer 4.0–4.2 в одном коммите кода.
+
 ## 26.12.2026 · #460 · Gold Developer 3.0 · исправление компиляции
 
 [Код 1c6e9d2c15c041838d38b24e6cc812a979ef3bbe](https://github.com/sviridovski/Telegram-iOS/commit/1c6e9d2c15c041838d38b24e6cc812a979ef3bbe) поверх #459. [#460 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51921585925), задание 160529834337. Время, кэш и IPA ожидаются. В GoldgramAuthorSearch.swift:1412 добавлен явный [self] во внешний блок readRuns по подсказке Swift. Вложенный таймер по-прежнему использует [weak self]. Одна строка в одном файле, интерфейс и функции #459 сохранены. Проверены diff, HEAD, содержимое файла, синтаксис метода через tree-sitter и условия повторной проверки SHA. Компиляция Xcode и проверка на iPhone ожидаются. После успешного CI установить #460 поверх #458 и проверить в режиме разработчика «На чём остановились?» и «Покажи статус сборки».
