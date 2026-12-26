@@ -831,6 +831,18 @@ private func checkEvolution() throws {
     precondition(GoldMindPolicy.intent("Найди каналы") == "Подбор каналов")
     precondition(GoldMindPolicy.instruction(source:1,period:2,date:Date()).contains("site:github.com"))
     typealias Dev457 = GoldDeveloperPolicy
+    precondition(Dev457.route("Бро, на чём остановились?") == "resume")
+    precondition(Dev457.route("Покажи статус сборки") == "ci")
+    precondition(Dev457.route("Добавь кнопку") == "edit")
+    precondition(Dev457.route("Что делает функция?") == "read")
+    let devFiles = ["one","two"].map { Dev457.File(path:$0+".swift",mode:"100644",original:$0,text:$0) }
+    let devReply = #"{"summary":"ok","edits":[{"file":0,"before":"one","after":"1"},{"file":1,"before":"two","after":"2"}]}"#
+    precondition(Dev457.applyPlan(devReply,devFiles,["one","two"])?.1.map { $0.text } == ["1","2"])
+    precondition(Dev457.applyPlan(devReply,devFiles,["one","hidden"]) == nil)
+    precondition(Dev457.applyPlan(devReply,devFiles,["one"]) == nil)
+    let duplicate = Dev457.File(path:"a.swift",mode:"100644",original:"one one",text:"one one")
+    precondition(Dev457.applyPlan(devReply,[duplicate,devFiles[1]],["one","two"]) == nil)
+    precondition(Dev457.excerpt("привет",[],5).utf8.count <= 5)
     let diagnosis = Dev457.diagnose("time /Users/runner/work/Telegram-iOS/Telegram-iOS/submodules/A/File.swift:42:9: error: missing argument")
     precondition(diagnosis.1?.path == "submodules/A/File.swift" && diagnosis.1?.line == 42)
     precondition(Dev457.diagnose("##[error]Internal Server Error").1 == nil)
