@@ -1,5 +1,9 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 26.12.2026 · [#459 FAILURE](https://github.com/sviridovski/Telegram-iOS/actions/runs/51910164080/job/160521385278)
+
+Через 9 мин 39 с по журналу шаг Build clean Swiftgram остановился на компиляции ChatListUI. Кэш Bazel #458 восстановлен. В GoldgramAuthorSearch.swift:1420 компилятор сообщил ImplicitStrongCapture. В followBuild блок readRuns неявно удерживает self, внутри asyncAfter используется weak self. На строке 1412 компилятор предлагает явный захват self. IPA нет. Следующий шаг — явный захват во внешнем блоке и новый CI.
+
 ## 26.12.2026 · #459 · Gold Developer 3.0
 
 [Код cc7bc749cc25dd59aa6abd82c1362bfcc50e3b63](https://github.com/sviridovski/Telegram-iOS/commit/cc7bc749cc25dd59aa6abd82c1362bfcc50e3b63) поверх установленной #458. [#459 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/51910164080), job 160493368533. Время, кэш, IPA и тест устройства пока неизвестны. SHA и оба файла проверены чтением на GitHub. Локально прошли синтаксический разбор Swift через tree-sitter, Python AST и проверки интеграции #457. Девять новых Swift-проверок добавлены в CI. Локально Swift/Xcode нет.
