@@ -831,6 +831,34 @@ private func checkEvolution() throws {
     precondition(GoldMindPolicy.intent("Найди каналы") == "Подбор каналов")
     precondition(GoldMindPolicy.instruction(source:1,period:2,date:Date()).contains("site:github.com"))
     typealias Dev457 = GoldDeveloperPolicy
+    precondition(Dev457.newPath("docs/goldgram/Notes.md","docs/",["docs/goldgram"]))
+    precondition(!Dev457.newPath("docs/goldgram/Notes.md","docs/",["docs/goldgram","docs/goldgram/notes.md"]))
+    precondition(!Dev457.newPath("docs/goldgram/../Notes.md","docs/",["docs/goldgram"]))
+    precondition(!Dev457.newPath("submodules/A/Test.swift","",[]))
+    var journal42 = Dev457.Journal()
+    precondition(!journal42.autoDocs && journal42.files == 10 && journal42.calls == 5)
+    journal42.level = 1
+    precondition(journal42.files == 30 && journal42.calls == 15)
+    journal42.level = 2
+    precondition(journal42.files == 100 && journal42.calls == 40)
+    journal42.level = 3
+    journal42.custom = 1000
+    precondition(journal42.calls == 200)
+    journal42.add("CI ok")
+    journal42.add("CI ok")
+    journal42.add("github_pat_0123456789example")
+    precondition(journal42.events == ["CI ok"])
+    let encoded42 = try JSONEncoder().encode(journal42)
+    let decoded42 = try JSONDecoder().decode(Dev457.Journal.self,from:encoded42)
+    precondition(decoded42.events == journal42.events)
+    precondition(Dev457.clip("Бро🍎",6) == "Бро")
+    precondition(Dev457.matches("swift Swift CHAT",["swift","chat","other"]) == 2)
+    let first42 = Dev457.checkpoint("# Heading\nKeep","Alpha",true)!
+    let second42 = Dev457.checkpoint(first42,"Beta",true)!
+    precondition(second42.hasSuffix("Keep") && second42.contains("Beta") && !second42.contains("Alpha"))
+    precondition(Dev457.checkpoint(first42,"Beta",false)!.contains("Alpha"))
+    precondition(Dev457.checkpoint("","Beta",true) == nil)
+    precondition(Dev457.checkpoint(first42,"<!-- gold-developer-end -->",true) == nil)
     precondition(Dev457.route("Бро, на чём остановились?") == "resume")
     precondition(Dev457.route("Покажи статус сборки") == "ci")
     precondition(Dev457.route("Добавь кнопку") == "edit")
