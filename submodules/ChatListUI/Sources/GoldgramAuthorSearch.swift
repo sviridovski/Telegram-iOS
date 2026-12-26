@@ -625,6 +625,38 @@ private final class GoldMindNoRedirect:NSObject,URLSessionTaskDelegate,@unchecke
 }
 
 // BEGIN GOLD_DEVELOPER_POLICY
+enum GoldReasoningDepth:String,CaseIterable {
+    case instant = "Instant", low = "Low", high = "High", max = "Max"
+
+    static func key(_ account:String,_ ou:Bool,_ model:String) -> String {
+        "Goldgram.depth.v1."+account+(ou ? ".ou." : ".ds.")+model
+    }
+    static func saved(_ key:String) -> Self? {
+        UserDefaults.standard.string(forKey:key).flatMap { Self(rawValue:$0) }
+    }
+    func variant(_ id:String) -> String {
+        guard id.hasPrefix("deepseek-"),id.hasSuffix("-uncensored") || id.hasSuffix("-uncensored-thinking") else { return id }
+        let base = id.hasSuffix("-thinking") ? String(id.dropLast(9)) : id
+        return self == .instant ? base : base+"-thinking"
+    }
+    func apply(_ data:Data,ou:Bool) -> Data? {
+        guard var json = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any] else { return nil }
+        if ou {
+            let base = (json["model"] as? String ?? "").hasSuffix("-uncensored")
+            json["reasoning_effort"] = self == .instant ? (base ? nil : "none") : rawValue.lowercased()
+        } else {
+            json["thinking"] = ["type":self == .instant ? "disabled" : "enabled"]
+            json["reasoning_effort"] = self == .instant ? nil : rawValue.lowercased()
+        }
+        return try? JSONSerialization.data(withJSONObject:json)
+    }
+    static func direct(_ body:String,_ depth:Self?) -> String? {
+        guard let depth else { return body }
+        guard let data = depth.apply(Data(body.utf8),ou:false) else { return nil }
+        return String(decoding:data,as:UTF8.self)
+    }
+}
+
 private enum GoldDeveloperPolicy {
     struct File {
         let path:String
@@ -951,6 +983,88 @@ private final class GoldSourceEditor:UIViewController {
 }
 
 @available(iOS 15.0,*)
+private final class GoldDepthCard:UITableViewController {
+    private let modelID:String
+    private let isOU:Bool
+    private let setting:String
+    private let changed:()->Void
+    private let captions = ["быстрый ответ","лёгкие задачи","стандартная разработка","сложная разработка"]
+
+    init(account:String,ou:Bool,model:String,changed:@escaping ()->Void) {
+        modelID = model
+        isOU = ou
+        setting = GoldReasoningDepth.key(account,ou,model)
+        self.changed = changed
+        super.init(style:.insetGrouped)
+        modalPresentationStyle = .pageSheet
+        overrideUserInterfaceStyle = .dark
+        if let sheet = sheetPresentationController {
+            sheet.detents = [.medium(),.large()]
+            sheet.prefersGrabberVisible = true
+        }
+    }
+    required init?(coder:NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.backgroundColor = .black
+        tableView.separatorStyle = .none
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 50
+    }
+    override func tableView(_ tableView:UITableView,numberOfRowsInSection section:Int) -> Int { 7 }
+    override func tableView(_ tableView:UITableView,cellForRowAt indexPath:IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style:.subtitle,reuseIdentifier:nil)
+        let row = indexPath.row
+        cell.textLabel?.numberOfLines = 0
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
+        cell.textLabel?.font = .preferredFont(forTextStyle:row < 2 ? .headline : .body)
+        cell.tintColor = .white
+        if row < 2 {
+            cell.selectionStyle = .none
+            cell.accessibilityTraits.insert(.header)
+            cell.textLabel?.text = row == 0 ? modelID : "Глубина рассуждений"
+            if row == 0 {
+                cell.detailTextLabel?.text = isOU ? "OpenUncensored" : "DeepSeek"
+                cell.detailTextLabel?.textColor = .secondaryLabel
+                cell.imageView?.image = UIImage(systemName:"sparkles")
+                let badge = UILabel()
+                badge.text = "  API  "
+                badge.textColor = .systemGreen
+                badge.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.13)
+                badge.font = .preferredFont(forTextStyle:.caption1)
+                badge.sizeToFit()
+                badge.layer.cornerRadius = 8
+                badge.clipsToBounds = true
+                cell.accessoryView = badge
+            }
+        } else if row == 6 {
+            cell.textLabel?.text = "Вернуть настройки модели"
+            cell.textLabel?.textColor = .systemTeal
+            cell.accessibilityTraits.insert(.button)
+        } else {
+            let item = GoldReasoningDepth.allCases[row-2]
+            let marked = GoldReasoningDepth.saved(setting) == item
+            cell.textLabel?.text = item.rawValue+" — "+captions[row-2]
+            cell.imageView?.image = UIImage(systemName:marked ? "record.circle" : "circle")
+            cell.imageView?.tintColor = marked ? .white : .tertiaryLabel
+            cell.accessibilityTraits.insert(.button)
+            if marked { cell.accessibilityTraits.insert(.selected) }
+        }
+        return cell
+    }
+    override func tableView(_ tableView:UITableView,titleForFooterInSection section:Int) -> String? {
+        isOU ? "Для DeepSeek в OU нужен вариант -thinking для Low, High и Max. Поддержка уровней зависит от модели." : "Выбор действует в чате и Gold Developer поверх обычного режима модели."
+    }
+    override func tableView(_ tableView:UITableView,didSelectRowAt indexPath:IndexPath) {
+        guard indexPath.row >= 2 else { return }
+        if indexPath.row == 6 { UserDefaults.standard.removeObject(forKey:setting) }
+        else { UserDefaults.standard.set(GoldReasoningDepth.allCases[indexPath.row-2].rawValue,forKey:setting) }
+        dismiss(animated:true,completion:changed)
+    }
+}
+
+@available(iOS 15.0,*)
 private final class GoldDeveloper:UITableViewController {
     private typealias P = GoldDeveloperPolicy
     private typealias JSON = [String:Any]
@@ -982,6 +1096,9 @@ private final class GoldDeveloper:UITableViewController {
         navigationController?.topViewController === self
     }
     private var directory:String { folders.map { $0.0 + "/" }.joined() }
+    private var depth:GoldReasoningDepth? {
+        GoldReasoningDepth.saved(GoldReasoningDepth.key(key.account,selectedOU != nil,selectedOU ?? config.model))
+    }
     private var provider:String { selectedOU.map { "OU · "+$0 } ?? "DeepSeek · "+config.model }
     init(account:String,config:GoldgramAIConfig,ou:GoldWorkspaceOU,model:String?,valid:@escaping ()->Bool) {
         key = GoldDeveloperKey(account:account)
@@ -1077,6 +1194,10 @@ private final class GoldDeveloper:UITableViewController {
 
             row("Открыть ветку",head.isEmpty ? "Загрузить дерево файлов" : "HEAD · "+String(head.prefix(12)),"folder") { $0.refresh() }
             row("Помощник",provider,"sparkles") { $0.models() }
+            row("Глубина рассуждений",depth?.rawValue ?? "По умолчанию","brain") { page in
+                let card = GoldDepthCard(account:page.key.account,ou:page.selectedOU != nil,model:page.selectedOU ?? page.config.model) { [weak page] in page?.redraw() }
+                page.present(card,animated:true)
+            }
             if !head.isEmpty {
                 row("Изменения · "+String(staged.count),"Проверить и создать один коммит","checkmark.circle") { $0.review() }
                 row("GitHub Actions","Обновить статус и список сборок","hammer") { $0.actions() }
@@ -1382,6 +1503,12 @@ private final class GoldDeveloper:UITableViewController {
         }
     }
     private func askModel(_ question:String,_ instruction:String,_ label:String,completion:@escaping (String?)->Void) {
+        if let model = selectedOU,let depth {
+            let target = depth.variant(model)
+            if target != model && !ou.models().contains(target) {
+                show("Добавьте в AI Commander модель "+target+" или верните настройки модели."); return
+            }
+        }
         guard active,goldgramAIAllowed(account:key.account),let slot = GoldgramAIQueryLease.acquire(key.account) else { show("Проверьте разрешение ИИ и занятость модели."); return }
         lease = slot
         show(provider+" · "+label)
@@ -1398,16 +1525,17 @@ private final class GoldDeveloper:UITableViewController {
             completion(ok ? answer : nil)
         }
         if let model = selectedOU {
-            ou.run(presenter:self,modelID:model,history:[],prompt:instruction,question:question,style:GoldgramOUResponseStyle(),maximum:false,confirm:false,valid:valid,progress:{ _ in },complete:{ answer,cut,_ in finish(cut ? nil : answer) })
+            ou.run(presenter:self,modelID:model,history:[],prompt:instruction,question:question,style:GoldgramOUResponseStyle(),maximum:false,confirm:false,depth:depth,valid:valid,progress:{ _ in },complete:{ answer,cut,_ in finish(cut ? nil : answer) })
         } else {
             var thread = Rules.Thread(profileID:"mind",model:config.model,mode:"fast")
             var pref = Rules.Preferences()
             pref.maxTokens = 2048
             thread.preferences = pref
-            guard let req = Rules.request(thread:thread,prompt:instruction,question:question) else { finish(nil); return }
+            guard let req = Rules.request(thread:thread,prompt:instruction,question:question),
+                  let body = GoldReasoningDepth.direct(req.body,depth) else { finish(nil); return }
             let client = GoldgramPluginNetwork(config:config,presenter:self,valid:valid,conversation:true,personalConsent:valid)
             network = client
-            client.fetch(["method":"POST","url":"https://api.deepseek.com/chat/completions","body":req.body,"timeoutMs":120000],completion:{ result in
+            client.fetch(["method":"POST","url":"https://api.deepseek.com/chat/completions","body":body,"timeoutMs":120000],completion:{ result in
                 guard let reply = Rules.response(result),!reply.partial,!reply.truncated else { finish(nil); return }
                 finish(reply.answer)
             })
@@ -1547,7 +1675,7 @@ private final class GoldDeveloper:UITableViewController {
             let pool = ranked.isEmpty ? indexed : ranked
             let candidates = pool.filter { !visited.contains($0["path"] as? String ?? "") }
             let known = agentFiles.filter { $0.path.lowercased().contains(term.lowercased()) || $0.text.localizedCaseInsensitiveContains(term) }
-            if candidates.isEmpty && known.isEmpty { show("Новых совпадений нет. Уточните имя файла или модуль."); return }
+            if candidates.isEmpty && known.isEmpty { show("Новых совпадений нет. Уточните имя файла или модуль."); return true }
             if !known.isEmpty {
                 presentSources(Array(known.prefix(4)),[term],edit)
             } else {
@@ -2558,6 +2686,14 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
                 if let text = d.thread.turns.last?.answer { UIPasteboard.general.string = text; s.report("Ответ скопирован") }
             })
         }
+        if !web {
+            let name = options.ou ? options.model : config.model
+            let depth = GoldReasoningDepth.saved(GoldReasoningDepth.key(account,options.ou,name))
+            entries.insert(action("Глубина рассуждений · "+(depth?.rawValue ?? "По умолчанию"),"brain") { page in
+                let card = GoldDepthCard(account:page.account,ou:page.options.ou,model:page.options.ou ? page.options.model : page.config.model) { [weak page] in page?.render() }
+                page.present(card,animated:true)
+            },at:0)
+        }
         if !web { entries.insert(action("Центр Gold Mind","square.grid.2x2") { $0.dashboard() },at:0) }
         var groups:[UIMenuElement] = [UIMenu(title:project,options:.displayInline,children:entries)]
         var tools:[UIMenuElement] = []
@@ -3506,6 +3642,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             self.persistReply(pending,answer,cut,links)
         }
         if let d = dialog,!web { thread.turns = recent(d,automatic:adaptive,limit:pref.contextPairs) }
+        let depth = web ? nil : GoldReasoningDepth.saved(GoldReasoningDepth.key(account,o.ou,model))
         if o.ou {
             var style = GoldgramOUResponseStyle()
             style.creativity = pref.creativity
@@ -3516,12 +3653,13 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             let history = thread.turns.flatMap { turn in
                 [["role":"user","content":turn.question],["role":"assistant","content":turn.answer]]
             }
-            ou.run(presenter:self,modelID:model,history:history,prompt:prompt,question:outgoing,style:style,maximum:o.size == 3,confirm:sensitive,photo:photo,valid:valid,progress:progress) { answer,cut,error in
+            ou.run(presenter:self,modelID:model,history:history,prompt:prompt,question:outgoing,style:style,maximum:o.size == 3,confirm:sensitive,photo:photo,depth:depth,valid:valid,progress:progress) { answer,cut,error in
                 finish(answer,cut,error,[])
             }
             return
         }
-        guard let req = Rules.request(thread:thread,prompt:prompt,question:outgoing,adaptiveMind:adaptive) else {
+        guard let req = Rules.request(thread:thread,prompt:prompt,question:outgoing,adaptiveMind:adaptive),
+              let body = GoldReasoningDepth.direct(req.body,depth) else {
             finish(nil,false,"Проверьте модель и длину вопроса.",[]); return
         }
         let direct = !web && !sensitive
@@ -3533,7 +3671,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             return options
         },conversation:true,personalConsent:{ direct && valid() },webSearch:web,adaptiveMind:adaptive,mindPhoto:photo)
         broker = client
-        client.fetch(["method":"POST","url":"https://api.deepseek.com/chat/completions","body":req.body,"timeoutMs":240000],progress:{ event in
+        client.fetch(["method":"POST","url":"https://api.deepseek.com/chat/completions","body":body,"timeoutMs":240000],progress:{ event in
             if let text = event["text"] as? String { progress(text) }
         },completion:{ result in
             guard let answer = Rules.response(result),!answer.partial else {

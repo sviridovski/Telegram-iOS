@@ -815,6 +815,7 @@ assert 'self.clear()' not in handler and 'self.cancel()' not in handler
 evo += native.split('// BEGIN GOLD_SNAPSHOT_POLICY',1)[1].split('// END GOLD_SNAPSHOT_POLICY',1)[0]
 evo += native.split('// BEGIN GOLD_MIND_POLICY',1)[1].split('// END GOLD_MIND_POLICY',1)[0]
 evo += native.split('// BEGIN GOLD_DEVELOPER_POLICY',1)[1].split('// END GOLD_DEVELOPER_POLICY',1)[0]
+assert 'if candidates.isEmpty && known.isEmpty' in native and 'return true' in native.split('if candidates.isEmpty && known.isEmpty',1)[1].split('}',1)[0]
 for guard457 in ('"force":false','guard latest == expected', 'guard completeListing', 'ou.run(presenter:self', 'Rules.request(thread:thread', 'self.publish(changes,message)', 'self.lease == slot','Goldgram.GitHub.v1','self.staged.removeAll()', 'key.read()', 'name:"head_sha"', 'GoldDeveloper(account:page.account'):
     assert guard457 in native, guard457
 evo_checks = r'''
@@ -831,6 +832,22 @@ private func checkEvolution() throws {
     precondition(GoldMindPolicy.intent("Найди каналы") == "Подбор каналов")
     precondition(GoldMindPolicy.instruction(source:1,period:2,date:Date()).contains("site:github.com"))
     typealias Dev457 = GoldDeveloperPolicy
+    let baseDepth = "deepseek-v4.1-flash-1214-uncensored"
+    precondition(GoldReasoningDepth.high.variant(baseDepth) == baseDepth+"-thinking")
+    precondition(GoldReasoningDepth.instant.variant(baseDepth+"-thinking") == baseDepth)
+    precondition(GoldReasoningDepth.max.variant("custom") == "custom")
+    precondition(GoldReasoningDepth.key("1",true,"x") != GoldReasoningDepth.key("1",false,"x"))
+    precondition(GoldReasoningDepth.direct("original",nil) == "original")
+    for d in GoldReasoningDepth.allCases {
+        for ou in [true,false] {
+            let data = d.apply(Data(#"{"model":"deepseek-v4.1-flash-1214-uncensored","stream":true,"reasoning_effort":"high"}"#.utf8),ou:ou)!
+            let obj = try JSONSerialization.jsonObject(with:data) as! [String:Any]
+            precondition(obj["stream"] as? Bool == true)
+            precondition((obj["reasoning_effort"] as? String) == (d == .instant ? nil : d.rawValue.lowercased()))
+            let thinking = (obj["thinking"] as? [String:String])?["type"]
+            precondition(thinking == (ou ? nil : (d == .instant ? "disabled" : "enabled")))
+        }
+    }
     precondition(Dev457.newPath("docs/goldgram/Notes.md","docs/",["docs/goldgram"]))
     precondition(!Dev457.newPath("docs/goldgram/Notes.md","docs/",["docs/goldgram","docs/goldgram/notes.md"]))
     precondition(!Dev457.newPath("docs/goldgram/../Notes.md","docs/",["docs/goldgram"]))

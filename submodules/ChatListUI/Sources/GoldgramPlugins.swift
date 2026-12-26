@@ -2620,14 +2620,18 @@ final class GoldWorkspaceOU {
         finish = nil
         close?(.stopped,[:])
     }
-    func run(presenter:UIViewController,modelID:String,history:[[String:String]],prompt:String,question:String,
-             style:GoldgramOUResponseStyle,maximum:Bool,confirm:Bool,photo:Data? = nil,valid:@escaping ()->Bool,
+    func run(presenter:UIViewController,modelID requestedID:String,history:[[String:String]],prompt:String,question:String,
+             style:GoldgramOUResponseStyle,maximum:Bool,confirm:Bool,photo:Data? = nil,depth:GoldReasoningDepth? = nil,valid:@escaping ()->Bool,
              progress:@escaping (String)->Void,complete:@escaping (String?,Bool,String)->Void) {
         guard let p = commander(),valid() else { complete(nil,false,"Включите AI Commander и проверьте разрешения."); return }
         let scope = account+"."+p.id.uuidString
         let storage = GoldgramOUCoreStore(account:scope)
         let credential = GoldgramOUCredential(account:scope)
         let state = storage.read()
+        let modelID = depth?.variant(requestedID) ?? requestedID
+        guard state.personalModels.contains(where:{ $0.id == modelID }) else {
+            complete(nil,false,"Добавьте в AI Commander модель "+modelID+" или верните настройки модели."); return
+        }
         guard let key = credential.read(),let model = state.personalModels.first(where:{ $0.id == modelID }),
               let url = URL(string:GoldgramOUProtocol.completionURL) else { complete(nil,false,"Задайте ключ OU и обновите модели в AI Commander."); return }
         var tuned = state
@@ -2635,9 +2639,13 @@ final class GoldWorkspaceOU {
         tuned.personalLengthOverride = maximum ? "unbounded" : nil
         tuned.personalOutputTokens = maximum ? state.personalOutputTokens : nil
         let plan = tuned.personalPlan(for:modelID)
-        guard let data = GoldgramOUProtocol.payload(model:modelID,history:state.personalContext ? history : [],question:question,
+        guard var data = GoldgramOUProtocol.payload(model:modelID,history:state.personalContext ? history : [],question:question,
             prompt:prompt,style:style,adaptive:true,personalOutputTokens:tuned.personalOutputTokens,personalPlan:plan,
             personalLengthOverride:tuned.personalLengthOverride) else { complete(nil,false,"Запрос не помещается в контекст OU."); return }
+        if let depth {
+            guard let adjusted = depth.apply(data,ou:true) else { complete(nil,false,"Ошибка выбора глубины OU."); return }
+            data = adjusted
+        }
         guard photo == nil || model.imageInput == true,
               let body = GoldgramPersonalChatRules.withPhoto(data,photo) else {
             complete(nil,false,"Выберите модель OU с поддержкой фото."); return
@@ -2704,7 +2712,7 @@ final class GoldWorkspaceOU {
             session.dataTask(with:request).resume()
         }
         let document = GoldgramPersonalChatRules.Document.requiresConfirmation(String(decoding:data,as:UTF8.self))
-        if photo != nil || confirm || document || !warnings.isEmpty || state.isManualPersonal(modelID) || plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit {
+        if modelID != requestedID || photo != nil || confirm || document || !warnings.isEmpty || state.isManualPersonal(modelID) || plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit {
             let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any]
             let lines = (json?["messages"] as? [[String:String]] ?? []).compactMap { $0["content"] }
             let alert = UIAlertController(title:photo == nil ? "Передать контекст в OU?" : "Передать фото и текст в OU?",message:([modelID,"Платный запрос · до \(plan.outputTokens) токенов"] + lines + warnings).joined(separator:"\n"),preferredStyle:.alert)
