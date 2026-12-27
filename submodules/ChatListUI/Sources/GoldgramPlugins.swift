@@ -2621,7 +2621,7 @@ final class GoldWorkspaceOU {
         close?(.stopped,[:])
     }
     func run(presenter:UIViewController,modelID requestedID:String,history:[[String:String]],prompt:String,question:String,
-             style:GoldgramOUResponseStyle,maximum:Bool,confirm:Bool,photo:Data? = nil,depth:GoldReasoningDepth? = nil,valid:@escaping ()->Bool,
+             style:GoldgramOUResponseStyle,maximum:Bool,confirm:Bool,photo:Data? = nil,depth:GoldReasoningDepth? = nil,cacheUsage:(([String:Int])->Void)? = nil,valid:@escaping ()->Bool,
              progress:@escaping (String)->Void,complete:@escaping (String?,Bool,String)->Void) {
         guard let p = commander(),valid() else { complete(nil,false,"Включите AI Commander и проверьте разрешения."); return }
         let scope = account+"."+p.id.uuidString
@@ -2693,6 +2693,7 @@ final class GoldWorkspaceOU {
                 let cut = value?.reason == "length"
                 close(value?.done == true ? (cut ? .truncated : .completed) : .incomplete,value?.usage ?? [:])
                 guard check(),let value,value.done,!value.text.isEmpty else { complete(nil,false,error ?? "Поток OU прерван."); return }
+                if usage { cacheUsage?(value.usage) }
                 complete(value.text,cut,"")
             })
             var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:large ? 300 : 180)

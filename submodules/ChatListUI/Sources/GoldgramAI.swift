@@ -70,6 +70,11 @@ enum GoldgramAIUsagePolicy {
         for key in ["prompt_tokens", "completion_tokens", "total_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens"] {
             if let n = integer(root[key]) { result[key] = n }
         }
+        if result["prompt_cache_hit_tokens"] == nil,
+           let details = root["prompt_tokens_details"] as? [String:Any],
+           let hit = integer(details["cached_tokens"]),let total = result["prompt_tokens"],hit <= total {
+            result["prompt_cache_hit_tokens"] = hit
+        }
         if let details = root["completion_tokens_details"] as? [String: Any], let n = integer(details["reasoning_tokens"]) {
             result["reasoning_tokens"] = n
         }

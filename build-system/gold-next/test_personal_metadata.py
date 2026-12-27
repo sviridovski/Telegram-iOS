@@ -832,6 +832,31 @@ private func checkEvolution() throws {
     precondition(GoldMindPolicy.intent("Найди каналы") == "Подбор каналов")
     precondition(GoldMindPolicy.instruction(source:1,period:2,date:Date()).contains("site:github.com"))
     typealias Dev457 = GoldDeveloperPolicy
+    let deep45 = Dev457.Choice(ou:false,model:"deepseek-v4-pro",effort:nil)
+    let names45 = ["deepseek-v4-pro","deepseek-flash"]
+    let quick45 = Dev457.choose("Что это?",deep45,names45,[])
+    precondition(quick45.model == "deepseek-flash" && quick45.effort == .instant && !quick45.ou)
+    let hard45 = Dev457.choose("Сделай рефакторинг",deep45,names45,[])
+    precondition(hard45.model == "deepseek-v4-pro" && hard45.effort == .max)
+    let id45 = "deepseek-v4.1-flash-1214-uncensored"
+    let ou45 = Dev457.Choice(ou:true,model:id45,effort:nil)
+    let chosen45 = Dev457.choose("Исправь поиск",ou45,[],[id45,id45+"-thinking"])
+    precondition(chosen45.ou && chosen45.model == id45+"-thinking" && chosen45.effort == .high)
+    precondition(Dev457.Verdict.parse("ok") == nil)
+    precondition(Dev457.Verdict.parse(#"{"approved":false,"summary":"ошибка"}"#)?.approved == false)
+    precondition(Dev457.Verdict.parse(#"{"approved":true,"summary":"проверено"}"#)?.approved == true)
+    let sample46 = String(repeating:"я🍎\n",count:2500)
+    let pieces46 = Dev457.chunks(sample46)!
+    precondition(pieces46.count > 1 && pieces46.joined() == sample46 && pieces46.allSatisfy { $0.utf8.count <= 7000 })
+    precondition(Dev457.chunks(String(repeating:"x",count:56001)) == nil)
+    let point47 = Dev457.Point(branch:"main",commit:"b",parent:"a",tree:"abc")
+    precondition(point47.matches("main","b","a","abc"))
+    precondition(!point47.matches("main","c","a","abc"))
+    precondition(!point47.matches("other","b","a","abc"))
+    precondition(!point47.matches("main","b","a","def"))
+    precondition(Dev457.cacheLabel([:]) == "нет данных")
+    precondition(Dev457.cacheLabel(["prompt_cache_hit_tokens":12,"prompt_tokens":10]) == "нет данных")
+    precondition(Dev457.cacheLabel(["prompt_cache_hit_tokens":3,"prompt_tokens":8]) == "3 из 8 токенов")
     var quota44 = Dev457.Meter()
     quota44.limit = 1
     precondition(quota44.reserve(10))
@@ -896,6 +921,13 @@ private func checkEvolution() throws {
     let encoded42 = try JSONEncoder().encode(journal42)
     let decoded42 = try JSONDecoder().decode(Dev457.Journal.self,from:encoded42)
     precondition(decoded42.events == journal42.events)
+    precondition(decoded42.points == nil && decoded42.dual == nil && decoded42.smart == nil)
+    journal42.points = [point47]
+    journal42.smart = true
+    journal42.dual = true
+    let data47 = try JSONEncoder().encode(journal42)
+    let journal47 = try JSONDecoder().decode(Dev457.Journal.self,from:data47)
+    precondition(journal47.points?.first?.commit == "b" && journal47.smart == true && journal47.dual == true)
     precondition(Dev457.clip("Бро🍎",6) == "Бро")
     precondition(Dev457.matches("swift Swift CHAT",["swift","chat","other"]) == 2)
     let first42 = Dev457.checkpoint("# Heading\nKeep","Alpha",true)!
