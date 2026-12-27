@@ -1,5 +1,15 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 27.12.2026 · Gold Developer 4.5–4.7 · #464
+
+[Код 4588e07b30dbe9c2966e203fac5cfe1d6c0ab631](https://github.com/sviridovski/Telegram-iOS/commit/4588e07b30dbe9c2966e203fac5cfe1d6c0ab631) поверх #463. [#464 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52043571439), задание 160917765132. Итог, время, кэш и IPA ожидаются. SHA и все четыре файла сверены с GitHub. [#463 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/52038057009) · [IPA #463](https://github.com/sviridovski/Telegram-iOS/actions/runs/52038057009/artifacts/17948482118) за 37 мин 59 с, кэш Bazel восстановлен и сохранён. Последняя подтверждённая установка #458.
+
+Gold Mind → обычный чат → ⋯ → Gold Developer · GitHub. Автовыбор модели и Двойная проверка включаются отдельно по репозиториям. Для задания с OU проверить модель и глубину в предпросмотре, при пробной правке попросить добавить TEST в заголовок GOLD_DEVELOPER_QUICKSTART.md, нажать Далее на diff и сверить провайдера и число запросов. После согласия DeepSeek проверяет изменения OU или наоборот. Неполный ответ и замечания блокируют публикацию в этом режиме. Лимиты расходуются. Отменить тест до коммита. При двойной проверке автодокументация также требует просмотра. Откат тестировать на отдельной ветке с подтверждённым коммитом из 4.7. Проверить восстановление родительского дерева новым коммитом, блокировку при смене HEAD и при наличии черновиков.
+
+Горячий кэш доступен в меню обычного чата и Gold Developer. Повторить поиск на одном SHA и сверить повторы чтения. Отдельно проверить токены кэша обоих API, без статистики отображается «нет данных». Ответы заново запрашиваются у модели. Сохраняются сценарии 4.3–4.4, проверить раздельный бюджет, Watchdog и авторемонт без параллельного запуска бота.
+
+Локально проверены Python AST, интеграционные проверки #457, синтаксис Swift исходника GoldgramAuthorSearch, новых тестов и изменённых блоков AI и OU. Вне изменённых блоков у tree-sitter остаются прежние ограничения. Проверки автовыбора, разделения diff, отказа, контрольной точки и журнала добавлены в CI. Нет локального Swift/Xcode и проверок платных запросов, iPhone или фактической экономии.
+
 ## 27.12.2026 · Gold Developer 4.3–4.4 · #463
 
 [Код 9ec958c30a44bf4cb56adfc19eaff7a3ed0766a9](https://github.com/sviridovski/Telegram-iOS/commit/9ec958c30a44bf4cb56adfc19eaff7a3ed0766a9) поверх #462. [#463 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/52038057009) · [IPA #463](https://github.com/sviridovski/Telegram-iOS/actions/runs/52038057009/artifacts/17948482118), задание 160900077644. 37 мин 59 с по логу. Кэш Bazel восстановлен и сохранён. ZIP 94 643 705 байт. Установка не подтверждена. SHA и оба файла сверены с GitHub. [#462 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/52023357679) · [IPA #462](https://github.com/sviridovski/Telegram-iOS/actions/runs/52023357679/artifacts/17944644134) за 35 мин 42 с, кэш Bazel восстановлен и сохранён. Последняя подтверждённая установка #458.
