@@ -832,6 +832,34 @@ private func checkEvolution() throws {
     precondition(GoldMindPolicy.intent("Найди каналы") == "Подбор каналов")
     precondition(GoldMindPolicy.instruction(source:1,period:2,date:Date()).contains("site:github.com"))
     typealias Dev457 = GoldDeveloperPolicy
+    var quota44 = Dev457.Meter()
+    quota44.limit = 1
+    precondition(quota44.reserve(10))
+    precondition(!quota44.reserve(10))
+    let persisted44 = try JSONEncoder().encode(quota44)
+    var restored44 = try JSONDecoder().decode(Dev457.Meter.self,from:persisted44)
+    precondition(!restored44.reserve(10) && restored44.reserve(11))
+    restored44.limit = 0
+    precondition(!restored44.reserve(12))
+    precondition(Dev457.sourceAllowed("Sources/Model.swift"))
+    precondition(!Dev457.sourceAllowed(".github/workflows/build.yml"))
+    precondition(!Dev457.sourceAllowed("secrets/test.py"))
+    let ref43 = String(repeating:"a",count:40)
+    let run43:[String:Any] = ["workflow_id":362456059,"id":123,"head_branch":Dev457.sourceBranch,"name":"Gold Next CI","head_sha":ref43]
+    precondition(Dev457.watchdog(Dev457.home,Dev457.sourceBranch,ref43,run43) == "/watch https://github.com/sviridovski/Telegram-iOS/actions/runs/123")
+    precondition(Dev457.watchdog("other/project",Dev457.sourceBranch,ref43,run43) == nil)
+    precondition(Dev457.watchdog(Dev457.home,Dev457.docsBranch,ref43,run43) == nil)
+    precondition(Dev457.watchdog(Dev457.home,Dev457.sourceBranch,"stale",run43) == nil)
+    var job43:[String:Any] = ["status":"completed","conclusion":"failure","steps":[[String:Any]]()]
+    precondition(!Dev457.unassigned(job43))
+    job43["runner_id"] = NSNull()
+    job43["runner_name"] = NSNull()
+    precondition(Dev457.unassigned(job43))
+    job43["steps"] = [["started_at":"2026","conclusion":"failure"]]
+    precondition(!Dev457.unassigned(job43))
+    job43["steps"] = [[String:Any]]()
+    job43["runner_id"] = 10
+    precondition(!Dev457.unassigned(job43))
     let baseDepth = "deepseek-v4.1-flash-1214-uncensored"
     precondition(GoldReasoningDepth.high.variant(baseDepth) == baseDepth+"-thinking")
     precondition(GoldReasoningDepth.instant.variant(baseDepth+"-thinking") == baseDepth)
