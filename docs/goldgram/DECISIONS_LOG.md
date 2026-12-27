@@ -1,5 +1,11 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 27.12.2026 · Gold Developer 5.4.0 установлен · #465 success
+
+Владелец подтвердил установку и показал меню 5.4.0. В GitHub проверен успешный результат [#465](https://github.com/sviridovski/Telegram-iOS/actions/runs/52093470908) для 89dc04910264259c2451ab2d285633ce25ed86e5, [ZIP](https://github.com/sviridovski/Telegram-iOS/actions/runs/52093470908/artifacts/17972393483). Более ранняя запись о ручной проверке устарела.
+
+Подготовлен GoldDeveloper-5.4.1.py для накопления истории публикаций и результатов CI в START_HERE.md с предварительным просмотром плана. SHA256 3b12722f6bc621fcb417d4d4122914ce9d47cdb6dc1dde8f77bce40eefb46b78. Прошли 53 локальных теста и имитация обновления и отката. На F3 версия 5.4.1 пока не подтверждена. Предложенный тест через бота — «Скопировать SHA» под «Сборки GitHub Actions» в GoldgramAuthorSearch.swift. Правка iOS ещё не опубликована.
+
 <!-- gd53 -->
 ## Gold Developer 5.3 · 2026-12-27T13:30+03:00
 
