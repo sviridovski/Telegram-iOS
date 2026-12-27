@@ -1,5 +1,21 @@
 # START_HERE — Goldgram
 
+<!-- gd53 -->
+## Gold Developer 5.4.1 · №7 · 2026-12-27T18:18+03:00
+
+Сборка остановлена · gold-next-243-author-search
+
+План · В обработчике кнопки «Скопировать SHA» в GoldgramAuthorSearch.swift заменить UIPasteboard.general.string   head на UIPasteboard.general.string   page.head, не меняя остальной код.
+
+Файлы · submodules/ChatListUI/Sources/GoldgramAuthorSearch.swift
+
+SHA 128beaf345a3042e6acaa7e73b64d9af25a309bf
+
+#466 · https://github.com/sviridovski/Telegram-iOS/actions/runs/52127092276 · проверьте результат вручную
+
+Далее сверить последнюю попытку в Actions.
+<!-- /gd53 -->
+
 ## 27.12.2026 · Gold Developer Server 5.5.0 · пакет подготовлен
 
 Задача №7 опубликована, проверен код 128beaf345a3042e6acaa7e73b64d9af25a309bf с page.head, документы 8bcff6a3580c4ba9635def0a9770b990892486ba. Сборка [№466](https://github.com/sviridovski/Telegram-iOS/actions/runs/52127092276) ожидала запуска при проверке. Проверить результат и копирование полного SHA на устройстве.
