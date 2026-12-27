@@ -1,5 +1,13 @@
 # CURRENT_STATUS — verified checkpoint
 
+## 27.12.2026 · Gold Developer Server 5.3.0 · первый серверный кандидат 5.0–5.3
+
+Отдельный установщик GoldDeveloper-5.3.0.py с исходниками, тестами и инструкцией сохранён в личных файлах проекта. SHA-256 96cfc8a57129872fc31bb2c1b19ea74bb804f8aa3dffa2951608c56f4938e3a6. Инструкция GoldDeveloper-5.3.0-RU.md. Исходники iOS остаются на #464. На сервер не ставили, действующий Watchdog, Collector, Bridge и VPN не меняли. Интерфейс iOS запланирован для 5.4.
+
+Python 3.10+ и systemd. Очередь и память SQLite, OU планирует и редактирует разрешённые фрагменты, DeepSeek проверяет diff, запись с expectedHeadOid, сверка родителя и содержимого, отдельные документы, наблюдение за push CI точного SHA, ссылка на ZIP, до трёх новых ремонтов с остановкой повторной ошибки. Watchdog external по умолчанию требует вручную передать /watch действующему боту. Ночной режим 00–07 МСК, autopilot выключен, расходы оценочные. Нет проверки на VPS или с реальными ключами. Локально 26/26 тестов на имитациях API, синтаксис Python 3.10, systemd-analyze verify и сверка распаковки.
+
+Следующий шаг — test, install, doctor gold, затем ask и draft с отменой на тестовой ветке. Перед реальным push сверить разрешённые файлы и тарифы, проверить ручное подтверждение и сообщение отдельного бота. Не включать два механизма повторов на один запуск.
+
 ## 27.12.2026 · Gold Developer 4.5–4.7 · #464
 
 [Код 4588e07b30dbe9c2966e203fac5cfe1d6c0ab631](https://github.com/sviridovski/Telegram-iOS/commit/4588e07b30dbe9c2966e203fac5cfe1d6c0ab631) поверх #463. [#464 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/52043571439) · [IPA #464](https://github.com/sviridovski/Telegram-iOS/actions/runs/52043571439/artifacts/17955094186). Задание 160955532625 успешно за 36 мин 38 с, ZIP 94 660 527 байт. Кэш Bazel #463 восстановлен, 8228 попаданий, кэш #464 сохранён. Установка не подтверждена. Для коммитов OU и DeepSeek через Gold Developer в gold-next-243-author-search применяется тот же push → Gold Next CI (.github/workflows/build.yml), независимо от кэша запросов ИИ. #463 дал 8229 попаданий в дисковый кэш и сохранил кэш для следующей сборки. Цель 20–40 минут без очереди, без гарантии. SHA и все четыре файла сверены с GitHub. [#463 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/52038057009) · [IPA #463](https://github.com/sviridovski/Telegram-iOS/actions/runs/52038057009/artifacts/17948482118) за 37 мин 59 с, кэш Bazel восстановлен и сохранён. Последняя подтверждённая установка #458.

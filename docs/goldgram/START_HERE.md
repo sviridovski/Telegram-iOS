@@ -1,5 +1,13 @@
 # START_HERE — Goldgram
 
+## 27.12.2026 · Gold Developer Server 5.3.0 · первый серверный кандидат 5.0–5.3
+
+Отдельный установщик GoldDeveloper-5.3.0.py с исходниками, тестами и инструкцией сохранён в личных файлах проекта. SHA-256 96cfc8a57129872fc31bb2c1b19ea74bb804f8aa3dffa2951608c56f4938e3a6. Инструкция GoldDeveloper-5.3.0-RU.md. Исходники iOS остаются на #464. На сервер не ставили, действующий Watchdog, Collector, Bridge и VPN не меняли. Интерфейс iOS запланирован для 5.4.
+
+Python 3.10+ и systemd. Очередь и память SQLite, OU планирует и редактирует разрешённые фрагменты, DeepSeek проверяет diff, запись с expectedHeadOid, сверка родителя и содержимого, отдельные документы, наблюдение за push CI точного SHA, ссылка на ZIP, до трёх новых ремонтов с остановкой повторной ошибки. Watchdog external по умолчанию требует вручную передать /watch действующему боту. Ночной режим 00–07 МСК, autopilot выключен, расходы оценочные. Нет проверки на VPS или с реальными ключами. Локально 26/26 тестов на имитациях API, синтаксис Python 3.10, systemd-analyze verify и сверка распаковки.
+
+Следующий шаг — test, install, doctor gold, затем ask и draft с отменой на тестовой ветке. Перед реальным push сверить разрешённые файлы и тарифы, проверить ручное подтверждение и сообщение отдельного бота. Не включать два механизма повторов на один запуск.
+
 ## 27.12.2026 · Gold Developer 4.5–4.7 · #464
 
 [Код 4588e07b30dbe9c2966e203fac5cfe1d6c0ab631](https://github.com/sviridovski/Telegram-iOS/commit/4588e07b30dbe9c2966e203fac5cfe1d6c0ab631) поверх #463. [#464 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/52043571439) · [IPA #464](https://github.com/sviridovski/Telegram-iOS/actions/runs/52043571439/artifacts/17955094186). Задание 160955532625 успешно за 36 мин 38 с, ZIP 94 660 527 байт. Кэш Bazel #463 восстановлен, 8228 попаданий, кэш #464 сохранён. Установка не подтверждена. Для коммитов OU и DeepSeek через Gold Developer в gold-next-243-author-search применяется тот же push → Gold Next CI (.github/workflows/build.yml), независимо от кэша запросов ИИ. #463 дал 8229 попаданий в дисковый кэш и сохранил кэш для следующей сборки. Цель 20–40 минут без очереди, без гарантии. SHA и все четыре файла сверены с GitHub. [#463 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/52038057009) · [IPA #463](https://github.com/sviridovski/Telegram-iOS/actions/runs/52038057009/artifacts/17948482118) за 37 мин 59 с, кэш Bazel восстановлен и сохранён. Последняя подтверждённая установка #458.
@@ -29,12 +37,12 @@ Gold Mind → обычный чат → ⋯ → Gold Developer · GitHub. Авт
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
 | Блокер | #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | Проверить 4.5–4.7 на устройстве. |
+| Следующее действие | Проверить сервер 5.3.0 в режиме чтения, #464 на устройстве. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | Цель CI | 15–20 минут с действующими проверками. История замеров в DECISIONS_LOG.md. |
 
 ## 3. Очерёдность
-Текущий этап — Gold Developer 4.5–4.7 #464.
+Текущий этап — сервер 5.3.0, iOS #464.
 0. **P0 SQLite Stability Fix 1.0 — выше всех остальных этапов; обязательная проверка на iPhone.**
 1. Search & Documents 2.0 — принят в 15 проверенных сценариях #286.
 2. Plugin Update Engine — #290 принят в проверенных сценариях. Diagnostics Engine — #291 принят по общему отчёту пользователя. SDK 1.0 — #292 принят по общему отчёту, отдельные проверки открыты. AI Commander 3.0 — Core AI Engine 2.0 #293 принят по общему отчёту, Alpha #294 принят в проверенных сценариях; compact dashboard #295 принят по общему отчёту (плитки настроек по запросу пользователя); Usage & Balance 2.0 — #296 принят по общему отчёту; Workspace 3.1 — #297 UI feedback; #298 Workspace UI 2.0 частично проверен; #299 Workspace UI 3.0 принят по общему отчёту; #300 AI Search Foundation 1.0 CI green, UI принят; движок и SDK продолжать развивать при разработке новых плагинов. Номера следующих CI не резервировать: фиксы могут сдвигать их.
