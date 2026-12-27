@@ -1344,7 +1344,7 @@ private final class GoldDeveloper:UITableViewController {
             }
             if !head.isEmpty {
                 row("Изменения · "+String(staged.count),"Проверить и создать один коммит","checkmark.circle") { $0.review() }
-                row("GitHub Actions","Обновить статус и список сборок","hammer") { $0.actions() }
+                row("Сборки GitHub Actions","Обновить статус и список сборок","hammer") { $0.actions() }
                 if watched != nil {
                     row("Остановить мониторинг",repairRun == nil ? "Проверка раз в 60 с" : "Авторемонт включён · раз в 60 с","stop.circle") { page in page.resetCI(); page.show("Мониторинг остановлен") }
                 }
