@@ -1,5 +1,9 @@
 # START_HERE — Goldgram
 
+## 27.12.2026 · Проверка черновика №7 до публикации
+
+Снимки 17:56 показывают добавление «Скопировать SHA» в GoldgramAuthorSearch.swift. Проверка модели пропустила обращение к свойству head внутри @escaping Action. В обработчике { page in … } требуется UIPasteboard.general.string = page.head. Отправить №7 на доработку и проверить новый diff. HEAD кода при сверке 89dc04910264259c2451ab2d285633ce25ed86e5. Черновик не опубликован и не компилировался.
+
 ## 27.12.2026 · Gold Developer 5.4.0 установлен · #465 success
 
 Владелец подтвердил установку и показал меню 5.4.0. В GitHub проверен успешный результат [#465](https://github.com/sviridovski/Telegram-iOS/actions/runs/52093470908) для 89dc04910264259c2451ab2d285633ce25ed86e5, [ZIP](https://github.com/sviridovski/Telegram-iOS/actions/runs/52093470908/artifacts/17972393483). Более ранняя запись о ручной проверке устарела.
