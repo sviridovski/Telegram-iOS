@@ -1,5 +1,21 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+<!-- gd53 -->
+## Gold Developer 5.4.1 · №7 · 2026-12-27T18:03+03:00
+
+Код опубликован · gold-next-243-author-search
+
+План · В обработчике кнопки «Скопировать SHA» в GoldgramAuthorSearch.swift заменить UIPasteboard.general.string   head на UIPasteboard.general.string   page.head, не меняя остальной код.
+
+Файлы · submodules/ChatListUI/Sources/GoldgramAuthorSearch.swift
+
+SHA 128beaf345a3042e6acaa7e73b64d9af25a309bf
+
+Код проверен 128beaf345a3042e6acaa7e73b64d9af25a309bf
+
+Далее проверить результат CI по SHA.
+<!-- /gd53 -->
+
 ## 27.12.2026 · Проверка черновика №7 до публикации
 
 Снимки 17:56 показывают добавление «Скопировать SHA» в GoldgramAuthorSearch.swift. Проверка модели пропустила обращение к свойству head внутри @escaping Action. В обработчике { page in … } требуется UIPasteboard.general.string = page.head. В 17:59 МСК на скриншоте доработки №7 подтверждено page.head, показано 6 ¢ по оценке за задачу. Других изменений в показанном diff нет. Далее подтвердить публикацию у владельца и проверить CI. Для будущего ревью передавать сигнатуры row и Action вместе с diff. HEAD кода при сверке 89dc04910264259c2451ab2d285633ce25ed86e5. Черновик не опубликован и не компилировался.
