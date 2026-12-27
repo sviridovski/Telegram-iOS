@@ -10628,28 +10628,29 @@ private final class GoldgramPersonalCenterScreen: UITableViewController {
 }
 
 // User-picked, bounded local text extraction. No background jobs, raw attachment uploads, or JS access.
-private struct GoldgramPersonalDocument: Sendable {
+struct GoldgramPersonalDocument: Sendable {
     let name: String
     let chunks: [String]
     let detail: String
 }
-private struct GoldgramPersonalFileError: Error, Sendable {
+struct GoldgramPersonalFileError: Error, Sendable {
     let message: String
 }
-private enum GoldgramPersonalFileReader {
+enum GoldgramPersonalFileReader {
     private typealias Doc = GoldgramPersonalChatRules.Document
-    static func read(_ url: URL) -> Result<GoldgramPersonalDocument,GoldgramPersonalFileError> {
+    static func read(_ url: URL, anyFile: Bool = false) -> Result<GoldgramPersonalDocument,GoldgramPersonalFileError> {
         func fail(_ message: String) -> Result<GoldgramPersonalDocument,GoldgramPersonalFileError> {
             .failure(.init(message:message))
         }
         let ext = url.pathExtension.lowercased()
-        guard url.isFileURL, ext == "pdf" || Doc.textExtensions.contains(ext) else { return fail("Этот формат пока не поддерживается.") }
+        guard url.isFileURL, anyFile || ext == "pdf" || Doc.textExtensions.contains(ext) else { return fail("Этот формат пока не поддерживается.") }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let limit = ext == "pdf" ? Doc.maxPDFBytes : Doc.maxTextBytes
+        let limit = (anyFile || ext == "pdf") ? Doc.maxPDFBytes : Doc.maxTextBytes
         do {
-            let values = try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey])
-            guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= limit else {
+            let values = try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey,.isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize, size > 0, size <= limit else {
+                if anyFile { return fail("Выберите непустой файл до 8 МиБ.") }
                 return fail(ext == "pdf" ? "Нужен непустой PDF до 8 МиБ." : "Нужен непустой текстовый файл до 128 КиБ.")
             }
             let file = try FileHandle(forReadingFrom:url); defer { try? file.close() }
@@ -10661,7 +10662,8 @@ private enum GoldgramPersonalFileReader {
             }
             guard !data.isEmpty, data.count <= limit else { return fail("Файл превышает лимит или пуст.") }
             var text = "", detail = ""
-            if ext == "pdf" {
+            let name = GoldgramPersonalChatRules.nonempty(url.lastPathComponent,max:512) ? url.lastPathComponent : "Документ"
+            if (anyFile ? data.starts(with:"%PDF-".utf8) : ext == "pdf") {
                 guard let pdf = PDFDocument(data:data), !pdf.isLocked, pdf.pageCount > 0, pdf.pageCount <= Doc.maxPDFPages else {
                     return fail("PDF повреждён, защищён паролем или содержит более 60 страниц.")
                 }
@@ -10672,24 +10674,43 @@ private enum GoldgramPersonalFileReader {
                     // PDF text can use form feeds as separators.
                     let pageText = "\n[Страница \(index+1)]\n" + raw.replacingOccurrences(of:"\u{000c}",with:"\n") + "\n"
                     total += pageText.utf8.count
-                    guard total <= Doc.maxTextBytes else { return fail("Извлечённый текст PDF превышает 128 КиБ. Разделите документ.") }
+                    guard total <= (anyFile ? Doc.maxPDFBytes : Doc.maxTextBytes) else { return fail("Извлечённый текст PDF слишком большой. Разделите документ.") }
                     text += pageText
                 }
                 guard blank < pdf.pageCount else { return fail("В PDF нет текстового слоя. OCR и изображения пока не поддерживаются.") }
                 detail = "PDF: \(pdf.pageCount) страниц. Без текста: \(blank). Изображения и вёрстка не передаются."
+            } else if anyFile {
+                if data.starts(with:"{\\rtf".utf8), data.count <= Doc.maxTextBytes,
+                   let rich = try? NSAttributedString(data:data,options:[.documentType:NSAttributedString.DocumentType.rtf],documentAttributes:nil),
+                   let parts = Doc.chunks(rich.string) {
+                    return .success(.init(name:name,chunks:parts,detail:"RTF · только текст без оформления."))
+                }
+                // Split long text on Unicode scalar boundaries, preserving the existing OU request budget.
+                let decoded: String?
+                if data.count <= Doc.maxTextBytes { decoded = Doc.decodeText(data) }
+                else if data.starts(with:[0xff,0xfe]) || data.starts(with:[0xfe,0xff]) { decoded = String(data:data,encoding:.utf16) }
+                else { decoded = String(data:data,encoding:.utf8) }
+                if let decoded, let parts = Doc.chunks(decoded,limit:Doc.maxPDFBytes) {
+                    return .success(.init(name:name,chunks:parts,detail:"Текст · \(data.count) байт."))
+                }
+                // 3456 bytes produce 4608 ASCII characters, leaving room for the label.
+                let blocks = stride(from:0,to:data.count,by:3456).map { offset -> String in
+                    let end = min(offset+3456,data.count)
+                    return "[Base64 · байты \(offset+1)–\(end) из \(data.count)]\n" + data.subdata(in:offset..<end).base64EncodedString()
+                }
+                return .success(.init(name:name,chunks:blocks,detail:"Формат не распознан. OU получит выбранные байты в Base64 и может не понять содержимое. Для анализа лучше экспортировать в PDF или текст."))
             } else {
                 guard let decoded = Doc.decodeText(data) else { return fail("Нужен текст UTF-8 или UTF-16 с BOM.") }
                 text = decoded; detail = "Текстовый файл · \(data.count) байт."
             }
-            guard let chunks = Doc.chunks(text) else { return fail("Текст пуст, содержит управляющие символы или превышает лимит 128 КиБ.") }
-            let name = GoldgramPersonalChatRules.nonempty(url.lastPathComponent,max:512) ? url.lastPathComponent : "Документ"
+            guard let chunks = Doc.chunks(text,limit:anyFile ? Doc.maxPDFBytes : Doc.maxTextBytes) else { return fail("Текст пуст, содержит управляющие символы или превышает лимит.") }
             return .success(.init(name:name,chunks:chunks,detail:detail))
         } catch { return fail("Не удалось прочитать выбранный файл.") }
     }
 }
 
 @MainActor
-private final class GoldgramPersonalDocumentScreen: UIViewController {
+final class GoldgramPersonalDocumentScreen: UIViewController {
     private var document: GoldgramPersonalDocument?
     private let ouStyle: Bool
     private let valid: () -> Bool
@@ -10700,15 +10721,16 @@ private final class GoldgramPersonalDocumentScreen: UIViewController {
     private let previous = UIButton(type:.system)
     private let nextButton = UIButton(type:.system)
     private var closing = false
-    init(document: GoldgramPersonalDocument, ouStyle: Bool = false, valid: @escaping () -> Bool, insert: @escaping (String, Int, Int, String) -> Bool) {
-        self.document = document; self.ouStyle = ouStyle; self.valid = valid; self.insert = insert
+    private let attaching: Bool
+    init(document: GoldgramPersonalDocument, ouStyle: Bool = false, attaching: Bool = false, valid: @escaping () -> Bool, insert: @escaping (String, Int, Int, String) -> Bool) {
+        self.attaching = attaching; self.document = document; self.ouStyle = ouStyle; self.valid = valid; self.insert = insert
         super.init(nibName:nil,bundle:nil)
     }
     required init?(coder: NSCoder) { return nil }
     override func viewDidLoad() {
         super.viewDidLoad(); title = ouStyle ? "Предпросмотр OU" : "Предпросмотр файла"; view.backgroundColor = ouStyle ? GoldgramOUAppearance.canvas : .systemGroupedBackground
         if ouStyle { view.tintColor = GoldgramOUAppearance.accent }
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Вставить",style:.done,target:self,action:#selector(insertPart))
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title:attaching ? "Прикрепить" : "Вставить",style:.done,target:self,action:#selector(insertPart))
         info.numberOfLines = 0; info.font = .preferredFont(forTextStyle:.footnote); info.textColor = .secondaryLabel
         preview.isEditable = false; preview.isSelectable = true; preview.font = .preferredFont(forTextStyle:.body)
         preview.backgroundColor = ouStyle ? GoldgramOUAppearance.panel : .secondarySystemGroupedBackground; preview.layer.cornerRadius = 10
@@ -10737,6 +10759,9 @@ private final class GoldgramPersonalDocumentScreen: UIViewController {
     private func refresh() {
         guard valid(), let document, document.chunks.indices.contains(part) else { checkScope(); return }
         info.text = document.name + "\n" + document.detail + "\nФрагмент \(part+1) из \(document.chunks.count) · \(document.chunks[part].utf8.count) байт.\nВставляется только выбранный текст. После ручной отправки он может остаться в истории и контексте. " + (ouStyle ? "OpenUncensored и обслуживающий модель провайдер получат текст и имя файла только после подтверждения." : "DeepSeek получит его только после подтверждения.")
+        if attaching {
+            info.text = document.name + "\n" + document.detail + "\nЧасть \(part+1) из \(document.chunks.count). После подтверждения OU и провайдер модели получат имя файла и только эту часть."
+        }
         preview.text = document.chunks[part]; preview.setContentOffset(.zero,animated:false)
         previous.isEnabled = part > 0; nextButton.isEnabled = part+1 < document.chunks.count
     }

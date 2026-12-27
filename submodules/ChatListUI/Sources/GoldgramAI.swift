@@ -3965,8 +3965,8 @@ enum GoldgramPersonalChatRules {
             if data.starts(with:[0xfe,0xff]) { return String(data:Data(data.dropFirst(2)),encoding:.utf16BigEndian) }
             return String(data:data,encoding:.utf8)
         }
-        static func chunks(_ text: String) -> [String]? {
-            guard GoldgramPersonalChatRules.nonempty(text,max:maxTextBytes) else { return nil }
+        static func chunks(_ text: String, limit: Int = maxTextBytes) -> [String]? {
+            guard GoldgramPersonalChatRules.nonempty(text,max:limit) else { return nil }
             var result: [String] = [], chunk = String.UnicodeScalarView(), bytes = 0
             for scalar in text.unicodeScalars {
                 let value = scalar.value
