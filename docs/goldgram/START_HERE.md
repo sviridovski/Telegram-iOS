@@ -1,5 +1,12 @@
 # START_HERE — Goldgram
 
+## 27.12.2026 · Gold Mind · вложения OU [#467 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52162831575)
+
+Код `f26990ca5befd9c61c7054fd26d9a836600078b1` поверх #466. В обычном чате OU доступен системный выбор одного файла до 8 МиБ без фильтра расширений. Предпросмотр и подтверждение перед отправкой имени и выбранной части. Текст UTF-8/UTF-16 с BOM, текстовый слой PDF до 60 страниц, RTF до 128 КиБ. Остальные данные передаются блоками Base64 без гарантии разбора. Серверный бот без изменений.
+
+Проверить #467 в CI и на iPhone. Gold Mind → OU → «+» → «Прикрепить файл». Проверить текст без расширения, PDF, двоичный файл, снятие вложения и смену модели.
+
+
 ## 27.12.2026 · Gold Developer Server 6.0.0 · локальный индекс
 
 Подготовлен GoldDeveloper-6.0.0.py для 5.6.1. SHA256 0c2fa7b368ec88c40051c649ac4c911ac619e52e9367c45d4f5b7cd34d11326f. Добавлены поиск по содержимому, связи по объявлениям, пересмотр плана и «Индекс проекта». 96 автономных тестов, переход и откат с имитацией systemd, синтетический архив из 10 652 файлов. Реальная установка, архив Goldgram и модели не проверены. После обновления открыть /start → «Индекс проекта» → «Синхронизировать», затем проверить «Найти файл» с надписью «Сборки GitHub Actions». Код iOS не изменялся.
@@ -127,12 +134,12 @@ Gold Mind → обычный чат → ⋯ → Gold Developer · GitHub. Авт
 | --- | --- |
 | Последняя установленная | #458, экспорт ZIP и коммит с iPhone проверены. #433 originals/T9b подтверждены, без рецидива не повторять. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
-| HEAD кода | `4588e07b30dbe9c2966e203fac5cfe1d6c0ab631` (#464 поверх #463) |
-| Последний CI | [#464 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/52043571439) · [IPA #464](https://github.com/sviridovski/Telegram-iOS/actions/runs/52043571439/artifacts/17955094186) · [#463 SUCCESS](https://github.com/sviridovski/Telegram-iOS/actions/runs/52038057009) · [IPA #463](https://github.com/sviridovski/Telegram-iOS/actions/runs/52038057009/artifacts/17948482118) |
+| HEAD кода | `f26990ca5befd9c61c7054fd26d9a836600078b1` (#467 поверх #466) |
+| Последний CI | [#467 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52162831575) |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
 | Блокер | #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | Проверить сервер 5.3.0 в режиме чтения, #464 на устройстве. |
+| Следующее действие | Проверить #467 в CI и на iPhone. Gold Mind → OU → «+» → «Прикрепить файл». Проверить текст без расширения, PDF, двоичный файл, снятие вложения и смену модели. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | Цель CI | 15–20 минут с действующими проверками. История замеров в DECISIONS_LOG.md. |
 
