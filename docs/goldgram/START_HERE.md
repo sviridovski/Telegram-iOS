@@ -2,6 +2,10 @@
 
 ## 28.12.2026 · [goldGPT G01–G14](./PRIORITY_ROADMAP.md#goldgpt--28122026)
 
+**28.12.2026 · Независимость goldGPT от модели.** Обновлять каталог доступных моделей автоматически. Смена DeepSeek, OU или подключённого Qwen в том же чате сохраняет цель, ограничения, план, SHA, черновик, проверки и бюджет. Новому провайдеру передавать разрешённый контекст после согласия. Поддержка запланирована в G01, G05–G07, G13–G14, реализация ещё не начата.
+
+При сверке #469 попытка 2 в очереди. Результат ниже относится к первой попытке.
+
 **Уточнение цели 28.12.2026.** goldGPT получает произвольную задачу на естественном языке и ведёт её через исследование, реализацию, тесты, публикацию и проверку CI. Поиск по автору, плиточный дизайн, темы и радар служат примерами. Приёмка включает незнакомую многофайловую задачу без готового сценария. После согласия на авторемонт в рамках задачи goldGPT сам публикует исправления ошибок компиляции и проверяет каждый новый SHA до успеха либо обоснованной остановки. Это требование к будущей реализации.
 
 Владелец выбрал goldGPT внутри Goldgram без Telegram-бота и ручных переключений. Запланировано 14 коммитов, принято 0. G01 — встроить goldGPT в обычный чат Gold Mind. Проверить различение разговора и задачи, исключить передачу кода без согласия. Проверки пакетного поиска #469 и вложений OU остаются открытыми.
@@ -21,9 +25,9 @@
 | Последняя установленная | #464 по сообщению владельца, проверка goldGPT впереди. В #458 экспорт ZIP и коммит с iPhone проверены. #433 originals/T9b подтверждены, без рецидива не повторять. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
 | HEAD кода | `bd26d7eac11af9fd893da6ffce2c6cd4d6186d21` (#469) |
-| Последний CI | [#469 failure](https://github.com/sviridovski/Telegram-iOS/actions/runs/52203753285) · нет раннера |
+| Последний CI | [#469 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52203753285) · попытка 2 |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
-| Блокер | #469 без раннера; #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
+| Блокер | #469 повтор в очереди; #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
 | Следующее действие | G01 — встроить goldGPT в обычный чат Gold Mind. Проверить различение разговора и задачи, исключить передачу кода без согласия. Проверки пакетного поиска #469 и вложений OU остаются открытыми. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
