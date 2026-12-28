@@ -25,6 +25,31 @@ struct GoldSearchTests {
         precondition(S.best(mock,"Demo.swift",["calculate"])?.sample(220).contains("func calculate() {") == true)
         precondition(S.best("import Foundation","Other.swift",keys) == nil)
         precondition(S.best("title = \"Открыть архив\"","UI.strings",["открыть архив"]) != nil)
+        let radar = S.best(source,path,keys)!
+        let preview = radar.sample(5200)
+        precondition(!preview.contains("struct Revision") && !preview.contains(".detective"))
+        let chain = S.links([(path,source,radar)],keys).joined(separator:"\n")
+        precondition(chain.contains("GoldResearch.bursts") && chain.contains("completeRadar"),chain)
+        precondition(chain.contains("DialogPicker") && chain.contains("radarWindow"),chain)
+        let palette = S.best(source,path,["palette","color"])!
+        let theme = S.links([(path,source,palette)],["palette","color"]).joined(separator:"\n")
+        precondition(theme.contains("GoldgramThemePalette.rgb") && theme.contains("GoldgramThemePreference.save"),theme)
+        let impl = "enum MathBox {\n    static func compute() {}\n}"
+        let view = "func render() {\n    // MathBox.compute()\n    let t = \"MathBox.compute()\"\n    MathBox.compute()\n}"
+        let a = S.best(impl,"A.swift",["compute"])!
+        let b = S.best(view,"B.swift",["compute"])!
+        let edges = S.links([("A.swift",impl,a),("B.swift",view,b)],["compute"])
+        precondition(edges == ["F1:L4 render → MathBox.compute F0:L2"],edges.description)
+        precondition(S.links([("A.swift",impl,a),("B.swift",view,b),("C.swift",impl,a)],["compute"]).isEmpty)
+        let fixture = "Tests/CorpusGoldens/generated/palette.txt"
+        precondition(S.fixture(fixture) && S.fixture("build-system/gold-next/run_notification_handoff.py"))
+        snap.insert(.init(path:fixture,sha:id,type:"blob",mode:"100644",size:12),prefix:"")
+        let regular = GoldProjectMirror.select(snap,"радар",keys,scores,[]) { _ in true }
+        let tests = GoldProjectMirror.select(snap,"тесты радара",keys,scores,[]) { _ in true }
+        precondition(!regular.3.contains { $0["path"] as? String == fixture })
+        precondition(tests.3.contains { $0["path"] as? String == fixture })
+        let live = S.live("HEAD abc · Gold Next CI #472 · success","# START_HERE\n## G03 · [#472 queued](url)\nПравила")
+        precondition(live.contains("success") && !live.contains("queued") && live.contains("Правила"))
         let dialog = UUID()
         let draft = GoldMindSuspendedDraft(account:1,project:"A",dialog:dialog,text:"Тест\n😅")
         precondition(draft.restore(1,"A",dialog,exists:true) == draft.text)
@@ -32,6 +57,6 @@ struct GoldSearchTests {
         precondition(draft.restore(1,"B",dialog,exists:true) == nil)
         precondition(draft.restore(1,"A",UUID(),exists:true) == nil)
         precondition(draft.restore(1,"A",dialog,exists:false) == nil)
-        print("goldGPT G03: blob index, ranking, excerpts, draft scope passed")
+        print("goldGPT G04: scoped links, fixtures, CI, blob index, ranking, excerpts, draft scope passed")
     }
 }
