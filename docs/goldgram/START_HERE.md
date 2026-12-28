@@ -1,10 +1,8 @@
 # START_HERE — Goldgram
 
-## 28.12.2026 · goldGPT G02 · [#471 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/52237177002) · синхронизация и кэш подтверждены на iPhone
+## 28.12.2026 · goldGPT G03 · [#472 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52274033176)
 
-Код [f4c942f229e46c96f523657310566d8c1e36e328](https://github.com/sviridovski/Telegram-iOS/commit/f4c942f229e46c96f523657310566d8c1e36e328) поверх #470. В обычном чате Gold Mind обе карты сначала обновились, затем прочитаны с диска. В карте кода 37 422 файла, 227 исключений, 30 зависимостей и манифестов. В docs 82 файла. При повторном вопросе о радаре 5 файлов прочитаны с диска. Повторять тест не нужно.
-
-G03 — глобальный поиск. В предпросмотр попала строка самого поиска вместо определения GoldResearch.bursts. Индекс текущего модуля содержит 54 файла. Ответ модели не проверен.
+Кандидат [9152a1fafd2801bd9819e472d3a79f61b8247d2a](https://github.com/sviridovski/Telegram-iOS/commit/9152a1fafd2801bd9819e472d3a79f61b8247d2a) поверх принятой #471. Индекс слов и символов по SHA для поиска за пределами ChatListUI. Ранжирование фрагментов, определений и соседних вызовов. В Gold Mind обычный черновик восстанавливается после фона в том же аккаунте, проекте и диалоге, пока процесс жив. Временный чат очищается. Проверка на iPhone впереди.
 
 ## 1. Где работаем
 - Проект Swiftgram Gold / Goldgram, Telegram iOS 13.2.
@@ -18,12 +16,12 @@ G03 — глобальный поиск. В предпросмотр попал�
 | --- | --- |
 | Последняя установленная | #471, G02 принят по проверке карт и кэша. G01 принят на #470. В #458 экспорт ZIP и коммит с iPhone проверены. #433 originals/T9b подтверждены, без рецидива не повторять. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
-| HEAD кода | `f4c942f229e46c96f523657310566d8c1e36e328` (#471 G02) |
-| Последний CI | [#471 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/52237177002) |
+| HEAD кода | `9152a1fafd2801bd9819e472d3a79f61b8247d2a` (#472 G03) |
+| Последний CI | [#472 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52274033176) |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
 | Блокер | #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | G03 по PRIORITY_ROADMAP. Проверить выбор определений и вызовов на примере радара и других функций. |
+| Следующее действие | Сверить CI #472 по SHA. После успеха проверить черновик и подбор исходников в предпросмотре без оплаты. G04 после приёмки. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | Цель CI | 15–20 минут с действующими проверками. История замеров в DECISIONS_LOG.md. |
 
