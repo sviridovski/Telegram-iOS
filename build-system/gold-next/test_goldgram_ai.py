@@ -1096,7 +1096,12 @@ assert "PDFDocument(data:data)" in screen and "pdf.pageCount <= Doc.maxPDFPages"
 assert "fileSelection?.token == selection.token" in screen and "current.personalChatData == selection.expected" in screen
 assert "Rules.Document.requiresConfirmation(request.body)" in screen and "self.question.text = combined" in screen
 # #329: UIKit responder name, nested weak capture and optional property clearing regressions.
-document_screen = screen.split("private final class GoldgramPersonalDocumentScreen:",1)[1].split("// Local rendering only.",1)[0]
+# The preview is shared across Swift files by Gold Mind and personal chat.
+document_marker = "final class GoldgramPersonalDocumentScreen:"
+assert screen.count(document_marker) == 1, "Expected exactly one shared document preview"
+document_screen = screen.partition(document_marker)[2].partition("// Local rendering only.")[0]
+assert "GoldgramPersonalFileReader.read(url,anyFile:true)" in search
+assert "GoldgramPersonalDocumentScreen(document:document,ouStyle:true,attaching:true" in search
 assert "private let nextButton = UIButton" in document_screen and "private let next = UIButton" not in document_screen
 assert "arrangedSubviews:[previous,nextButton]" in document_screen and "nextButton.isEnabled" in document_screen
 assert 'closing = true; self.document = nil; preview.text = ""' in document_screen
