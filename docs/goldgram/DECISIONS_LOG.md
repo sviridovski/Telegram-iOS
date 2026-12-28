@@ -1,5 +1,9 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 28.12.2026 · #472 · Черновик
+
+Владелец подтвердил на iPhone сохранение текста обычного черновика после переключения приложений в #472. Повторять проверку без регрессии не нужно.
+
 ## 28.12.2026 · goldGPT G03 · [#472 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/52274033176) · поиск принят по трём сценариям
 
 Код [9152a1fafd2801bd9819e472d3a79f61b8247d2a](https://github.com/sviridovski/Telegram-iOS/commit/9152a1fafd2801bd9819e472d3a79f61b8247d2a) поверх #471. На iPhone в предпросмотре подтверждены расчёт и вызов радара, палитра и GGEnergyMetric в Postbox. Индекс совпал по SHA для 24 845 из 24 873 подходящих путей. Реальный ответ модели и восстановление черновика на устройстве по скриншотам не подтверждены.
