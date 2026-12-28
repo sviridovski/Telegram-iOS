@@ -1,5 +1,11 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 29.12.2026 · goldGPT G04.1 · [#474 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52410125199)
+
+Кандидат [028f83dd916ddfb29ee1d72fa3555f366e74d0e0](https://github.com/sviridovski/Telegram-iOS/commit/028f83dd916ddfb29ee1d72fa3555f366e74d0e0) поверх #473. Исправлен выбор поиска для «за что отвечает … в Goldgram». Короткое уточнение получает тему последнего проектного вопроса в этом чате у той же модели до следующей обычной реплики. Ограничены совпадения из чужих диалогов и libwebp.
+
+Локально проверен синтаксис Python-тестов. В CI добавлены сценарии для маршрутизации, коротких уточнений, архива, WebP и реального перечисления в Postbox. Итог Swift и IPA ещё не подтверждён. Проверить итог CI #474, тесты G04.1 и IPA по SHA. Затем проверить ответы в ленте по CURRENT_STATUS. G04 остаётся открытым до обратной связи с iPhone.
+
 ## 29.12.2026 · goldGPT G04 · [#473 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/52311670424) · частичная проверка на iPhone
 
 Код [4b84cff8910a454bb99a4ca7b706ceac3c33f096](https://github.com/sviridovski/Telegram-iOS/commit/4b84cff8910a454bb99a4ca7b706ceac3c33f096) · [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/52311670424/artifacts/18071111966). G04 открыт. Предпросмотр радара прошёл проверку, в цветах остался лишний файл WebP. В чате вопрос о GGEnergyMetric ушёл без исходников.
