@@ -1,10 +1,10 @@
 # START_HERE — Goldgram
 
-## 28.12.2026 · goldGPT G04 · [#473 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52311670424)
+## 29.12.2026 · goldGPT G04 · [#473 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/52311670424) · частичная проверка на iPhone
 
-Кандидат [4b84cff8910a454bb99a4ca7b706ceac3c33f096](https://github.com/sviridovski/Telegram-iOS/commit/4b84cff8910a454bb99a4ca7b706ceac3c33f096) поверх проверенной #472. goldGPT сопоставляет вызовы и объявления Swift в отобранных файлах, указывает путь, строку и SHA. Убраны лишние тестовые примеры из обычной выдачи. Для статуса сборки приоритет имеет GitHub по SHA. На iPhone G04 ещё не проверен.
+Код [4b84cff8910a454bb99a4ca7b706ceac3c33f096](https://github.com/sviridovski/Telegram-iOS/commit/4b84cff8910a454bb99a4ca7b706ceac3c33f096) · [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/52311670424/artifacts/18071111966). G04 открыт. Предпросмотр радара прошёл проверку, в цветах остался лишний файл WebP. В чате вопрос о GGEnergyMetric ушёл без исходников.
 
-Требование владельца от 28.12.2026. В одном диалоге goldGPT должен отвечать на обычные вопросы вне программирования без обращения к GitHub, понимать уточнения и объяснять функции Goldgram простыми словами прямо в ленте. Код, пути и журнал открывать по желанию. Различать обсуждение, анализ и явное поручение изменить проект. Сохранить согласие на передачу исходников и платные действия. Не требовать ручного выбора режима или ветки.
+**Обязательная проверка обычного чата по повторной просьбе владельца от 29.12.2026.** В одном диалоге задать «Бро, почему небо голубое?» → «А на закате?». Получить естественные ответы в ленте с учётом предыдущей реплики, без GitHub, кода, посторонних воспоминаний и выбора режима. Затем спросить «Бро, за что отвечает GGEnergyMetric в Goldgram?» → «А как это считается?». goldGPT сам находит определение и применение, объясняет простыми словами, показывает технические подробности по желанию. Вернуться к бытовой теме без примеси проекта. Сохранить подтверждение передачи исходников и платных действий. Вопросы не дают разрешения на правки.
 
 ## 1. Где работаем
 - Проект Swiftgram Gold / Goldgram, Telegram iOS 13.2.
@@ -16,14 +16,14 @@
 ## 2. Текущая контрольная точка (заменять, не дописывать историю)
 | Что | Состояние |
 | --- | --- |
-| Последняя установленная | #472, поиск G03 и сохранение черновика подтверждены. G01–G02 приняты на #470–471. В #458 экспорт ZIP и коммит с iPhone проверены. #433 originals/T9b подтверждены, без рецидива не повторять. |
+| Последняя установленная | #473 G04 частично проверена. #472, поиск G03 и сохранение черновика подтверждены. G01–G02 приняты на #470–471. В #458 экспорт ZIP и коммит с iPhone проверены. #433 originals/T9b подтверждены, без рецидива не повторять. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
 | HEAD кода | `4b84cff8910a454bb99a4ca7b706ceac3c33f096` (#473 G04) |
-| Последний CI | [#473 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52311670424) |
+| Последний CI | [#473 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/52311670424) |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
-| Блокер | #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
+| Блокер | G04 — вопрос о GGEnergyMetric пропускает поиск. #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | Сверить CI #473 по точному SHA. При успехе проверить связи на iPhone по CURRENT_STATUS. Черновик #472 принят, повторять без регрессии не нужно. |
+| Следующее действие | Сначала исправить выбор между беседой и чтением проекта, отсечь нерелевантный архив и WebP. Проверить ответы в ленте. Затем продолжить G05 по PRIORITY_ROADMAP. Черновик #472 принят. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | Цель CI | 15–20 минут с действующими проверками. История замеров в DECISIONS_LOG.md. |
 

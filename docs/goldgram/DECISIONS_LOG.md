@@ -1,5 +1,15 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 29.12.2026 · goldGPT G04 · [#473 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/52311670424) · частичная проверка на iPhone
+
+Код [4b84cff8910a454bb99a4ca7b706ceac3c33f096](https://github.com/sviridovski/Telegram-iOS/commit/4b84cff8910a454bb99a4ca7b706ceac3c33f096) · [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/52311670424/artifacts/18071111966). G04 открыт. Предпросмотр радара прошёл проверку, в цветах остался лишний файл WebP. В чате вопрос о GGEnergyMetric ушёл без исходников.
+
+Попытка 9 успешна. Задание build заняло 40 мин 32 с, от создания запуска до результата прошло 3 ч 11 мин 34 с. Bazel восстановил и сохранил кэш, 8 228 попаданий на диске из 10 103 процессов. Кэш Mx восстановлен.
+
+В GoldgramAuthorSearch.swift (ChatListUI, L1056–1082) GoldGPTCore.intent распознаёт Goldgram, но «за что отвечает» не включает analyze. Результат для точного вопроса — .chat. В routeGoldGPT (L3454–3463) исключение для продолжений с «где» здесь не срабатывает. В контрольной фразе #472 «найди в Goldgram GGEnergyMetric и объясни, за что он отвечает» срабатывает «объясни» → .read. Это разбор условий по исходникам #473. Запрос к провайдеру не перехватывался.
+
+Сначала исправить выбор между беседой и чтением проекта, отсечь нерелевантный архив и WebP. Проверить ответы в ленте. Затем продолжить G05 по PRIORITY_ROADMAP. Черновик #472 принят. Приёмку поиска и итогового ответа вести отдельно. Обычная беседа и переход между темами входят в ближайшие проверки CURRENT_STATUS. Изменена только документация.
+
 ## 28.12.2026 · goldGPT G04 · [#473 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52311670424)
 
 Кандидат [4b84cff8910a454bb99a4ca7b706ceac3c33f096](https://github.com/sviridovski/Telegram-iOS/commit/4b84cff8910a454bb99a4ca7b706ceac3c33f096) поверх проверенной #472. goldGPT сопоставляет вызовы и объявления Swift в отобранных файлах, указывает путь, строку и SHA. Убраны лишние тестовые примеры из обычной выдачи. Для статуса сборки приоритет имеет GitHub по SHA. На iPhone G04 ещё не проверен.
