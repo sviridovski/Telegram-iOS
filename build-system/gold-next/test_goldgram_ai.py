@@ -2610,3 +2610,36 @@ ou_tap = ou_screen.split('    func tableView(_ tableView: UITableView, didSelect
 assert 'question.resignFirstResponder()' in ou_tap
 assert 'showMessageActions' not in ou_tap and 'present(' not in ou_tap and 'question.text' not in ou_tap
 print('OU Chat UI 3.0c: 15 gesture source checks passed')
+
+# Gold Developer: replay the two searches returned together on iOS #464.
+gd_source = (root / "submodules/ChatListUI/Sources/GoldgramAuthorSearch.swift").read_text()
+gd_parser = gd_source[gd_source.index("    static func searchBatch("):gd_source.index("    static func terms(_ task:String)")]
+gd_sensitive = gd_source[gd_source.index("    static func sensitive(_ value:String)"):gd_source.index("    static func tree(_ files:[File])")]
+assert "if let terms = P.searchBatch(answer)" in gd_source
+assert "presentSources(Array(hits.prefix(4)),terms,edit)" in gd_source
+gd_fixture = "import Foundation\nenum SearchTest {\n" + gd_sensitive + gd_parser + "}\n" + r'''
+let first = #"{"tool":"search_code","term":"GoldDeveloper","summary":"Ищу раздел Gold Developer и его настройки"}"#
+let second = #"{"tool":"search_code","term":"GoldgramDeveloper","summary":"Ищу раздел Gold Developer и его настройки"}"#
+let unsafe = #"{"tool":"next","term":"other"}"#
+let expected = ["GoldDeveloper","GoldgramDeveloper"]
+let pair = first + "\n" + second
+precondition((try? JSONSerialization.jsonObject(with: Data(pair.utf8))) == nil)
+precondition(SearchTest.searchBatch(pair) == expected)
+precondition(SearchTest.searchBatch("[" + first + "," + second + "]") == expected)
+precondition(SearchTest.searchBatch(first + "\r\n" + first) == ["GoldDeveloper"])
+precondition(SearchTest.searchBatch(first) == nil)
+precondition(SearchTest.searchBatch(unsafe) == nil)
+precondition(SearchTest.searchBatch("plain answer") == nil)
+for bad in [first + "\n" + unsafe, first + "\n{", first + "\ntext", "[]",
+            "[" + first + ",42]", Array(repeating:first,count:6).joined(separator:"\n"),
+            first + "\n" + second.replacingOccurrences(of:"GoldgramDeveloper",with:" "),
+            first + "\n" + second.replacingOccurrences(of:"GoldgramDeveloper",with:String(repeating:"я",count:101)),
+            first + "\n" + second.replacingOccurrences(of:"GoldgramDeveloper",with:"sk-" + String(repeating:"x",count:20))] {
+    precondition(SearchTest.searchBatch(bad) == [])
+}
+'''
+with tempfile.TemporaryDirectory() as gd_tmp:
+    gd_path = pathlib.Path(gd_tmp) / "search.swift"
+    gd_path.write_text(gd_fixture)
+    subprocess.run(["swift",str(gd_path)],check=True,timeout=90)
+print("Gold Developer search batch regression passed")
