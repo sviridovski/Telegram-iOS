@@ -1,17 +1,18 @@
 # START_HERE — Goldgram
 
-## 28.12.2026 · Gold Mind · [#468 failure, runner не назначен](https://github.com/sviridovski/Telegram-iOS/actions/runs/52198602896)
+## 28.12.2026 · Gold Developer · [#469 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52203753285)
 
-Код `49586781634af0f2dccc4d89abf5d1c291ee86f8`. [#467](https://github.com/sviridovski/Telegram-iOS/actions/runs/52162831575/job/161314886433) остановлена до сборки IPA. В test_goldgram_ai.py:1099 поиск экрана предпросмотра требовал private после переноса экрана в общее использование. Воспроизведён IndexError, исправлен поиск, добавлены проверки единственности класса и подключения вложений OU. Локально прошли 338 проверок исходников со строки 1064 до конца скрипта без запуска Swift. Код iOS идентичен #467. Локальный результат не заменяет CI.
+Код `bd26d7eac11af9fd893da6ffce2c6cd4d6186d21` поверх #468. На #464 при задании о полном SHA получены два объекта search_code подряд, показанные как ответ без применения правок. Исправлен разбор в клиенте для OU и DeepSeek. До пяти поисков строками или массивом объединяются в один проход в текущем модуле. Смешанные пакеты отклоняются, повтор того же пакета подряд останавливается. Согласие и бюджеты сохранены. Сам переключатель не добавлялся. В #468 попытка 2 уже стояла в очереди, повтор вручную не запускался.
 
-Код `49586781634af0f2dccc4d89abf5d1c291ee86f8` не изменился. Попытка 1: workflow `failure`, job `build` [161414905223](https://github.com/sviridovski/Telegram-iOS/actions/runs/52198602896/job/161414905223) `cancelled`; с 03:56:59 до 04:12:01 МСК (15 мин 02 с). Требуемый label `xcode-27`, `runner_id=0`, `runner_name` пуст, `steps=[]`, логи 404, артефактов нет. Компиляция, тесты CI и кэш не запускались; конкретная причина неназначения раннера не установлена. Нового дефекта кода не выявлено, исправление #467 по-прежнему не проверено CI. Не менять код и не запускать дублирующий CI: согласовать повтор той же #468 при отсутствии активного Watchdog. После успешного CI проверить на iPhone Gold Mind → OU → «+» → «Прикрепить файл»: текст без расширения, PDF, двоичный файл, снятие вложения и смену модели.
+Локально воспроизведена ошибка разбора двух объектов в Python, проверен синтаксис Swift-фрагментов через tree-sitter. Добавлен Swift-тест в test_goldgram_ai.py для CI. Компиляция, платные модели и результат на устройстве ещё не подтверждены.
 
+После успеха #469 на iPhone открыть Gold Mind → обычный чат → ⋯ → Gold Developer · GitHub → Автономная разработка. Повторить просьбу про переключатель полного SHA без подсказки файла. Проверить ход поиска, отсутствие сырых команд и правильность локального diff. Остановиться до публикации. Вложения OU из #467 остаются на проверке.
 
 ## 27.12.2026 · Gold Mind · вложения OU [#467 failure](https://github.com/sviridovski/Telegram-iOS/actions/runs/52162831575)
 
 Код `f26990ca5befd9c61c7054fd26d9a836600078b1` поверх #466. В обычном чате OU доступен системный выбор одного файла до 8 МиБ без фильтра расширений. Предпросмотр и подтверждение перед отправкой имени и выбранной части. Текст UTF-8/UTF-16 с BOM, текстовый слой PDF до 60 страниц, RTF до 128 КиБ. Остальные данные передаются блоками Base64 без гарантии разбора. Серверный бот без изменений.
 
-После согласованного повтора #468 проверить CI и iPhone. Gold Mind → OU → «+» → «Прикрепить файл». Проверить текст без расширения, PDF, двоичный файл, снятие вложения и смену модели.
+Проверить на iPhone после успешного CI #469. Gold Mind → OU → «+» → «Прикрепить файл». Проверить текст без расширения, PDF, двоичный файл, снятие вложения и смену модели.
 
 
 ## 27.12.2026 · Gold Developer Server 6.0.0 · локальный индекс
@@ -141,17 +142,17 @@ Gold Mind → обычный чат → ⋯ → Gold Developer · GitHub. Авт
 | --- | --- |
 | Последняя установленная | #458, экспорт ZIP и коммит с iPhone проверены. #433 originals/T9b подтверждены, без рецидива не повторять. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
-| HEAD кода | `49586781634af0f2dccc4d89abf5d1c291ee86f8` (#468 поверх #467) |
-| Последний CI | [#468 failure: runner не назначен](https://github.com/sviridovski/Telegram-iOS/actions/runs/52198602896) |
+| HEAD кода | `bd26d7eac11af9fd893da6ffce2c6cd4d6186d21` (#469) |
+| Последний CI | [#469 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52203753285) |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
-| Блокер | #468 остановлена до назначения runner (точная причина не подтверждена); #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
+| Блокер | #469 ожидает CI; #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | После согласованного повтора #468 проверить CI и iPhone. Gold Mind → OU → «+» → «Прикрепить файл». Проверить текст без расширения, PDF, двоичный файл, снятие вложения и смену модели. |
+| Следующее действие | После успеха #469 на iPhone открыть Gold Mind → обычный чат → ⋯ → Gold Developer · GitHub → Автономная разработка. Повторить просьбу про переключатель полного SHA без подсказки файла. Проверить ход поиска, отсутствие сырых команд и правильность локального diff. Остановиться до публикации. Вложения OU из #467 остаются на проверке. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | Цель CI | 15–20 минут с действующими проверками. История замеров в DECISIONS_LOG.md. |
 
 ## 3. Очерёдность
-Текущий этап — Gold Mind iOS #468: CI остановлен до назначения runner; сервер Gold Developer 6.0.0 подготовлен, установка не подтверждена.
+Текущий этап — Gold Developer iOS #469, проверка пакетного поиска; сервер Gold Developer 6.0.0 подготовлен, установка не подтверждена.
 0. **P0 SQLite Stability Fix 1.0 — выше всех остальных этапов; обязательная проверка на iPhone.**
 1. Search & Documents 2.0 — принят в 15 проверенных сценариях #286.
 2. Plugin Update Engine — #290 принят в проверенных сценариях. Diagnostics Engine — #291 принят по общему отчёту пользователя. SDK 1.0 — #292 принят по общему отчёту, отдельные проверки открыты. AI Commander 3.0 — Core AI Engine 2.0 #293 принят по общему отчёту, Alpha #294 принят в проверенных сценариях; compact dashboard #295 принят по общему отчёту (плитки настроек по запросу пользователя); Usage & Balance 2.0 — #296 принят по общему отчёту; Workspace 3.1 — #297 UI feedback; #298 Workspace UI 2.0 частично проверен; #299 Workspace UI 3.0 принят по общему отчёту; #300 AI Search Foundation 1.0 CI green, UI принят; движок и SDK продолжать развивать при разработке новых плагинов. Номера следующих CI не резервировать: фиксы могут сдвигать их.
