@@ -1037,7 +1037,7 @@ private enum GoldDeveloperPolicy {
 
 // BEGIN GOLDGPT_CORE_G01
 private enum GoldGPTCore {
-    enum Intent:String { case chat, read, edit, clarify, ci, resume }
+    enum Intent:String { case chat, read, edit, clarify, ci, resume, sync }
     enum Adapter:Equatable {
         case deepSeek(String), ou(String)
         var id:String {
@@ -1056,6 +1056,8 @@ private enum GoldGPTCore {
     static func intent(_ text:String) -> Intent {
         let q = text.lowercased().trimmingCharacters(in:.whitespacesAndNewlines)
         guard !q.isEmpty,!q.hasPrefix("/") else { return .chat }
+        let command = q.replacingOccurrences(of:"^бро[, ]+",with:"",options:.regularExpression).trimmingCharacters(in:.punctuationCharacters)
+        if ["синхронизируй проект goldgram","обнови карту goldgram","синхронизировать проект goldgram"].contains(command) { return .sync }
         let words = q.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         func has(_ roots:[String]) -> Bool {
             words.contains { word in roots.contains { word.hasPrefix($0) } }
@@ -1284,7 +1286,106 @@ private final class GoldDeveloper:UITableViewController {
     private var pending:URLSession?
     private var lease:String?
     private var network:GoldgramPluginNetwork?
-    private var busy:Bool { pending != nil || lease != nil }
+    private typealias Mirror = GoldProjectMirror
+    private var mirrorJob:Mirror?
+    private var mirrorTicket:UUID?
+    private var projectMap:Mirror.Snapshot?
+    private var diskHits = 0
+    private var projectDisk:Mirror.Disk? {
+        guard repo == P.home,let base = FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first else { return nil }
+        return Mirror.Disk(base:base,account:key.account,repo:repo)
+    }
+    private func cleanMirror() {
+        guard let disk = projectDisk else { return }
+        projectMap = nil
+        flushCache()
+        let id = UUID()
+        mirrorTicket = id
+        show("Очищаю карту и локальные копии")
+        Mirror.io.async(execute:DispatchWorkItem { [weak self] in
+            let cleared = (try? disk.clear()) != nil
+            DispatchQueue.main.async {
+                guard let self,self.mirrorTicket == id else { return }
+                self.mirrorTicket = nil
+                self.show(cleared ? "Карта и файлы goldGPT удалены" : "Не удалось очистить кэш")
+            }
+        })
+    }
+    private func loadMap(_ tree:String,docs:Bool,then:@escaping (Mirror.Snapshot,String)->Void) {
+        guard active,!busy,let disk = projectDisk,let token = key.read() else { show("Проверьте доступ к проекту"); return }
+        let id = UUID()
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpCookieStorage = nil
+        cfg.urlCredentialStorage = nil
+        cfg.urlCache = nil
+        let session = URLSession(configuration:cfg,delegate:GoldMindNoRedirect(),delegateQueue:nil)
+        let job = Mirror(tree:tree,docs:docs,token:token,disk:disk,session:session) { [weak self] result,label in
+            guard let self,self.mirrorTicket == id else { return }
+            self.mirrorTicket = nil
+            self.mirrorJob = nil
+            guard self.active,self.key.read() == token else { self.show("Доступ к проекту изменился"); return }
+            switch result {
+            case .success(let map): then(map,label)
+            case .failure(let issue): self.show(issue.message)
+            }
+        }
+        mirrorTicket = id
+        mirrorJob = job
+        progressStep(docs ? "Сверяю документацию" : "Сверяю карту проекта")
+        job.start()
+    }
+    private func syncProject(_ route:String) {
+        guard route != "ci",repo == P.home else { startContext(route); return }
+        let codeBranch = branch == P.sourceBranch
+        let other = codeBranch ? P.docsBranch : P.sourceBranch
+        request("git/ref/heads/"+other) { ref in
+            guard let object = ref["object"] as? JSON,let revision = object["sha"] as? String,Mirror.valid(revision) else {
+                self.show("Нет SHA второй ветки"); return
+            }
+            self.request("git/commits/"+revision) { commit in
+                guard let tree = commit["tree"] as? JSON,let otherTree = tree["sha"] as? String else {
+                    self.show("Нет дерева второй ветки"); return
+                }
+                let code = codeBranch ? self.head : revision
+                let docs = codeBranch ? revision : self.head
+                self.loadMap(codeBranch ? self.root : otherTree,docs:false) { codeMap,codeLabel in
+                    self.loadMap(codeBranch ? otherTree : self.root,docs:true) { docMap,docsLabel in
+                        self.projectMap = codeBranch ? codeMap : docMap
+                        let codeInfo = "Код "+String(code.prefix(12))+" · "+codeLabel+"\n"+codeMap.summary
+                        let docInfo = "Документы "+String(docs.prefix(12))+" · "+docsLabel+"\n"+docMap.summary
+                        let summary = codeInfo+"\n\n"+docInfo
+                        self.progressStep("Карта · "+codeLabel+" · документы · "+docsLabel)
+                        if route == "sync" {
+                            self.recordTask?(self.agentTask,summary+"\n\nИсходники загружаются по мере чтения. Кэш до 64 МиБ.")
+                            self.navigationController?.popViewController(animated:true)
+                        } else {
+                            self.startContext(route,docsRevision:docs)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    private func cachedSource(_ sha:String,_ path:String,_ size:Int,done:@escaping (String?)->Void) {
+        guard let disk = projectDisk,Mirror.allowed(path),Mirror.valid(sha) else { done(nil); return }
+        let id = UUID()
+        mirrorTicket = id
+        Mirror.io.async(execute:DispatchWorkItem { [weak self] in
+            let data = disk.readBlob(sha)
+            let value = data.flatMap { $0.count == size ? String(data:$0,encoding:.utf8) : nil }
+            DispatchQueue.main.async {
+                guard let self,self.mirrorTicket == id else { return }
+                self.mirrorTicket = nil
+                guard self.active else { return }
+                if let value,!P.sensitive(value),!value.contains("\0") {
+                    self.diskHits += 1
+                    self.progressStep("С диска · "+String(self.diskHits)+" · "+(path as NSString).lastPathComponent)
+                    done(value)
+                } else { done(nil) }
+            }
+        })
+    }
+    private var busy:Bool { pending != nil || lease != nil || mirrorTicket != nil }
     private var active:Bool {
         validAccount() && UIApplication.shared.isProtectedDataAvailable && UIApplication.shared.applicationState == .active &&
         navigationController?.topViewController === self
@@ -1327,6 +1428,9 @@ private final class GoldDeveloper:UITableViewController {
         resetCI()
         if monitoring { show("Мониторинг и авторемонт остановлены") }
         guard busy else { return }
+        mirrorTicket = nil
+        mirrorJob?.cancel()
+        mirrorJob = nil
         let old = pending
         pending = nil
         old?.invalidateAndCancel()
@@ -1364,6 +1468,7 @@ private final class GoldDeveloper:UITableViewController {
                     page.navigationController?.popViewController(animated:true)
                 }
             }
+            if diskHits > 0 && !busy { row("Из кэша на диске",String(diskHits)+" файлов","internaldrive") { $0.cacheInfo() } }
             if !traces.isEmpty {
                 row("Ход задачи",traces.joined(separator:"\n"),"list.bullet") { page in page.show("Запросов · "+String(page.usedCalls)) }
             }
@@ -1564,6 +1669,8 @@ private final class GoldDeveloper:UITableViewController {
         input("GitHub · токен","Только выбранные репозитории. Contents для кода, Actions для сборок. Для записи выберите Read and write. Пустое поле удаляет токен с устройства.",[""],secure:true) { fields in
             guard self.key.set(fields[0]) else { self.show("Нужен fine-grained token вида github_pat_…"); return }
             self.flushCache()
+            self.projectMap = nil
+            if let disk = self.projectDisk { Mirror.io.async { try? disk.clear() } }
             if let task = self.chatTask,!fields[0].isEmpty {
                 self.runTask(task.prompt,autonomous:task.intent == .edit)
             } else { self.show(fields[0].isEmpty ? "Токен удалён" : "Ключ сохранён. Откройте ветку.") }
@@ -1573,6 +1680,7 @@ private final class GoldDeveloper:UITableViewController {
         automatic = false
         readyToDocument = ""
         resetCI()
+        projectMap = nil
         head = ""; root = ""
         completeListing = false
         listing = []; folders = []; workflows = []; builds = []
@@ -1700,13 +1808,16 @@ private final class GoldDeveloper:UITableViewController {
         sourceCache.removeAll()
         sourceBytes = 0
         sourceHits = 0
+        diskHits = 0
         cacheStats.removeAll()
     }
     private func cacheInfo() {
         let ds = cacheStats["ds"] ?? "нет данных"
         let other = cacheStats["ou"] ?? "нет данных"
         let info = "Последние запросы · DeepSeek "+ds+" · OU "+other+"\nИсходники в памяти экрана · "+String(sourceCache.count)+" файлов, повторных чтений "+String(sourceHits)+". Ответы ИИ не сохраняются в кэше."
-        confirm("Горячий кэш",info,"Очистить локальный кэш") { self.flushCache(); self.redraw() }
+        confirm("Горячий кэш",info+(projectDisk == nil ? "" : "\nКарта и файлы goldGPT · до 64 МиБ"),"Очистить локальный кэш") {
+            if self.projectDisk != nil { self.cleanMirror() } else { self.flushCache(); self.redraw() }
+        }
     }
     private func secondOpinion(_ diff:String,_ primary:P.Choice) {
         let other:P.Choice
@@ -2095,7 +2206,7 @@ private final class GoldDeveloper:UITableViewController {
         let ok = rememberStage("")
         show(ok ? "Бюджет сохранён" : "Не удалось сохранить бюджет")
     }
-    private func startContext(_ route:String) {
+    private func startContext(_ route:String,docsRevision:String? = nil) {
         if route == "ci" {
             if chatTask != nil {
                 readRuns { [weak self] runs in
@@ -2107,7 +2218,7 @@ private final class GoldDeveloper:UITableViewController {
             return
         }
         progressStep("Читаю START_HERE.md")
-        request("contents/docs/goldgram/START_HERE.md",query:[URLQueryItem(name:"ref",value:P.docsBranch)]) { result in
+        request("contents/docs/goldgram/START_HERE.md",query:[URLQueryItem(name:"ref",value:docsRevision ?? P.docsBranch)]) { result in
             guard let content = result["content"] as? String,let bytes = Data(base64Encoded:content,options:.ignoreUnknownCharacters),
                   let text = String(data:bytes,encoding:.utf8),!text.isEmpty else { self.show("Не удалось прочитать START_HERE.md"); return }
             self.handoff = P.clip(text,route == "resume" ? 3000 : 650)
@@ -2315,7 +2426,7 @@ private final class GoldDeveloper:UITableViewController {
         let docs = q.contains("документац") || q.contains(".md")
         let target = docs && route != "ci" && route != "resume" ? P.docsBranch : P.sourceBranch
         progressStep("Открываю "+target)
-        switchGold(target) { self.startContext(route) }
+        switchGold(target) { self.syncProject(route) }
     }
     private func readRuns(_ done:@escaping ([JSON])->Void) {
         request("actions/runs",query:[URLQueryItem(name:"head_sha",value:head),URLQueryItem(name:"branch",value:branch)]) { data in
@@ -2362,6 +2473,23 @@ private final class GoldDeveloper:UITableViewController {
             return
         }
         let docs = branch == P.docsBranch
+        if let map = projectMap,map.tree == root,map.docs == docs {
+            let words = Set(task.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+            let module = map.entries.first { e in
+                e.type == "tree" && e.path.hasPrefix("submodules/") && e.path.split(separator:"/").count == 2 &&
+                words.contains((e.path as NSString).lastPathComponent.lowercased())
+            }?.path ?? "submodules/ChatListUI"
+            let prefix = docs ? "docs/" : module+"/"
+            let rows:[JSON] = map.entries.compactMap { e in
+                guard e.path.hasPrefix(prefix) else { return nil }
+                var row = e.row
+                row["path"] = String(e.path.dropFirst(prefix.count))
+                return row
+            }
+            guard !rows.isEmpty else { show("В карте нет нужного модуля. "+map.summary); return }
+            useIndex(["tree":rows,"truncated":!map.complete],prefix,task,keys,edit,docs)
+            return
+        }
         let base = docs ? "docs" : "submodules"
         request("git/trees/"+root) { data in
             guard let entries = data["tree"] as? [JSON],let start = entries.first(where:{ $0["path"] as? String == base }),let tree = start["sha"] as? String else { self.show("Папка проекта не найдена"); return }
@@ -2380,6 +2508,10 @@ private final class GoldDeveloper:UITableViewController {
     }
     private func searchIndex(_ tree:String,_ prefix:String,_ task:String,_ keys:[String],_ edit:Bool,_ docs:Bool) {
         request("git/trees/"+tree,query:[URLQueryItem(name:"recursive",value:"1")]) { response in
+            self.useIndex(response,prefix,task,keys,edit,docs)
+        }
+    }
+    private func useIndex(_ response:JSON,_ prefix:String,_ task:String,_ keys:[String],_ edit:Bool,_ docs:Bool) {
             guard let entries = response["tree"] as? [JSON] else { self.show("Не удалось прочитать индекс."); return }
             self.scopeRoot = response["truncated"] as? Bool == false ? prefix : ""
             self.occupied = Set(entries.compactMap { row -> String? in
@@ -2415,7 +2547,6 @@ private final class GoldDeveloper:UITableViewController {
             self.progressStep("Файлов в индексе · "+String(matches.count))
             self.agentNote = response["truncated"] as? Bool == true ? "GitHub сократил индекс." : "Поиск по именам и фрагментам файлов."
             self.fetchCandidates(ordered,0,keys,edit)
-        }
     }
     private func fetchCandidates(_ entries:[JSON],_ i:Int,_ keys:[String],_ edit:Bool) {
         let loadedBytes = agentFiles.reduce(0) { $0 + $1.text.utf8.count }
@@ -2441,11 +2572,23 @@ private final class GoldDeveloper:UITableViewController {
             fetchCandidates(entries,i+1,keys,edit)
             return
         }
-        progressStep("Читаю "+path)
-        request("git/blobs/"+sha) { result in
+        let size = item["size"] as? Int ?? -1
+        cachedSource(sha,path,size) { [weak self] value in
+            guard let self else { return }
+            if let value {
+                self.agentFiles.append(P.File(path:path,mode:mode,original:value,text:value))
+                self.fetchCandidates(entries,i+1,keys,edit)
+                return
+            }
+            self.progressStep("Читаю "+path)
+            self.request("git/blobs/"+sha) { result in
             if result["sha"] as? String == sha,let value = result["content"] as? String,
                let data = Data(base64Encoded:value,options:.ignoreUnknownCharacters),
                let text = String(data:data,encoding:.utf8),!text.contains("\0") {
+                guard data.count == size else { self.show("Размер файла изменился. Повторите задачу."); return }
+                if let disk = self.projectDisk,Mirror.allowed(path),!P.sensitive(text) {
+                    Mirror.io.async { try? disk.storeBlob(data,sha:sha) }
+                }
                 if self.sourceBytes+data.count <= 12000000,!P.sensitive(text) {
                     self.sourceCache[cacheKey] = text
                     self.sourceBytes += data.count
@@ -2453,6 +2596,7 @@ private final class GoldDeveloper:UITableViewController {
                 self.agentFiles.append(P.File(path:path,mode:mode,original:text,text:text))
             }
             self.fetchCandidates(entries,i+1,keys,edit)
+            }
         }
     }
     private func proposeTask(_ files:[P.File],_ samples:[String],_ edit:Bool) {

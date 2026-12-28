@@ -2651,6 +2651,7 @@ g01_test = "import Foundation\n" + g01_core + r'''
 private let fixtures:[(String,GoldGPTCore.Intent)] = [
     ("Как устроен наш радар?",.read),
     ("Что такое радар?",.chat),
+    ("Синхронизируй проект Goldgram.",.sync),
     ("Объясни, как работает Gold Mind",.read),
     ("Бро, разработай в AI Intelligence сравнение пяти каналов",.edit),
     ("Добавь в Gold Developer переключатель полного SHA",.edit),
@@ -2686,3 +2687,61 @@ assert "item.projectReplies = Array(replies.suffix(100))" in g01_source
 assert "preview.reviewOnly = true" in g01_source
 assert "if developerMode { developerSubmit(); return }" in g01_source
 print("goldGPT G01: local intent, provider routing and chat guards passed")
+
+# G02: test the actual cache and truncated tree walker without GitHub or AI calls.
+g02 = (root / "submodules/ChatListUI/Sources/GoldProjectMirror.swift").read_text()
+g02_test = r'''
+private func testG02() throws {
+    typealias M = GoldProjectMirror
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at:base) }
+    let disk = M.Disk(base:base,account:"one",repo:"a/b")
+    let other = M.Disk(base:base,account:"two",repo:"a/b")
+    let different = M.Disk(base:base,account:"one",repo:"a/c")
+    let sha = String(repeating:"a",count:40)
+    let next = String(repeating:"b",count:40)
+    let first = Data("hello\n".utf8)
+    let id = M.blobID(first)
+    precondition(id == "ce013625030ba8dba906f756967f9e9ca394464a")
+    try disk.storeBlob(first,sha:id)
+    precondition(disk.readBlob(id) == first && other.readBlob(id) == nil && different.readBlob(id) == nil)
+    try disk.put(Data("wrong".utf8),"b-"+id)
+    precondition(disk.readBlob(id) == nil)
+    precondition(!M.allowed("../private") && !M.allowed("a/.env") && !M.allowed("a/key.p8"))
+    let file = M.Entry(path:"Main.swift",sha:id,type:"blob",mode:"100644",size:first.count)
+    let sub = M.Entry(path:"Sources",sha:next,type:"tree",mode:"040000",size:nil)
+    let pin = M.Entry(path:"Vendor",sha:next,type:"commit",mode:"160000",size:nil)
+    let link = M.Entry(path:"Link",sha:id,type:"blob",mode:"120000",size:5)
+    var index = M.Snapshot(tree:sha,docs:false)
+    let rootPart = M.Part(sha:sha,prefix:"",recursive:true)
+    let retry = try M.consume(M.Page(sha:sha,truncated:true,tree:[file]),part:rootPart,into:&index)
+    precondition(index.entries.isEmpty && retry.count == 1 && !retry[0].recursive)
+    let children = try M.consume(M.Page(sha:sha,truncated:false,tree:[sub,pin,link]),part:retry[0],into:&index)
+    precondition(children.count == 1 && index.pins.count == 1 && index.excluded == 1)
+    _ = try M.consume(M.Page(sha:next,truncated:false,tree:[file]),part:children[0],into:&index)
+    precondition(index.entries.last?.path == "Sources/Main.swift")
+    try disk.put(JSONEncoder().encode(index),"code")
+    precondition(disk.readIndex(sha,docs:false)?.entries.count == 3 && disk.readIndex(next,docs:false) == nil)
+    precondition(other.readIndex(sha,docs:false) == nil && disk.readIndex(sha,docs:true) == nil)
+    var replaced = M.Snapshot(tree:next,docs:false)
+    replaced.insert(M.Entry(path:"New.swift",sha:sha,type:"blob",mode:"100644",size:1),prefix:"")
+    try disk.put(JSONEncoder().encode(replaced),"code")
+    precondition(disk.readIndex(sha,docs:false) == nil && disk.readIndex(next,docs:false)?.entries.map { $0.path } == ["New.swift"])
+    var partial = M.Snapshot(tree:sha,docs:false)
+    _ = try M.consume(M.Page(sha:sha,truncated:true,tree:[file]),part:retry[0],into:&partial)
+    precondition(!partial.complete)
+    let small = M.Disk(base:base,account:"test",repo:"a/b",limit:7)
+    try small.storeBlob(first,sha:id)
+    let changed = Data("change".utf8)
+    try small.storeBlob(changed,sha:M.blobID(changed))
+    precondition(small.readBlob(id) == nil && small.readBlob(M.blobID(changed)) == changed)
+    try disk.clear()
+    precondition(disk.readIndex(next,docs:false) == nil)
+}
+try testG02()
+'''
+with tempfile.TemporaryDirectory() as g02_dir:
+    g02_file = pathlib.Path(g02_dir) / "mirror.swift"
+    g02_file.write_text(g02 + "\n" + g02_test)
+    subprocess.run(["swift","-swift-version","5","-warnings-as-errors",str(g02_file)],check=True,timeout=90)
+print("goldGPT G02: snapshot replacement, truncation, isolation, blob identity and quota passed")
