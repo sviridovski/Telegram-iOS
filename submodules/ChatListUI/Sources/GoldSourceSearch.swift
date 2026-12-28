@@ -169,6 +169,8 @@ extension GoldProjectMirror {
         var total = 0
         var fresh:[Entry] = []
         let testing = GoldSourceSearch.wantsTests(query)
+        let ui = ["цвет","интерфейс","палитр","оформлен","темы","theme","ui color"].contains { query.contains($0) }
+        let codec = ["webp","watchapp","кодек","изображен","сжати","картин","palette.c","palette.h"].contains { query.contains($0) }
         for entry in map.entries {
             let path = entry.path
             let low = path.lowercased()
@@ -183,6 +185,10 @@ extension GoldProjectMirror {
             if visitedPaths.contains(path) { continue }
             let name = (low as NSString).lastPathComponent
             let exact = query.contains(name)
+            if ui && !codec && !exact && low.contains("/libwebp/") {
+                rows.append((-100,entry))
+                continue
+            }
             let named = keys.filter { name.contains($0) }.count
             let folder = keys.contains { low.contains($0) }
             let own = name.hasPrefix("goldgram")

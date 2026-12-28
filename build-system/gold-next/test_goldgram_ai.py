@@ -2650,6 +2650,15 @@ g01_core = g01_source.split("// BEGIN GOLDGPT_CORE_G01\n",1)[1].split("// END GO
 g01_test = "import Foundation\n" + g01_core + r'''
 private let fixtures:[(String,GoldGPTCore.Intent)] = [
     ("Как устроен наш радар?",.read),
+("Бро, за что отвечает GGEnergyMetric в Goldgram?",.read),
+("Бро, найди в Goldgram GGEnergyMetric и объясни, за что он отвечает.",.read),
+("Что такое GGEnergyMetric в Goldgram?",.read),
+("Бро, почему небо голубое?",.chat),
+("А на закате?",.chat),
+("За что отвечает генератор в машине?",.chat),
+("Бро, что такое плагин?",.chat),
+("А как это считается?",.chat),
+("Бро, где в Goldgram настраиваются цвета интерфейса?",.read),
     ("Что такое радар?",.chat),
     ("Синхронизируй проект Goldgram.",.sync),
     ("Объясни, как работает Gold Mind",.read),
@@ -2669,6 +2678,17 @@ private let fixtures:[(String,GoldGPTCore.Intent)] = [
     ("",.chat)
 ]
 for (input,expected) in fixtures { precondition(GoldGPTCore.intent(input) == expected,input) }
+private let metricQuestion = "Бро, за что отвечает GGEnergyMetric в Goldgram?"
+precondition(GoldGPTCore.anchor("А как это считается?",[metricQuestion]) == metricQuestion)
+precondition(GoldGPTCore.anchor("Объясни проще",[metricQuestion,"А как это считается?"]) == metricQuestion)
+precondition(GoldGPTCore.anchor("А как это считается?",[]) == nil)
+precondition(GoldGPTCore.anchor("А на закате?",[metricQuestion]) == nil)
+precondition(GoldGPTCore.anchor("Добавь кнопку",[metricQuestion]) == nil)
+precondition(GoldGPTCore.anchor("А как это работает?",["Исправь Goldgram"]) == nil)
+precondition(!GoldGPTCore.archiveRelevant(["отвеч","goldg","ggene"],["отвеч","goldg"],linked:false))
+precondition(GoldGPTCore.archiveRelevant(["отвеч","goldg","ggene"],["ggene"],linked:false))
+precondition(GoldGPTCore.archiveRelevant([],[],linked:true))
+print("goldGPT G04.1: conversation, project follow-ups and memory passed")
 private let qwen = GoldGPTCore.Adapter.ou("qwen/test")
 private let direct = GoldGPTCore.Adapter.deepSeek("deepseek-test")
 precondition(qwen.viaOU && qwen.id == "qwen/test" && !direct.viaOU)

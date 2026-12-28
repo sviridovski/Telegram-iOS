@@ -48,6 +48,17 @@ struct GoldSearchTests {
         let tests = GoldProjectMirror.select(snap,"тесты радара",keys,scores,[]) { _ in true }
         precondition(!regular.3.contains { $0["path"] as? String == fixture })
         precondition(tests.3.contains { $0["path"] as? String == fixture })
+        let webp = "Telegram/WatchApp/Packages/WebPKit/Sources/WebPCore/libwebp/src/utils/palette.c"
+        snap.insert(.init(path:webp,sha:id,type:"blob",mode:"100644",size:300),prefix:"")
+        let colors = GoldProjectMirror.select(snap,"цвета интерфейса",["palette"],scores,[]) { _ in true }
+        precondition(!colors.3.contains { $0["path"] as? String == webp })
+        let explicit = GoldProjectMirror.select(snap,"цвета webp",["palette"],scores,[]) { _ in true }
+        precondition(explicit.3.contains { $0["path"] as? String == webp })
+        let core = "submodules/Postbox/Sources/GoldgramEnergyMonitorCore.swift"
+        let energy = try String(contentsOfFile:core,encoding:.utf8)
+        let metric = S.best(energy,core,S.query(["ggenergymetric","отвечает"]))?.sample(1800) ?? ""
+        precondition(metric.contains("enum GGEnergyMetric"),metric)
+        print("goldGPT G04.1: WebP isolation and Postbox declaration passed")
         let live = S.live("HEAD abc · Gold Next CI #472 · success","# START_HERE\n## G03 · [#472 queued](url)\nПравила")
         precondition(live.contains("success") && !live.contains("queued") && live.contains("Правила"))
         let dialog = UUID()
