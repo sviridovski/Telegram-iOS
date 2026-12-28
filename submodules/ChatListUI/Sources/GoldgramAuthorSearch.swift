@@ -1035,6 +1035,52 @@ private enum GoldDeveloperPolicy {
 }
 // END GOLD_DEVELOPER_POLICY
 
+// BEGIN GOLDGPT_CORE_G01
+private enum GoldGPTCore {
+    enum Intent:String { case chat, read, edit, clarify, ci, resume }
+    enum Adapter:Equatable {
+        case deepSeek(String), ou(String)
+        var id:String {
+            switch self { case .deepSeek(let id), .ou(let id): return id }
+        }
+        var viaOU:Bool { if case .ou = self { return true }; return false }
+        var label:String { (viaOU ? "OU · " : "DeepSeek · ")+id }
+    }
+    struct Task {
+        let prompt:String
+        let intent:Intent
+        let adapter:Adapter
+        var route:String { intent.rawValue }
+    }
+    // Local classification only. No chat history or file contents are sent to classify.
+    static func intent(_ text:String) -> Intent {
+        let q = text.lowercased().trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !q.isEmpty,!q.hasPrefix("/") else { return .chat }
+        let words = q.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        func has(_ roots:[String]) -> Bool {
+            words.contains { word in roots.contains { word.hasPrefix($0) } }
+        }
+        let app = has(["goldgram","голдграм","goldgpt","голдгпт","swiftgram"]) ||
+            ["gold developer","gold radar","gold mind","gold memory","gold detective","ai intelligence","ai intelligent","ai commander","sviridovski/telegram-ios"].contains { q.contains($0) }
+        let own = words.contains { ["наш","наша","наше","наши","нашем","нашей","нашу","нашего","наших","нашим"].contains($0) } && has(["проект","приложен","клиент","репозит","радар","плагин","сборк","архив","поиск","код"])
+        let project = app || own
+        let feature = has(["плагин","радар","тумблер","переключател","плиточ","функци","интерфейс","репозит","модуль","кнопк","коммит"]) || q.contains("поиск по автор") || q.contains("поиск автор")
+        let edit = has(["разработай","разработать","реализуй","реализовать","сделай","сделать","создай","создать","добавь","добавить","исправь","исправить","переделай","измени","поменяй","удали","перепиши","оптимизируй","переименуй","внедри"])
+        let analyze = has(["изучи","разбери","проверь","проанализируй","проанализировать","объясни","посмотри","предложи","устроен","работает","реализован","ревизи","аудит"]) || q.contains("где ") || q.contains("почему ")
+        let status = q.contains("статус сборк") || q.contains("статус ci") || q.contains("статус github")
+        if !project && !feature && !status { return .chat }
+        if q.hasPrefix("что такое ") && !app { return .chat }
+        if !project { return edit || status || (analyze && feature) ? .clarify : .chat }
+        if q.hasPrefix("?") || q.contains("без правок") || q.contains("без изменений") || q.contains("не меняй") || q.contains("не изменяй") || q.contains("не добавляй") || q.contains("только анализ") { return .read }
+        if edit && (words.contains("не") || has(["предложи","объясни","расскажи","подскажи"]) || q.contains("как ") || q.contains("можно ли")) { return .clarify }
+        if edit { return .edit }
+        if status { return .ci }
+        if q.contains("на чём остановились") || q.contains("на чем остановились") { return .resume }
+        return analyze ? .read : .chat
+    }
+}
+// END GOLDGPT_CORE_G01
+
 private struct GoldDeveloperKey {
     let account:String
     private var query:[String:Any] {
@@ -1260,11 +1306,13 @@ private final class GoldDeveloper:UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         loadJournal()
-        title = "Gold Developer 4.7"
+        title = chatTask == nil ? "Gold Developer 4.7" : "goldGPT"
         overrideUserInterfaceStyle = .dark
         tableView.backgroundColor = .black
         tableView.tintColor = .systemMint
-        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem:.refresh,target:self,action:#selector(refresh))
+        if chatTask == nil {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem:.refresh,target:self,action:#selector(refresh))
+        }
         NotificationCenter.default.addObserver(self,selector:#selector(stopWork),name:UIApplication.didEnterBackgroundNotification,object:nil)
         redraw()
     }
@@ -1297,6 +1345,31 @@ private final class GoldDeveloper:UITableViewController {
     }
     private func redraw() {
         rows.removeAll()
+        if let task = chatTask {
+            row(task.adapter.label,task.prompt,"text.bubble") { page in page.show(task.intent == .edit ? "goldGPT · подготовка правок" : "goldGPT · анализ проекта") }
+            if busy {
+                row("Остановить",status,"stop.circle") { $0.stopWork() }
+            } else if key.read() == nil {
+                row("Подключить GitHub","Сохранить токен в связке ключей и продолжить","key") { $0.credentials() }
+            } else if !staged.isEmpty {
+                row("Проверить изменения",String(staged.count)+" файлов","checkmark.circle") { $0.review() }
+                row("Отменить правки","Удалить локальный черновик","trash") { page in
+                    page.confirm("Сбросить изменения?","На GitHub ничего не изменится.","Сбросить") {
+                        page.staged.removeAll()
+                        page.show("Правки сброшены")
+                    }
+                }
+            } else {
+                row("Вернуться в чат","Сохранить текст незавершённого запроса","arrow.left") { page in
+                    page.navigationController?.popViewController(animated:true)
+                }
+            }
+            if !traces.isEmpty {
+                row("Ход задачи",traces.joined(separator:"\n"),"list.bullet") { page in page.show("Запросов · "+String(page.usedCalls)) }
+            }
+            tableView.reloadData()
+            return
+        }
         if busy {
             row("Остановить",status,"stop.circle") { $0.stopWork() }
         } else {
@@ -1491,7 +1564,9 @@ private final class GoldDeveloper:UITableViewController {
         input("GitHub · токен","Только выбранные репозитории. Contents для кода, Actions для сборок. Для записи выберите Read and write. Пустое поле удаляет токен с устройства.",[""],secure:true) { fields in
             guard self.key.set(fields[0]) else { self.show("Нужен fine-grained token вида github_pat_…"); return }
             self.flushCache()
-            self.show(fields[0].isEmpty ? "Токен удалён" : "Ключ сохранён. Откройте ветку.")
+            if let task = self.chatTask,!fields[0].isEmpty {
+                self.runTask(task.prompt,autonomous:task.intent == .edit)
+            } else { self.show(fields[0].isEmpty ? "Токен удалён" : "Ключ сохранён. Откройте ветку.") }
         }
     }
     private func clearTree() {
@@ -1939,6 +2014,7 @@ private final class GoldDeveloper:UITableViewController {
             })
         }
     }
+    var chatTask:GoldGPTCore.Task?
     var initialTask:String?
     var previousTask = ""
     var recordTask:((String,String)->Void)?
@@ -1980,7 +2056,7 @@ private final class GoldDeveloper:UITableViewController {
         show(text)
     }
     private func saveSummary(_ value:String) {
-        guard !P.sensitive(value) else { return }
+        guard chatTask == nil,!P.sensitive(value) else { return }
         journal.summaries[channel] = P.clip(value,900)
         rememberStage("Задача · "+channel+" · "+String(head.prefix(12)))
     }
@@ -2020,7 +2096,16 @@ private final class GoldDeveloper:UITableViewController {
         show(ok ? "Бюджет сохранён" : "Не удалось сохранить бюджет")
     }
     private func startContext(_ route:String) {
-        if route == "ci" { followBuild(); return }
+        if route == "ci" {
+            if chatTask != nil {
+                readRuns { [weak self] runs in
+                    guard let self,self.active else { return }
+                    self.recordTask?(self.agentTask,self.buildSummary(runs))
+                    self.navigationController?.popViewController(animated:true)
+                }
+            } else { followBuild() }
+            return
+        }
         progressStep("Читаю START_HERE.md")
         request("contents/docs/goldgram/START_HERE.md",query:[URLQueryItem(name:"ref",value:P.docsBranch)]) { result in
             guard let content = result["content"] as? String,let bytes = Data(base64Encoded:content,options:.ignoreUnknownCharacters),
@@ -2172,7 +2257,8 @@ private final class GoldDeveloper:UITableViewController {
         if let task = initialTask {
             initialTask = nil
             let line = task.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
-            runTask(task,autonomous:line.hasPrefix("автономно ") || line.hasPrefix("автономно:"))
+            let autonomous = chatTask.map { $0.intent == .edit } ?? (line.hasPrefix("автономно ") || line.hasPrefix("автономно:"))
+            runTask(task,autonomous:autonomous)
         }
     }
     private func switchGold(_ target:String,_ next:(()->Void)? = nil) {
@@ -2207,9 +2293,11 @@ private final class GoldDeveloper:UITableViewController {
         handoff = ""; stageSummary = ""; indexed = []; visited = []; traces = []; scopeRoot = ""; occupied = []
         let q = task.lowercased()
         let continuing = q.contains("продолж") && q.contains("start_here")
-        let route = continuing ? "resume" : P.route(task)
+        let route = chatTask?.route ?? (continuing ? "resume" : P.route(task))
         let direct = config.modelCatalog?.models.compactMap { $0["id"] as? String } ?? []
-        taskModel = journal.smart == true ? P.choose(task,manualModel,direct,ou.models()) : manualModel
+        if let task = chatTask {
+            taskModel = P.Choice(ou:task.adapter.viaOU,model:task.adapter.id,effort:depth)
+        } else { taskModel = journal.smart == true ? P.choose(task,manualModel,direct,ou.models()) : manualModel }
         writer = nil
         if repo != P.home {
             guard !head.isEmpty,!root.isEmpty else { show("Сначала откройте ветку."); return }
@@ -2263,7 +2351,12 @@ private final class GoldDeveloper:UITableViewController {
         }
     }
     private func discover(_ task:String,_ edit:Bool) {
-        let keys = P.terms(task)
+        var keys = P.terms(task)
+        if chatTask != nil && repo == P.home && branch == P.sourceBranch {
+            let q = task.lowercased()
+            if q.contains("радар") || q.contains("gold radar") { keys.insert("static func bursts(",at:0) }
+            else if q.contains("темы") || q.contains("тему ") || q.contains("палитр") { keys.insert("enum GoldgramThemePalette",at:0) }
+        }
         if repo != P.home {
             searchIndex(root,"",task,keys,edit,false)
             return
@@ -2365,8 +2458,8 @@ private final class GoldDeveloper:UITableViewController {
     private func proposeTask(_ files:[P.File],_ samples:[String],_ edit:Bool) {
         var question = "Инструкции владельца: "+journal.rules+"\nПроект "+repo+"\nВетка "+branch
         question += "\n"+P.clip(handoff,files.isEmpty ? 3000 : 550)+"\nЗадача: "+agentTask
-        let recent = journal.events.suffix(2).joined(separator:"\n")
-        let history = previousTask+"\n"+(journal.summaries[channel] ?? "")
+        let recent = chatTask == nil ? journal.events.suffix(2).joined(separator:"\n") : ""
+        let history = chatTask == nil ? previousTask+"\n"+(journal.summaries[channel] ?? "") : previousTask
         question += "\nКаталог "+scopeRoot+"\nПамять: "+P.clip(history,480)+"\n"+P.clip(recent,250)
         question += "\n"+P.clip(agentNote,950)
         if !stageSummary.isEmpty { question += "\nЭтап: "+stageSummary }
@@ -2861,8 +2954,16 @@ private final class GoldDeveloper:UITableViewController {
 
 private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITableViewDataSource, UITextViewDelegate, UIDocumentPickerDelegate, PHPickerViewControllerDelegate {
     private typealias Rules = GoldgramPersonalChatRules
+    // Separate project replies from ordinary chat prompts, exports and automatic recall.
+    private struct ProjectReply:Codable {
+        let position:Int
+        let question:String
+        let answer:String
+        let provider:String
+    }
     private struct Dialog: Codable {
         var id = UUID()
+        var projectReplies:[ProjectReply]? = nil
         var project: String
         var thread: Rules.Thread
         var scope: String
@@ -2962,6 +3063,11 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         if presentedViewController is UIAlertController { dismiss(animated:false) }
         ready = false
         queuedDeveloper = nil
+        pendingGoldGPT = nil
+        catalogueOU?.invalidateAndCancel()
+        catalogueOU = nil
+        catalogueDS?.cancel()
+        catalogueDS = nil
         fileScope = UUID()
         draft = ""; attached = nil; preview = ""; picking = nil; photo = nil; thumbnail = nil
         book = Library(account:book.account)
@@ -3137,7 +3243,35 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         developerMode.toggle()
         report(developerMode ? "Goldgram · напишите задачу или «На чём остановились?»" : "Обычный чат")
     }
-    private func developerSubmit() {
+    private var pendingGoldGPT:(UUID?,String,ProjectReply)?
+    private func startGoldGPT(_ intent:GoldGPTCore.Intent) {
+        guard ready,active,!temporary,!web,photo == nil,attached == nil,pickedOU == nil,
+              ticket == nil,task == nil,localJob == nil else { return }
+        guard !GoldDeveloperPolicy.sensitive(draft),draft.utf8.count <= 1600 else {
+            report("goldGPT · Уберите ключи или сократите задачу до 1600 байт."); return
+        }
+        let adapter:GoldGPTCore.Adapter = options.ou ? .ou(options.model) : .deepSeek(config.model)
+        developerSubmit(GoldGPTCore.Task(prompt:draft,intent:intent,adapter:adapter))
+    }
+    private func routeGoldGPT() -> Bool {
+        guard !temporary,!web,photo == nil,thumbnail == nil,attached == nil,pickedOU == nil,
+              GoldWorkspace.command(draft) == nil,GoldWorkspace.remember(draft) == nil else { return false }
+        let intent = GoldGPTCore.intent(draft)
+        switch intent {
+        case .chat: return false
+        case .clarify:
+            let text = draft
+            choose("goldGPT · Что сделать с этим запросом?",["Разобрать Goldgram","Подготовить правку","Обычный чат","Отмена"]) { [weak self] i in
+                guard let self,self.active,self.draft == text else { return }
+                if i == 0 { self.startGoldGPT(.read) }
+                if i == 1 { self.startGoldGPT(.edit) }
+                if i == 2 { self.send() }
+            }
+        default: startGoldGPT(intent)
+        }
+        return true
+    }
+    private func developerSubmit(_ routed:GoldGPTCore.Task? = nil) {
         guard !web,!temporary,photo == nil,attached == nil else { report("Для разработки уберите вложения."); return }
         guard #available(iOS 15.0,*) else { report("Нужна iOS 15."); return }
         let request = draft
@@ -3147,7 +3281,14 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             return GoldgramAuthorSearchBridge.isCurrentAccount(self.context)
         })
         developer.initialTask = request
-        let history = book.developerHistory?[scope] ?? []
+        developer.chatTask = routed
+        let originalID = current
+        let projectName = project
+        let position = (dialog?.thread.turns.count ?? 0) + (dialog?.pages ?? []).reduce(0) { $0 + $1.count }
+        let history:[[String]]
+        if let routed {
+            history = (dialog?.projectReplies ?? []).filter { $0.provider == routed.adapter.label }.map { [$0.question,$0.answer] }
+        } else { history = book.developerHistory?[scope] ?? [] }
         let keys = GoldDeveloperPolicy.terms(request)
         let relevant = history.suffix(100).filter { pair in
             guard let task = pair.first else { return false }
@@ -3156,13 +3297,36 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         let recalled = (relevant ?? history.last ?? []).joined(separator:" · ")
         developer.previousTask = GoldDeveloperPolicy.clip(recalled,220)
         developer.recordTask = { [weak self] question,answer in
-            self?.queuedDeveloper = [scope,question,String(answer.prefix(12000))]
+            if let routed {
+                guard !GoldDeveloperPolicy.sensitive(answer),!GoldDeveloperPolicy.sensitive(question) else { return }
+                let reply = ProjectReply(position:position,question:question,answer:String(answer.prefix(12000)),provider:routed.adapter.label)
+                self?.pendingGoldGPT = (originalID,projectName,reply)
+            } else { self?.queuedDeveloper = [scope,question,String(answer.prefix(12000))] }
         }
         navigationController?.pushViewController(developer,animated:true)
     }
     override func viewDidAppear(_ animated:Bool) {
         super.viewDidAppear(animated)
-        guard ready,active,let tuple = queuedDeveloper,tuple.count == 3 else { return }
+        guard ready,active else { return }
+        refreshGoldGPTModels()
+        if let (id,name,reply) = pendingGoldGPT {
+            pendingGoldGPT = nil
+            guard id == current,name == project,!temporary,!web,id == nil || dialog != nil else { return }
+            let o = options
+            var item = dialog ?? Dialog(project:project,thread:Rules.Thread(profileID:"mind",model:o.ou ? o.model : config.model,mode:o.mode),scope:reply.provider,options:o,lastOU:o.ou)
+            if dialog == nil { item.thread.customTitle = String(reply.question.prefix(60)) }
+            item.thread.updated = Date()
+            var replies = item.projectReplies ?? []
+            replies.append(reply)
+            item.projectReplies = Array(replies.suffix(100))
+            item.pendingText = nil
+            var next = book
+            next.dialogs.removeAll { $0.id == item.id }
+            next.dialogs.insert(item,at:0)
+            if save(next) { reset(item.id) } else { preview = reply.answer; render() }
+            return
+        }
+        guard let tuple = queuedDeveloper,tuple.count == 3 else { return }
         var next = book
         var history = next.developerHistory ?? [:]
         var turns = history[tuple[0]] ?? []
@@ -3185,6 +3349,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         field.resignFirstResponder()
         following = true
         if developerMode { developerSubmit(); return }
+        if routeGoldGPT() { return }
         send()
     }
     @objc private func selectProvider() {
@@ -3376,7 +3541,18 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             if turns.count > windowCount || pageCursor > 0 {
                 add("Показать предыдущие","") { [weak self] in self?.earlier() }
             }
-            for turn in turns.suffix(windowCount) {
+            let count = d.thread.turns.count + (d.pages ?? []).reduce(0) { $0 + $1.count }
+            let visible = turns.suffix(windowCount)
+            let first = count - visible.count
+            let grouped = Dictionary(grouping:d.projectReplies ?? [],by:{ min(count,$0.position) })
+            func showReplies(_ position:Int) {
+                for reply in grouped[position] ?? [] {
+                    add("user",reply.question) { [weak self] in self?.read(reply.question) }
+                    add("reply","goldGPT · "+reply.provider+"\n\n"+reply.answer) { [weak self] in self?.read(reply.answer) }
+                }
+            }
+            for (offset,turn) in visible.enumerated() {
+                showReplies(first+offset)
                 if let image = turn.thumbnail { rows.append(Row(name:"Фото",detail:"Миниатюра",action:nil,image:image)) }
                 add("user",turn.question) { [weak self] in self?.read(turn.question) }
                 add("reply",turn.answer) { [weak self] in self?.read(turn.answer) }
@@ -3385,6 +3561,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
                     add(link.title,link.url) { [weak self] in self?.visit(link.url) }
                 }
             }
+            showReplies(count)
         }
         if rows.isEmpty && !waiting {
             add(web ? "Что исследовать?" : "Чем помочь?",web ? "Запрос получит DeepSeek Flash" : "☰  Чаты и проекты     ·     +  Инструменты")
@@ -3892,9 +4069,35 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             else { report("") }
         }
     }
+    private var catalogueOU:URLSession?
+    private var catalogueDS:GoldgramPluginNetwork?
+    private var lastCatalogueCheck:[Bool:Double] = [:]
+    private func refreshGoldGPTModels() {
+        let now = Date().timeIntervalSince1970
+        guard ready,active,!temporary,!web,goldgramAIAllowed(account:account),
+              now-(lastCatalogueCheck[options.ou] ?? 0) >= 60 else { return }
+        lastCatalogueCheck[options.ou] = now
+        let valid = { [weak self] () -> Bool in
+            guard let self else { return false }
+            return self.ready && self.active && goldgramAIAllowed(account:self.account)
+        }
+        if options.ou {
+            catalogueOU = ou.refreshGoldGPTCatalogue(valid:valid)
+        } else {
+            let c = config
+            guard catalogueDS == nil,c.readKey() != nil else { return }
+            if let cache = c.modelCatalog,GoldgramNetworkPolicy.fresh(updated:cache.updated,now:now) { return }
+            let network = GoldgramPluginNetwork(config:c,presenter:self,valid:valid,skipRequestConfirmation:{ true })
+            catalogueDS = network
+            network.fetch(["url":"https://api.deepseek.com/models","method":"GET","timeoutMs":15000]) { [weak self,weak network] _ in
+                guard let self,let network,self.catalogueDS === network else { return }
+                self.catalogueDS = nil
+            }
+        }
+    }
     private func provider() {
         choose("Модель",["DeepSeek · "+config.model,"OU · выбрать модель","Настроить DeepSeek","AI Commander · OU","AI Commander · DeepSeek"]) { i in
-            if i == 0 { self.change { $0.ou = false; $0.trustMemory = false; $0.trustRecall = false }; return }
+            if i == 0 { self.change { $0.ou = false; $0.trustMemory = false; $0.trustRecall = false }; self.refreshGoldGPTModels(); return }
             if i == 2 { self.settings(); return }
             if i > 2 {
                 guard let vc = self.ou.controls(ou:i == 3) else { self.report("Включите AI Commander в плагинах."); return }
@@ -3904,7 +4107,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             let models = self.ou.models()
             guard !models.isEmpty else { self.report("Откройте AI Commander · OU, задайте ключ и обновите модели."); return }
             let photos = self.ou.photoModels()
-            self.choose("OpenUncensored",models.map { photos.contains($0) ? "Фото · "+$0 : $0 }) { n in self.change { $0.ou = true; $0.model = models[n]; $0.trustMemory = false; $0.trustRecall = false } }
+            self.choose("OpenUncensored",models.map { photos.contains($0) ? "Фото · "+$0 : $0 }) { n in self.change { $0.ou = true; $0.model = models[n]; $0.trustMemory = false; $0.trustRecall = false }; self.refreshGoldGPTModels() }
         }
     }
     private func tuning() {

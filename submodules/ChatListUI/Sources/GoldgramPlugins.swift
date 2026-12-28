@@ -2604,6 +2604,36 @@ final class GoldWorkspaceOU {
         guard let p = commander() else { return false }
         return GoldgramOUCoreStore(account:account+"."+p.id.uuidString).read().personalContext
     }
+    // Refresh metadata only. The selected model and personal list remain user-owned.
+    func refreshGoldGPTCatalogue(valid:@escaping ()->Bool) -> URLSession? {
+        guard valid(),goldgramAIAllowed(account:account),let plugin = commander(),
+              let url = URL(string:GoldgramOUProtocol.modelsURL) else { return nil }
+        let scope = account+"."+plugin.id.uuidString
+        let store = GoldgramOUCoreStore(account:scope)
+        let credential = GoldgramOUCredential(account:scope)
+        let now = Date().timeIntervalSince1970
+        var state = store.read()
+        guard state.catalogueDue(now:now),let key = credential.read() else { return nil }
+        state.catalogueAttempt = now
+        guard store.write(state) else { return nil }
+        let transport = GoldgramOUMetadataTransport(authenticated:false) { [weak self] data,_ in
+            guard let self,valid(),goldgramAIAllowed(account:self.account),let current = self.commander(),
+                  current.id == plugin.id,current.grants == plugin.grants,current.code == plugin.code,
+                  credential.read() == key,let data,let models = GoldgramOUProtocol.catalog(data),!models.isEmpty else { return }
+            var latest = store.read()
+            guard latest.catalogueAttempt == now,latest.acceptCatalogue(models,now:Date().timeIntervalSince1970) else { return }
+            _ = store.write(latest)
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        let client = URLSession(configuration:configuration,delegate:transport,delegateQueue:nil)
+        client.dataTask(with:URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:15)).resume()
+        client.finishTasksAndInvalidate()
+        return client
+    }
     func models() -> [String] {
         guard let p = commander() else { return [] }
         let state = GoldgramOUCoreStore(account:account+"."+p.id.uuidString).read()

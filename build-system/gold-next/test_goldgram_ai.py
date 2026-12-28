@@ -2643,3 +2643,46 @@ with tempfile.TemporaryDirectory() as gd_tmp:
     gd_path.write_text(gd_fixture)
     subprocess.run(["swift",str(gd_path)],check=True,timeout=90)
 print("Gold Developer search batch regression passed")
+
+# G01: compile the exact router without UIKit or network credentials.
+g01_source = (root / "submodules/ChatListUI/Sources/GoldgramAuthorSearch.swift").read_text()
+g01_core = g01_source.split("// BEGIN GOLDGPT_CORE_G01\n",1)[1].split("// END GOLDGPT_CORE_G01",1)[0]
+g01_test = "import Foundation\n" + g01_core + r'''
+private let fixtures:[(String,GoldGPTCore.Intent)] = [
+    ("Как устроен наш радар?",.read),
+    ("Что такое радар?",.chat),
+    ("Объясни, как работает Gold Mind",.read),
+    ("Бро, разработай в AI Intelligence сравнение пяти каналов",.edit),
+    ("Добавь в Gold Developer переключатель полного SHA",.edit),
+    ("Создай новый плагин",.clarify),
+    ("Как добавить кнопку в Goldgram?",.clarify),
+    ("Добавь тему в Goldgram без правок",.read),
+    ("? Исправь Goldgram",.read),
+    ("Как дела?",.chat),
+    ("Покажи прогноз на завтра",.chat),
+    ("Сделай мне таблицу расходов",.chat),
+    ("Что такое плагин?",.chat),
+    ("Статус сборки Goldgram",.ci),
+    ("На чём остановились в Goldgram?",.resume),
+    ("/save",.chat),
+    ("",.chat)
+]
+for (input,expected) in fixtures { precondition(GoldGPTCore.intent(input) == expected,input) }
+private let qwen = GoldGPTCore.Adapter.ou("qwen/test")
+private let direct = GoldGPTCore.Adapter.deepSeek("deepseek-test")
+precondition(qwen.viaOU && qwen.id == "qwen/test" && !direct.viaOU)
+precondition(GoldGPTCore.Task(prompt:"запрос",intent:.read,adapter:qwen).route == "read")
+'''
+with tempfile.TemporaryDirectory() as g01_dir:
+    g01_path = pathlib.Path(g01_dir) / "goldgpt.swift"
+    g01_path.write_text(g01_test)
+    subprocess.run(["swift",str(g01_path)],check=True,timeout=90)
+g01_router = g01_source.split("private func routeGoldGPT()",1)[1].split("private func developerSubmit",1)[0]
+for guard in ["!temporary","!web","photo == nil","attached == nil","pickedOU == nil","GoldWorkspace.command","GoldWorkspace.remember"]:
+    assert guard in g01_router, guard
+assert "if routeGoldGPT() { return }" in g01_source
+assert "let route = chatTask?.route" in g01_source
+assert "item.projectReplies = Array(replies.suffix(100))" in g01_source
+assert "preview.reviewOnly = true" in g01_source
+assert "if developerMode { developerSubmit(); return }" in g01_source
+print("goldGPT G01: local intent, provider routing and chat guards passed")
