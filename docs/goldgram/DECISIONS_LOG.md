@@ -1,5 +1,9 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 28.12.2026 · Gold Mind · [#468 failure, runner не назначен](https://github.com/sviridovski/Telegram-iOS/actions/runs/52198602896)
+
+Код `49586781634af0f2dccc4d89abf5d1c291ee86f8` не изменился. Попытка 1: workflow `failure`, job `build` [161414905223](https://github.com/sviridovski/Telegram-iOS/actions/runs/52198602896/job/161414905223) `cancelled`; с 03:56:59 до 04:12:01 МСК (15 мин 02 с). Требуемый label `xcode-27`, `runner_id=0`, `runner_name` пуст, `steps=[]`, логи 404, артефактов нет. Компиляция, тесты CI и кэш не запускались; конкретная причина неназначения раннера не установлена. Нового дефекта кода не выявлено, исправление #467 по-прежнему не проверено CI. Не менять код и не запускать дублирующий CI: согласовать повтор той же #468 при отсутствии активного Watchdog. После успешного CI проверить на iPhone Gold Mind → OU → «+» → «Прикрепить файл»: текст без расширения, PDF, двоичный файл, снятие вложения и смену модели.
+
 ## 28.12.2026 · Gold Mind · [#468 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52198602896)
 
 Код `49586781634af0f2dccc4d89abf5d1c291ee86f8`. [#467](https://github.com/sviridovski/Telegram-iOS/actions/runs/52162831575/job/161314886433) остановлена до сборки IPA. В test_goldgram_ai.py:1099 поиск экрана предпросмотра требовал private после переноса экрана в общее использование. Воспроизведён IndexError, исправлен поиск, добавлены проверки единственности класса и подключения вложений OU. Локально прошли 338 проверок исходников со строки 1064 до конца скрипта без запуска Swift. Код iOS идентичен #467. Дождаться CI, проверить на iPhone меню Gold Mind → OU → «+» → «Прикрепить файл».
