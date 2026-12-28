@@ -1,8 +1,8 @@
 # START_HERE — Goldgram
 
-## 28.12.2026 · G01 принят на iPhone · [#470 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/52210437277)
+## 28.12.2026 · goldGPT G02 · [#471 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52237177002)
 
-Владелец установил #470 и сообщил о прохождении тестов. Подтверждение общее. Попытка 8, job 161502604136, 38 мин 03 с, [IPA в ZIP](https://github.com/sviridovski/Telegram-iOS/actions/runs/52210437277/artifacts/18023283602). В журнале прошли тесты G01 и пакетного поиска. Кэш Bazel восстановлен, 8228 попаданий, сохранён. Код e7661e15e25b6660868a4aedecc8cb3b5de07d51. Далее G02 — синхронизация проекта и кэш исходников по SHA.
+Код [f4c942f229e46c96f523657310566d8c1e36e328](https://github.com/sviridovski/Telegram-iOS/commit/f4c942f229e46c96f523657310566d8c1e36e328) поверх принятой #470. При анализе и правках Goldgram автоматически сверяются дерево кода и docs/ на ветке документации. Список путей и SHA сохраняется, текст выбранных файлов читается по требованию. Отдельная команда синхронизации не вызывает генерацию ИИ. Смена дерева заменяет снимок, повторное чтение сверяет Git blob SHA. Полнотекстовый поиск по всему проекту относится к G03. Сверить CI #471, проверить на iPhone «Синхронизируй проект Goldgram» дважды, затем повторное чтение исходников. G03 — глобальный поиск после приёмки.
 
 ## 1. Где работаем
 - Проект Swiftgram Gold / Goldgram, Telegram iOS 13.2.
@@ -16,12 +16,12 @@
 | --- | --- |
 | Последняя установленная | #470, G01 принят по общему отчёту владельца. В #458 экспорт ZIP и коммит с iPhone проверены. #433 originals/T9b подтверждены, без рецидива не повторять. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
-| HEAD кода | `e7661e15e25b6660868a4aedecc8cb3b5de07d51` (#470 G01) |
-| Последний CI | [#470 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/52210437277) |
+| HEAD кода | `f4c942f229e46c96f523657310566d8c1e36e328` (#471 G02) |
+| Последний CI | [#471 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52237177002) |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
 | Блокер | #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | Реализовать G02 — синхронизация проекта по SHA. |
+| Следующее действие | Сверить CI #471, проверить на iPhone «Синхронизируй проект Goldgram» дважды, затем повторное чтение исходников. G03 — глобальный поиск после приёмки. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | Цель CI | 15–20 минут с действующими проверками. История замеров в DECISIONS_LOG.md. |
 
