@@ -1064,7 +1064,7 @@ private enum GoldGPTCore {
         }
         let app = has(["goldgram","голдграм","goldgpt","голдгпт","swiftgram"]) ||
             ["gold developer","gold radar","gold mind","gold memory","gold detective","ai intelligence","ai intelligent","ai commander","sviridovski/telegram-ios"].contains { q.contains($0) }
-        let own = words.contains { ["наш","наша","наше","наши","нашем","нашей","нашу","нашего","наших","нашим"].contains($0) } && has(["проект","приложен","клиент","репозит","радар","плагин","сборк","архив","поиск","код"])
+        let own = words.contains { ["наш","наша","наше","наши","нашем","нашей","нашу","нашего","наших","нашим"].contains($0) } && has(["проект","приложен","клиент","репозит","радар","плагин","сборк","архив","поиск","код","цвет","тем","всплеск","палитр"])
         let project = app || own
         let feature = has(["плагин","радар","тумблер","переключател","плиточ","функци","интерфейс","репозит","модуль","кнопк","коммит"]) || q.contains("поиск по автор") || q.contains("поиск автор")
         let edit = has(["разработай","разработать","реализуй","реализовать","сделай","сделать","создай","создать","добавь","добавить","исправь","исправить","переделай","измени","поменяй","удали","перепиши","оптимизируй","переименуй","внедри"])
@@ -2261,6 +2261,9 @@ private final class GoldDeveloper:UITableViewController {
             if !hits.isEmpty {
                 presentSources(Array(hits.prefix(4)),terms,edit)
             } else {
+                if repo == P.home,let map = projectMap,map.tree == root {
+                    searchProject(map,terms.joined(separator:" "),terms,edit); return true
+                }
                 let fresh = indexed.filter { row in
                     guard let path = row["path"] as? String else { return false }
                     return !visited.contains(path)
@@ -2315,6 +2318,9 @@ private final class GoldDeveloper:UITableViewController {
             if !known.isEmpty {
                 presentSources(Array(known.prefix(4)),[term],edit)
             } else {
+                if tool == "search_code",repo == P.home,let map = projectMap,map.tree == root {
+                    searchProject(map,term,[term],edit); return true
+                }
                 fetchCandidates(Array(candidates.prefix(10)),0,[term],edit)
             }
         case "list_tree":
@@ -2344,6 +2350,9 @@ private final class GoldDeveloper:UITableViewController {
     private func merged(_ changes:[P.File]) -> [P.File]? {
         var all = staged
         for file in changes {
+            if repo == P.home && projectMap != nil && agentFiles.contains(where:{ $0.path == file.path }) && !(file.path.hasPrefix("docs/goldgram/") && file.path.hasSuffix(".md")) {
+                guard file.path.hasSuffix(".swift"),["submodules/","Telegram/","Swiftgram/"].contains(where:{ file.path.hasPrefix($0) }) else { return nil }
+            }
             guard all[file.path] == nil else { return nil }
             all[file.path] = file
         }
@@ -2353,6 +2362,7 @@ private final class GoldDeveloper:UITableViewController {
     private func presentSources(_ files:[P.File],_ keys:[String],_ edit:Bool) {
         let eligible = files.filter { staged[$0.path] == nil }
         guard !eligible.isEmpty else { show("Новых файлов нет. Проверьте черновики."); return }
+        if repo == P.home { rankProject(eligible,keys,edit); return }
         let samples = eligible.map { file in P.excerpt(file.text,keys,4800/eligible.count) }
         proposeTask(eligible,samples,edit)
     }
@@ -2461,50 +2471,78 @@ private final class GoldDeveloper:UITableViewController {
             }
         }
     }
+    private func searchProject(_ map:Mirror.Snapshot,_ task:String,_ raw:[String],_ edit:Bool) {
+        let keys = GoldSourceSearch.query(raw)
+        guard !keys.isEmpty else { show("Не нашёл ключевых слов для поиска по проекту."); return }
+        let id = UUID()
+        mirrorTicket = id
+        progressStep("Ищу по проекту · "+keys.prefix(6).joined(separator:", "))
+        let url = Bundle.main.url(forResource:"GoldSearch",withExtension:"ggi")
+        let visitedPaths = visited
+        let query = task.lowercased()
+        Mirror.io.async(execute:DispatchWorkItem { [weak self] in
+            let data = url.flatMap { try? Data(contentsOf:$0,options:.mappedIfSafe) }
+            let scores = data.map { GoldSourceSearch.scores($0,keys) } ?? [:]
+            let (scope,label,occupiedPaths,entries,directory) = Mirror.select(map,query,keys,scores,visitedPaths) {
+                P.safe($0) && !P.sensitive($0)
+            }
+            DispatchQueue.main.async {
+                guard let self,self.mirrorTicket == id else { return }
+                self.mirrorTicket = nil
+                guard self.active,self.root == map.tree else { return }
+                self.scopeRoot = map.complete ? scope : ""
+                self.occupied = occupiedPaths
+                self.indexed = directory
+                self.agentNote = label+". Сверяй вывод по фрагментам. Номера L обозначают начало фрагмента."
+                self.progressStep(label)
+                guard !entries.isEmpty else { self.show(label+"\nСовпадений не найдено."); return }
+                self.fetchCandidates(entries,0,keys,edit)
+            }
+        })
+    }
+
+    private func rankProject(_ files:[P.File],_ keys:[String],_ edit:Bool) {
+        let id = UUID()
+        mirrorTicket = id
+        let terms = GoldSourceSearch.query(keys)
+        progressStep("Проверяю совпадения в исходниках")
+        Mirror.io.async(execute:DispatchWorkItem { [weak self] in
+            var results:[(P.File,GoldSourceSearch.Match)] = []
+            for file in files {
+                if let hit = GoldSourceSearch.best(file.text,file.path,terms) {
+                    results.append((file,hit))
+                }
+            }
+            results.sort { $0.1.score == $1.1.score ? $0.0.path < $1.0.path : $0.1.score > $1.1.score }
+            let cutoff = (results.first?.1.score ?? 0)/2
+            let best = results.prefix(4).filter { $0.1.score >= cutoff }
+            let selected = best.map { $0.0 }
+            let samples = best.map { $0.1.sample(4800/max(1,best.count)) }
+            DispatchQueue.main.async {
+                guard let self,self.mirrorTicket == id else { return }
+                self.mirrorTicket = nil
+                guard self.active else { return }
+                guard !selected.isEmpty else {
+                    self.show(self.agentNote+"\nВ проверенных файлах совпадений нет. Запрос модели не отправлен.")
+                    return
+                }
+                self.progressStep("Отобрано файлов · "+String(selected.count))
+                self.proposeTask(selected,samples,edit)
+            }
+        })
+    }
     private func discover(_ task:String,_ edit:Bool) {
-        var keys = P.terms(task)
-        if chatTask != nil && repo == P.home && branch == P.sourceBranch {
-            let q = task.lowercased()
-            if q.contains("радар") || q.contains("gold radar") { keys.insert("static func bursts(",at:0) }
-            else if q.contains("темы") || q.contains("тему ") || q.contains("палитр") { keys.insert("enum GoldgramThemePalette",at:0) }
-        }
+        let keys = P.terms(task)
         if repo != P.home {
             searchIndex(root,"",task,keys,edit,false)
             return
         }
         let docs = branch == P.docsBranch
         if let map = projectMap,map.tree == root,map.docs == docs {
-            let words = Set(task.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
-            let module = map.entries.first { e in
-                e.type == "tree" && e.path.hasPrefix("submodules/") && e.path.split(separator:"/").count == 2 &&
-                words.contains((e.path as NSString).lastPathComponent.lowercased())
-            }?.path ?? "submodules/ChatListUI"
-            let prefix = docs ? "docs/" : module+"/"
-            let rows:[JSON] = map.entries.compactMap { e in
-                guard e.path.hasPrefix(prefix) else { return nil }
-                var row = e.row
-                row["path"] = String(e.path.dropFirst(prefix.count))
-                return row
-            }
-            guard !rows.isEmpty else { show("В карте нет нужного модуля. "+map.summary); return }
-            useIndex(["tree":rows,"truncated":!map.complete],prefix,task,keys,edit,docs)
+            searchProject(map,task,keys,edit)
             return
         }
-        let base = docs ? "docs" : "submodules"
-        request("git/trees/"+root) { data in
-            guard let entries = data["tree"] as? [JSON],let start = entries.first(where:{ $0["path"] as? String == base }),let tree = start["sha"] as? String else { self.show("Папка проекта не найдена"); return }
-            if docs { self.searchIndex(tree,"docs/",task,keys,edit,true); return }
-            self.request("git/trees/"+tree) { data in
-                let modules = data["tree"] as? [JSON] ?? []
-                let named = modules.filter { row in
-                    guard let name = row["path"] as? String,name.count > 4 else { return false }
-                    return row["type"] as? String == "tree" && task.lowercased().split(whereSeparator:{ !$0.isLetter && !$0.isNumber }).contains(Substring(name.lowercased()))
-                }
-                let fallback = modules.first { $0["path"] as? String == "ChatListUI" }
-                guard let module = named.first ?? fallback,let hash = module["sha"] as? String,let name = module["path"] as? String else { self.show("Модуль не найден."); return }
-                self.searchIndex(hash,"submodules/"+name+"/",task,keys,edit,false)
-            }
-        }
+        show("Снимок проекта недоступен или устарел. Повторите синхронизацию.")
     }
     private func searchIndex(_ tree:String,_ prefix:String,_ task:String,_ keys:[String],_ edit:Bool,_ docs:Bool) {
         request("git/trees/"+tree,query:[URLQueryItem(name:"recursive",value:"1")]) { response in
@@ -2525,14 +2563,7 @@ private final class GoldDeveloper:UITableViewController {
                 guard entry["type"] as? String == "blob",
                       let mode = entry["mode"] as? String,["100644","100755"].contains(mode),
                       let size = entry["size"] as? Int,size > 0,size <= 2000000,P.safe(path),!P.sensitive(path) else { continue }
-                if self.repo != P.home {
-                    guard P.sourceAllowed(path) else { continue }
-                } else if docs {
-                    guard path.hasPrefix("docs/goldgram/"),path.hasSuffix(".md") else { continue }
-                } else {
-                    guard (path.hasPrefix("submodules/") || path.hasPrefix("Telegram/") || path.hasPrefix("Swiftgram/")),
-                          path.hasSuffix(".swift") else { continue }
-                }
+                guard P.sourceAllowed(path) else { continue }
                 let name = (path as NSString).lastPathComponent.lowercased()
                 var score = 0
                 if task.lowercased().contains(name) { score += 1000 }
@@ -2552,6 +2583,7 @@ private final class GoldDeveloper:UITableViewController {
         let loadedBytes = agentFiles.reduce(0) { $0 + $1.text.utf8.count }
         guard i < entries.count,visited.count < journal.files,loadedBytes < 18000000 else {
             guard !agentFiles.isEmpty else { show("Не удалось прочитать исходники."); return }
+            if repo == P.home { rankProject(agentFiles.filter { staged[$0.path] == nil },keys,edit); return }
             var ranked:[(Int,P.File)] = []
             for file in agentFiles where staged[file.path] == nil {
                 let name = (file.path as NSString).lastPathComponent.lowercased()
@@ -2584,7 +2616,7 @@ private final class GoldDeveloper:UITableViewController {
             self.request("git/blobs/"+sha) { result in
             if result["sha"] as? String == sha,let value = result["content"] as? String,
                let data = Data(base64Encoded:value,options:.ignoreUnknownCharacters),
-               let text = String(data:data,encoding:.utf8),!text.contains("\0") {
+               let text = String(data:data,encoding:.utf8),!P.sensitive(text),Mirror.blobID(data) == sha,!text.contains("\0") {
                 guard data.count == size else { self.show("Размер файла изменился. Повторите задачу."); return }
                 if let disk = self.projectDisk,Mirror.allowed(path),!P.sensitive(text) {
                     Mirror.io.async { try? disk.storeBlob(data,sha:sha) }
@@ -3152,6 +3184,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
     private var project = "Личное"
     private var current: UUID?
     private var draft: String
+    private var suspendedDraft:GoldMindSuspendedDraft?
     private var source = 0
     private var period = 0
     private var status = ""
@@ -3202,6 +3235,11 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         stop()
     }
     @objc private func lockScreen() {
+        if ready && !temporary && GoldgramAuthorSearchBridge.isCurrentAccount(context) {
+            suspendedDraft = GoldMindSuspendedDraft(account:book.account,project:project,dialog:current,text:draft)
+        } else if temporary || !GoldgramAuthorSearchBridge.isCurrentAccount(context) {
+            suspendedDraft = nil
+        }
         stop()
         closePanel(); oldTurns = []; pageCursor = 0; field.text = ""; navigationItem.rightBarButtonItem?.menu = nil
         if presentedViewController is UIAlertController { dismiss(animated:false) }
@@ -3222,7 +3260,8 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         guard ticket == nil else { return }
         ready = false
         defer { render() }
-        guard GoldgramAuthorSearchBridge.isCurrentAccount(context), UIApplication.shared.isProtectedDataAvailable else { return }
+        guard GoldgramAuthorSearchBridge.isCurrentAccount(context) else { suspendedDraft = nil; draft = ""; return }
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
         if temporary {
             ready = true
             status = "Без локального сохранения · очищается при выходе или сворачивании"
@@ -3237,7 +3276,10 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             guard settings.allSatisfy({ GoldWorkspace.lengths.indices.contains($0.size) && $0.style.valid }) else { return }
             used = size(loaded,data?.count ?? 0)
             book = loaded
-            if draft.isEmpty,let pending = dialog?.pendingText { draft = pending }
+            if let value = suspendedDraft?.restore(book.account,project,current,exists:dialog != nil) {
+                draft = value
+            } else if draft.isEmpty,let pending = dialog?.pendingText { draft = pending }
+            suspendedDraft = nil
             if oldTurns.isEmpty { pageCursor = dialog?.pages?.count ?? 0 }
             if !book.projects.contains(project) { project = "Личное" }
             ready = true
@@ -3400,7 +3442,11 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
     private func routeGoldGPT() -> Bool {
         guard !temporary,!web,photo == nil,thumbnail == nil,attached == nil,pickedOU == nil,
               GoldWorkspace.command(draft) == nil,GoldWorkspace.remember(draft) == nil else { return false }
-        let intent = GoldGPTCore.intent(draft)
+        var intent = GoldGPTCore.intent(draft)
+        if intent == .chat,dialog?.projectReplies?.isEmpty == false,
+           draft.lowercased().range(of:#"^(бро[, ]+)?где (настраива|счита|реализова|объявлен|хранит|определ|вызыва)"#,options:.regularExpression) != nil {
+            intent = .read
+        }
         switch intent {
         case .chat: return false
         case .clarify:
@@ -3433,12 +3479,16 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         if let routed {
             history = (dialog?.projectReplies ?? []).filter { $0.provider == routed.adapter.label }.map { [$0.question,$0.answer] }
         } else { history = book.developerHistory?[scope] ?? [] }
+        let useful = history.filter { pair in
+            guard let question = pair.first else { return false }
+            return GoldGPTCore.intent(question) != .sync && pair.last?.contains("Исходники загружаются по мере чтения") != true
+        }
         let keys = GoldDeveloperPolicy.terms(request)
-        let relevant = history.suffix(100).filter { pair in
+        let relevant = useful.suffix(100).filter { pair in
             guard let task = pair.first else { return false }
             return GoldDeveloperPolicy.matches(task,keys) > 0
         }.last
-        let recalled = (relevant ?? history.last ?? []).joined(separator:" · ")
+        let recalled = (relevant ?? useful.last ?? []).joined(separator:" · ")
         developer.previousTask = GoldDeveloperPolicy.clip(recalled,220)
         developer.recordTask = { [weak self] question,answer in
             if let routed {
@@ -3844,6 +3894,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         present(alert,animated:true)
     }
     private func reset(_ id:UUID? = nil) {
+        suspendedDraft = nil
         fileScope = UUID()
         attached = nil; photo = nil; thumbnail = nil; workEpoch = UUID()
         current = id

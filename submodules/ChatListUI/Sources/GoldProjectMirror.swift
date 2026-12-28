@@ -32,13 +32,14 @@ final class GoldProjectMirror: @unchecked Sendable {
             let count = entries.reduce(0) { $0 + ($1.type == "blob" ? 1 : 0) }
             var lines = [String(count)+" файлов · исключено "+String(excluded)]
             if !complete { lines.append("Неполная карта. Создание файлов отключено.") }
-            if !omissions.isEmpty { lines.append("Примеры пропусков: "+omissions.prefix(4).joined(separator:", ")) }
+            if !omissions.isEmpty { lines.append("Примеры пропусков: "+Array(NSOrderedSet(array:omissions).array.compactMap { $0 as? String }.prefix(4)).joined(separator:", ")) }
             if !pins.isEmpty { lines.append("Зависимости и манифесты · "+String(pins.count)+"\n"+pins.prefix(5).joined(separator:"\n")) }
             return lines.joined(separator:"\n")
         }
         mutating func omit(_ name:String) {
             excluded += 1
-            if omissions.count < 8 { omissions.append(String(name.prefix(160))) }
+            let item = String(name.prefix(160))
+            if omissions.count < 8 && !omissions.contains(item) { omissions.append(item) }
         }
         mutating func insert(_ e:Entry, prefix:String) {
             let path = prefix+e.path

@@ -75,6 +75,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 build-system/gold-next/gold_search_index.py "$RUNNER_TEMP/GoldSearch.ggi"
+          swiftc -swift-version 5 -warnings-as-errors -O submodules/ChatListUI/Sources/GoldProjectMirror.swift submodules/ChatListUI/Sources/GoldSourceSearch.swift build-system/gold-next/test_gold_search.swift -o "$RUNNER_TEMP/gg-search"
+          "$RUNNER_TEMP/gg-search" "$RUNNER_TEMP/GoldSearch.ggi"
           # Three independent preflight lanes on the existing three-core runner.
           # Explicit waits collect all exit statuses; no failure may reach Bazel.
           (
@@ -678,6 +681,7 @@ jobs:
           PATCHED_IPA="$RUNNER_TEMP/Swiftgram-sideload.ipa"
 
           cp "$RUNNER_TEMP/Swiftgram-mx.ipa" "$PATCH_INPUT"
+          python3 build-system/gold-next/gold_search_index.py "$RUNNER_TEMP/GoldSearch.ggi" "$PATCH_INPUT"
           chmod u+w "$PATCH_INPUT"
 
           ipapatch \
@@ -694,6 +698,7 @@ jobs:
 
           APP="$(find verify-sideload/Payload -maxdepth 1 -type d -name '*.app' | head -n 1)"
           test -n "$APP"
+          cmp "$RUNNER_TEMP/GoldSearch.ggi" "$APP/GoldSearch.ggi"
 
           # ipapatch stores one runtime in the host Frameworks directory.
           # Verify each binary loads it and its LC_RPATH resolves to that file.
@@ -759,6 +764,7 @@ jobs:
           set -euo pipefail
           APP="$(find verify-sideload/Payload -maxdepth 1 -type d -name '*.app' | head -n 1)"
           test -n "$APP"
+          cmp "$RUNNER_TEMP/GoldSearch.ggi" "$APP/GoldSearch.ggi"
           python3 build-system/gold-next/verify_mx.py "$APP"
           python3 build-system/gold-next/verify_energy_writer_abi.py "$APP/Frameworks/Mx.dylib"
           cd "$RUNNER_TEMP/goldgram-native"
