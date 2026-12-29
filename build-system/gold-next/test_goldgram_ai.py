@@ -2630,7 +2630,12 @@ precondition(SearchTest.searchBatch(first + "\r\n" + first) == ["GoldDeveloper"]
 precondition(SearchTest.searchBatch(first) == nil)
 precondition(SearchTest.searchBatch(unsafe) == nil)
 precondition(SearchTest.searchBatch("plain answer") == nil)
+precondition(SearchTest.searchBatch(#"{"file":0,"find":"head"}"#) == nil)
 for bad in [first + "\n" + unsafe, first + "\n{", first + "\ntext", "[]",
+            #"{"tool":"search_code","term":"x","edits":[]}"#,
+            #"{"tool":"read_file","term":"x","find":"y","file":0}"#,
+            #"{"tool":"unknown","term":"x"}"#, #"{"tool":"search_code","term":42}"#,
+            #"{"find":"x","file":true}"#, #"{"find":"x","file":0,"edits":[]}"#,
             "[" + first + ",42]", Array(repeating:first,count:6).joined(separator:"\n"),
             first + "\n" + second.replacingOccurrences(of:"GoldgramDeveloper",with:" "),
             first + "\n" + second.replacingOccurrences(of:"GoldgramDeveloper",with:String(repeating:"я",count:101)),
@@ -2650,6 +2655,7 @@ g01_core = g01_source.split("// BEGIN GOLDGPT_CORE_G01\n",1)[1].split("// END GO
 g01_test = "import Foundation\n" + g01_core + r'''
 private let fixtures:[(String,GoldGPTCore.Intent)] = [
     ("Как устроен наш радар?",.read),
+    ("Бро, найди в Goldgram, где в меню и настройках отображается полный SHA коммита и как он сокращается.",.read),
 ("Бро, за что отвечает GGEnergyMetric в Goldgram?",.read),
 ("Бро, найди в Goldgram GGEnergyMetric и объясни, за что он отвечает.",.read),
 ("Что такое GGEnergyMetric в Goldgram?",.read),

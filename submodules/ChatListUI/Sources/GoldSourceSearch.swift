@@ -67,17 +67,40 @@ enum GoldSourceSearch {
         }
     }
 
+    static func clipped(_ text:String,_ budget:Int) -> String {
+        guard budget > 0 else { return "" }
+        if text.utf8.count <= budget { return text }
+        var end = Array(text.utf8.prefix(budget))
+        if let newline = end.lastIndex(of:10),newline > 0,
+           end[..<newline].contains(10) {
+            end.removeSubrange(newline...)
+        }
+        while !end.isEmpty && String(bytes:end,encoding:.utf8) == nil { end.removeLast() }
+        return String(decoding:end,as:UTF8.self)
+    }
+
+    struct Lookups {
+        private var seen = Set<[String]>()
+        mutating func accept(_ tool:String,_ terms:[String]) -> Bool {
+            let keys = terms.map { $0.trimmingCharacters(in:.whitespacesAndNewlines).lowercased() }
+            return seen.insert([tool] + Set(keys).sorted()).inserted
+        }
+    }
+
     struct Match {
         let score:Int
         let pieces:[String]
         let sites:[Int]
         func sample(_ budget:Int) -> String {
             var output:[String] = []
-            for part in pieces {
-                let limit = max(0,budget/max(1,pieces.count)-8)
-                var end = Array(part.utf8.prefix(limit))
-                while !end.isEmpty && String(bytes:end,encoding:.utf8) == nil { end.removeLast() }
-                output.append(String(decoding:end,as:UTF8.self))
+            var available = max(0,budget)
+            for (i,part) in pieces.enumerated() {
+                let left = pieces.count-i
+                let limit = (available-5*(left-1))/left
+                let piece = GoldSourceSearch.clipped(part,limit)
+                guard !piece.isEmpty else { break }
+                output.append(piece)
+                available -= piece.utf8.count+5
             }
             return output.joined(separator:"\n…\n")
         }
@@ -87,12 +110,17 @@ enum GoldSourceSearch {
         let terms = keys.filter { !$0.isEmpty }
         guard !terms.isEmpty else { return nil }
         let name = (path as NSString).lastPathComponent.lowercased()
+        if terms.count == 1,terms[0] == path.lowercased(),!source.isEmpty {
+            return Match(score:1000,pieces:[rangePiece(source.components(separatedBy:"\n"),0)],sites:[0])
+        }
         let named = terms.contains { name.contains($0) }
         let lines = source.components(separatedBy:"\n")
         var candidates:[(Int,Int)] = []
         var definitions:[String:Int] = [:]
         let declaration = try? NSRegularExpression(pattern:#"^\s*(?:(?:private|fileprivate|public|open|internal|final|static|override|mutating|async|indirect|class)\s+)*(?:func|enum|class|struct|protocol|actor|typealias|extension|def|function)\s+(\w+)"#)
         let call = try? NSRegularExpression(pattern:#"\b[A-Z]\w*\.(\w+)\s*\("#)
+        let wantsSHA = terms.contains("sha")
+        var copySite:Int?, preferenceSite:Int?, formatSite:Int?
         for (i,line) in lines.enumerated() {
             let slice = String(line.prefix(1200))
             let ns = slice as NSString
@@ -100,6 +128,11 @@ enum GoldSourceSearch {
             let decl = declaration?.firstMatch(in:slice,range:range)
             if let d = decl { definitions[ns.substring(with:d.range(at:1))] = i }
             let lower = slice.lowercased().replacingOccurrences(of:"ё",with:"е")
+            if wantsSHA && !lower.trimmingCharacters(in:.whitespaces).hasPrefix("//") {
+                if copySite == nil && lower.contains("sha") && lower.contains("скопир") && lower.contains("row(") { copySite = i }
+                if preferenceSite == nil && lower.contains("sha") && lower.contains("journal.") && lower.contains("uipasteboard") && lower.contains("row(") { preferenceSite = i }
+                if formatSite == nil && lower.contains("head.prefix(") && lower.contains("row(") { formatSite = i }
+            }
             let hits = terms.filter { lower.contains($0) }
             guard !hits.isEmpty else { continue }
             let trimmed = lower.trimmingCharacters(in:.whitespaces)
@@ -138,6 +171,13 @@ enum GoldSourceSearch {
             for (_,i) in candidates {
                 if sites.count == 2 { break }
                 if !sites.contains(where:{ abs($0-i) < 14 }) { sites.append(i) }
+            }
+        }
+        if wantsSHA {
+            let anchors = [copySite,preferenceSite,formatSite].compactMap { $0 }
+            if anchors.count >= 2 {
+                sites = anchors
+                score = max(score,100*anchors.count)
             }
         }
         if sites.isEmpty && named && !lines.isEmpty { sites = [0] }

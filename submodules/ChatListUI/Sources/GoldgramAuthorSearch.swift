@@ -787,7 +787,27 @@ private enum GoldDeveloperPolicy {
         typealias Object = [String:Any]
         let objects:[[String:Any]]
         if let value = try? JSONSerialization.jsonObject(with:Data(raw.utf8)) {
-            if value is Object { return nil }
+            if let row = value as? Object {
+                if let tool = row["tool"] as? String {
+                    var allowed = ["tool","term","summary"]
+                    switch tool {
+                    case "next": allowed.append("plan")
+                    case "create_file": allowed.append("content")
+                    case "search_code","read_file","list_tree": break
+                    default: return []
+                    }
+                    guard row.keys.allSatisfy({ allowed.contains($0) }),
+                          row["summary"] == nil || row["summary"] is String,
+                          let term = row["term"] as? String,term.utf8.count <= 200,
+                          !term.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,!sensitive(term) else { return [] }
+                } else if row["find"] != nil {
+                    guard Set(row.keys) == Set(["file","find"]),let find = row["find"] as? String,
+                          let index = row["file"] as? NSNumber,String(cString:index.objCType) != "c",
+                          row["file"] is Int,!find.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+                          find.count <= 160,!sensitive(find) else { return [] }
+                } else if row["tool"] != nil || row["term"] != nil || row["plan"] != nil || row["content"] != nil { return [] }
+                return nil
+            }
             guard let array = value as? [Object] else { return [] }
             objects = array
         } else {
@@ -818,6 +838,7 @@ private enum GoldDeveloperPolicy {
         for (ru,en) in [("кноп","button"),("цвет","color"),("поиск","search"),("памят","memory"),("сбор","actions"),("чат","chat"),("настрой","settings"),("архив","archive"),("монитор","watch"),("разработ","golddeveloper"),("плагин","plugin"),("коммит","publish"),("редакт","editor")] where task.lowercased().contains(ru) {
             keys.insert(en,at:0)
         }
+        if words.contains("sha") { keys.insert("sha",at:0) }
         let quoted = task.components(separatedBy:CharacterSet(charactersIn:"«»\"\u{0060}"))
         if quoted.count >= 3,!quoted[1].isEmpty { keys.insert(quoted[1],at:0) }
         return Array(keys.prefix(12))
@@ -2268,12 +2289,7 @@ private final class GoldDeveloper:UITableViewController {
             }
             guard usedCalls < requestLimit else { show("Бюджет задачи исчерпан."); return true }
             guard !indexed.isEmpty else { show("Индекс пуст. Уточните модуль в задаче."); return true }
-            let signature = terms.map { $0.lowercased() }.sorted()
-            guard signature != lastBatch else {
-                show("Модель повторила тот же поиск. Задача остановлена без дополнительного запроса.")
-                return true
-            }
-            lastBatch = signature
+            guard acceptLookup("search_code",terms) else { return true }
             progressStep("Поиск по коду · "+String(terms.count)+" вариантов")
             let hits = agentFiles.filter { file in
                 staged[file.path] == nil && terms.contains { term in
@@ -2302,7 +2318,7 @@ private final class GoldDeveloper:UITableViewController {
             }
             return true
         }
-        lastBatch = []
+
         guard let query = (try? JSONSerialization.jsonObject(with:Data(answer.utf8))) as? JSON,
               let tool = query["tool"] as? String else { return false }
         if tool == "create_file",edit {
@@ -2324,6 +2340,7 @@ private final class GoldDeveloper:UITableViewController {
         let term = (query["term"] as? String ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
         guard !term.isEmpty,term.utf8.count <= 200,!P.sensitive(term) else { show("Некорректный аргумент инструмента."); return true }
         if let summary = query["summary"] as? String,!P.sensitive(summary) { stageSummary = P.clip(summary,450) }
+        if tool != "next" && !acceptLookup(tool,[term]) { return true }
         switch tool {
         case "search_code","read_file":
             guard !indexed.isEmpty else { show("Индекс пуст. Уточните модуль в задаче."); return true }
@@ -2335,7 +2352,10 @@ private final class GoldDeveloper:UITableViewController {
             if tool == "read_file" && ranked.isEmpty { show("Файл отсутствует в текущем модуле."); return true }
             let pool = ranked.isEmpty ? indexed : ranked
             let candidates = pool.filter { !visited.contains($0["path"] as? String ?? "") }
-            let known = agentFiles.filter { $0.path.lowercased().contains(term.lowercased()) || $0.text.localizedCaseInsensitiveContains(term) }
+            let known = agentFiles.filter { file in
+                if tool == "read_file" { return file.path.lowercased().contains(term.lowercased()) }
+                return file.path.lowercased().contains(term.lowercased()) || file.text.localizedCaseInsensitiveContains(term)
+            }
             if candidates.isEmpty && known.isEmpty { show("Новых совпадений нет. Уточните имя файла или модуль."); return true }
             if !known.isEmpty {
                 presentSources(Array(known.prefix(4)),[term],edit)
@@ -2389,7 +2409,14 @@ private final class GoldDeveloper:UITableViewController {
         proposeTask(eligible,samples,edit)
     }
     private var requestLimit:Int { journal.calls }
-    private var lastBatch:[String] = []
+    private var lookups = GoldSourceSearch.Lookups()
+    private func acceptLookup(_ tool:String,_ terms:[String]) -> Bool {
+        guard lookups.accept(tool,terms) else {
+            show("Модель повторила запрос к исходникам. Остановлено без дополнительного вызова модели.")
+            return false
+        }
+        return true
+    }
     private var agentTask = ""
     private var usedCalls = 0
     private var agentFiles:[P.File] = []
@@ -2429,7 +2456,7 @@ private final class GoldDeveloper:UITableViewController {
         automatic = false
         wantsAutonomy = autonomous
         agentTask = task
-        lastBatch = []
+        lookups = GoldSourceSearch.Lookups()
         usedCalls = 0
         agentFiles = []
         agentNote = ""
@@ -2544,7 +2571,7 @@ private final class GoldDeveloper:UITableViewController {
             let best = results.prefix(4).filter { $0.1.score >= cutoff }
             let selected = best.map { $0.0 }
             let evidence = GoldSourceSearch.links(best.map { ($0.0.path,$0.0.text,$0.1) },terms)
-            let samples = best.map { $0.1.sample(4800/max(1,best.count)) }
+            let matches = best.map { $0.1 }
             DispatchQueue.main.async {
                 guard let self,self.mirrorTicket == id else { return }
                 self.mirrorTicket = nil
@@ -2559,7 +2586,7 @@ private final class GoldDeveloper:UITableViewController {
                     self.progressStep("Связи и участки Swift · "+String(evidence.count))
                     self.agentNote += "\nСвязи Swift по тексту (F = FILE, L = строка, → возможный вызов, · фрагмент).\n"+evidence.joined(separator:"\n")
                 }
-                self.proposeTask(selected,samples,edit)
+                self.proposeTask(selected,[],edit,matches:matches)
             }
         })
     }
@@ -2663,7 +2690,7 @@ private final class GoldDeveloper:UITableViewController {
             }
         }
     }
-    private func proposeTask(_ files:[P.File],_ samples:[String],_ edit:Bool) {
+    private func proposeTask(_ files:[P.File],_ samples:[String],_ edit:Bool,matches:[GoldSourceSearch.Match]? = nil) {
         var question = "Инструкции владельца: "+journal.rules+"\nПроект "+repo+"\nВетка "+branch
         question += "\n"+P.clip(handoff,files.isEmpty ? 3000 : 550)+"\nЗадача: "+agentTask
         let recent = chatTask == nil ? journal.events.suffix(2).joined(separator:"\n") : ""
@@ -2674,11 +2701,17 @@ private final class GoldDeveloper:UITableViewController {
         question += "\n"+P.clip(agentNote,1700)
         if !stageSummary.isEmpty { question += "\nЭтап: "+stageSummary }
         if !staged.isEmpty { question += "\nЧерновики: "+P.clip(staged.keys.sorted().joined(separator:", "),250) }
-        let limit = max(0,(7900-question.utf8.count)/max(1,files.count))
+        let shortHead = String(head.prefix(12))
+        let headers = files.enumerated().map { index,file in
+            "\nFILE "+String(index)+" "+file.path+" @"+shortHead+"\n"
+        }
+        var available = 7900-question.utf8.count-headers.reduce(0) { $0+$1.utf8.count }
+        guard (matches?.count ?? samples.count) == files.count else { show("Неполный набор фрагментов."); return }
         var sent:[String] = []
-        for (i,file) in files.enumerated() {
-            let header = "\nFILE "+String(i)+" "+file.path+" @"+String(head.prefix(12))+"\n"
-            let fragment = P.clip(samples[i],limit-header.utf8.count)
+        for (i,header) in headers.enumerated() {
+            let limit = max(0,available/(files.count-i))
+            let fragment = matches?[i].sample(limit) ?? GoldSourceSearch.clipped(samples[i],limit)
+            available -= fragment.utf8.count
             guard !fragment.isEmpty else { show("Не хватает контекста. Сократите запрос или инструкции."); return }
             sent.append(fragment)
             question += header+fragment
@@ -2729,12 +2762,16 @@ private final class GoldDeveloper:UITableViewController {
             if edit { self.writer = self.taskModel ?? self.manualModel }
             if self.processTool(answer,files,samples,edit) { return }
             if let query = (try? JSONSerialization.jsonObject(with:Data(answer.utf8))) as? JSON,
-               let find = query["find"] as? String,let index = query["file"] as? Int,files.indices.contains(index),
-               !find.isEmpty,find.count <= 160,self.usedCalls < self.requestLimit,
-               files[index].text.contains(find) {
+               let find = query["find"] as? String {
+                guard self.usedCalls < self.requestLimit else { self.show("Бюджет задачи исчерпан."); return }
+                guard let index = query["file"] as? Int,files.indices.contains(index),files[index].text.contains(find) else {
+                    self.show("Запрошенный фрагмент не найден в выбранном файле."); return
+                }
+                guard self.acceptLookup("find",[files[index].path,find]) else { return }
                 var more = samples
                 more[index] = P.excerpt(files[index].text,[find],5200/files.count)
-                if more != samples { self.proposeTask(files,more,edit); return }
+                guard more != samples else { self.show("Этот фрагмент уже передан модели."); return }
+                self.proposeTask(files,more,edit); return
             }
             if edit,let (summary,changed) = P.applyPlan(answer,files,samples) {
                 guard self.merged(changed) != nil else { self.show("Конфликт черновиков или превышен лимит коммита."); return }

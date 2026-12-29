@@ -58,6 +58,24 @@ struct GoldSearchTests {
         let energy = try String(contentsOfFile:core,encoding:.utf8)
         let metric = S.best(energy,core,S.query(["ggenergymetric","отвечает"]))?.sample(1800) ?? ""
         precondition(metric.contains("enum GGEnergyMetric"),metric)
+        precondition(S.best("struct Demo {}","Sources/Demo.swift",["sources/demo.swift"])?.sample(80).contains("struct Demo") == true)
+        let shaPreview = S.best(source,path,S.query(["sha","меню","настройках"]))?.sample(1200) ?? ""
+        precondition(shaPreview.contains("Скопировать SHA") && shaPreview.contains("page.head") &&
+                     shaPreview.contains("SHA документации") && shaPreview.contains("head.prefix(12)"),shaPreview)
+        let unicode = "L1\nпривет\nещё строчка"
+        precondition(S.clipped(unicode,20) == "L1\nпривет")
+        let small = S.Match(score:1,pieces:[unicode,unicode],sites:[0,1])
+        for bytes in 0...64 {
+            let text = small.sample(bytes)
+            precondition(text.utf8.count <= bytes && !text.contains("�"))
+        }
+        var seen = S.Lookups()
+        precondition(seen.accept("search_code",["a","B"]))
+        precondition(seen.accept("read_file",["a"]))
+        precondition(!seen.accept("search_code",[" b ","A"]))
+        precondition(seen.accept("search_code",["a"]))
+        precondition(!seen.accept("search_code",["A","a"]))
+        print("goldGPT G05.1 context and repeated lookups passed")
         print("goldGPT G04.1: WebP isolation and Postbox declaration passed")
         let live = S.live("HEAD abc · Gold Next CI #472 · success","# START_HERE\n## G03 · [#472 queued](url)\nПравила")
         precondition(live.contains("success") && !live.contains("queued") && live.contains("Правила"))
