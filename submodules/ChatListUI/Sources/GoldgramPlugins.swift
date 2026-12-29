@@ -2651,7 +2651,7 @@ final class GoldWorkspaceOU {
         close?(.stopped,[:])
     }
     func run(presenter:UIViewController,modelID requestedID:String,history:[[String:String]],prompt:String,question:String,
-             style:GoldgramOUResponseStyle,maximum:Bool,confirm:Bool,photo:Data? = nil,depth:GoldReasoningDepth? = nil,cacheUsage:(([String:Int])->Void)? = nil,valid:@escaping ()->Bool,
+             style:GoldgramOUResponseStyle,maximum:Bool,confirm:Bool,photo:Data? = nil,depth:GoldReasoningDepth? = nil,outputLimit:Int? = nil,trace:((String,Bool)->Void)? = nil,cacheUsage:(([String:Int])->Void)? = nil,valid:@escaping ()->Bool,
              progress:@escaping (String)->Void,complete:@escaping (String?,Bool,String)->Void) {
         guard let p = commander(),valid() else { complete(nil,false,"Включите AI Commander и проверьте разрешения."); return }
         let scope = account+"."+p.id.uuidString
@@ -2667,7 +2667,7 @@ final class GoldWorkspaceOU {
         var tuned = state
         tuned.responseStyle = style
         tuned.personalLengthOverride = maximum ? "unbounded" : nil
-        tuned.personalOutputTokens = maximum ? state.personalOutputTokens : nil
+        tuned.personalOutputTokens = outputLimit ?? (maximum ? state.personalOutputTokens : nil)
         let plan = tuned.personalPlan(for:modelID)
         guard var data = GoldgramOUProtocol.payload(model:modelID,history:state.personalContext ? history : [],question:question,
             prompt:prompt,style:style,adaptive:true,personalOutputTokens:tuned.personalOutputTokens,personalPlan:plan,
@@ -2682,6 +2682,7 @@ final class GoldWorkspaceOU {
         }
         let usage = p.grants.contains("gold.ai.usage")
         var warnings = storage.financeWarnings(projected:GoldgramOUProtocol.requestEstimate(data,model:model)?.cost,canUsage:usage,canBalance:p.grants.contains("gold.ai.balance"))
+        if let outputLimit,plan.outputTokens < outputLimit { warnings.append("Лимит снижен до \(plan.outputTokens) токенов. Проверьте возможности модели и обновите каталог OU.") }
         if photo != nil { warnings.append("Стоимость обработки изображения в предварительную оценку не входит.") }
         let check = { [weak self] () -> Bool in
             guard valid(),let now = self?.commander() else { return false }
@@ -2711,9 +2712,10 @@ final class GoldWorkspaceOU {
                 }
             }
             let large = plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit
-            let transport = GoldgramSSETransport(providerName:"OpenUncensored",largeResponse:true,extendedResponse:large,update:{ [weak self] value in
+            let transport = GoldgramSSETransport(providerName:"OpenUncensored",largeResponse:true,extendedResponse:large,displayOUTrace:trace != nil,update:{ [weak self] value in
                 guard let self,self.finish != nil else { return }
                 guard check() else { self.cancel(); complete(nil,false,"Доступ к OU изменился."); return }
+                if !value.ouTrace.isEmpty { trace?(value.ouTrace,value.traceClipped) }
                 progress(value.text)
             },result:{ [weak self] value,error in
                 guard let self,let close = self.finish else { return }
@@ -2722,11 +2724,17 @@ final class GoldWorkspaceOU {
                 self.session = nil
                 let cut = value?.reason == "length"
                 close(value?.done == true ? (cut ? .truncated : .completed) : .incomplete,value?.usage ?? [:])
-                guard check(),let value,value.done,!value.text.isEmpty else { complete(nil,false,error ?? "Поток OU прерван."); return }
+                guard check() else { complete(nil,false,"Доступ к OU изменился."); return }
+                if let value,!value.ouTrace.isEmpty { trace?(value.ouTrace,value.traceClipped) }
+                guard let value,value.done else { complete(nil,false,error ?? "OU не прислал завершение потока."); return }
+                guard !value.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+                    complete(nil,false,cut ? "OU исчерпал лимит генерации (\(plan.outputTokens) токенов) до ответа. Увеличьте лимит в «Стиль и контекст» или уменьшите глубину. Запрос мог быть оплачен." : "OU завершил генерацию без текста ответа. Запрос мог быть оплачен.")
+                    return
+                }
                 if usage { cacheUsage?(value.usage) }
                 complete(value.text,cut,"")
             })
-            var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:large ? 300 : 180)
+            var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:600)
             request.httpMethod = "POST"
             request.httpBody = body
             request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
@@ -2737,7 +2745,8 @@ final class GoldWorkspaceOU {
             cfg.httpCookieStorage = nil
             cfg.urlCache = nil
             cfg.urlCredentialStorage = nil
-            cfg.timeoutIntervalForResource = large ? 1200 : 600
+            cfg.timeoutIntervalForRequest = 600
+            cfg.timeoutIntervalForResource = 1800
             let session = URLSession(configuration:cfg,delegate:transport,delegateQueue:nil)
             self.session = session
             session.dataTask(with:request).resume()
@@ -9039,14 +9048,14 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
         core.balanceDirty = true; saveCore()
         pendingQuestion = text; partial = ""; question.text = ""; question.resignFirstResponder(); reportText = "Ожидаю поток…"
         let extended = (GoldgramOUProtocol.requestEstimate(body,model:model)?.output ?? 0) > GoldgramOUProtocol.standardPersonalOutputLimit
-        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:extended ? 300 : 180)
+        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:600)
         request.httpMethod = "POST"; request.httpBody = body
         request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
         request.setValue("application/json",forHTTPHeaderField:"Content-Type"); request.setValue("text/event-stream",forHTTPHeaderField:"Accept")
         let transport = GoldgramSSETransport(providerName:"OpenUncensored",largeResponse:true,extendedResponse:extended,update:{ [weak self] value in
             guard let self, self.token == op else { return }
             guard self.valid(), self.credential.read() == key, self.scope == scope, self.profileData == expectedProfileData, self.dialogData == expectedDialogData, let record = self.currentRecord(), record.ouProfileData == expectedProfileData, record.ouDialogData == expectedDialogData else { self.cancel(); return }
-            self.partial = value.text; self.reportText = "Генерация…"; self.render()
+            self.partial = value.text; self.reportText = value.thinking ? "Рассуждение…" : "Генерация…"; self.render()
         },result:{ [weak self] value,error in
             guard let self, self.token == op else { return }
             guard self.valid(), self.credential.read() == key, self.scope == scope, self.profileData == expectedProfileData, self.dialogData == expectedDialogData, let record = self.currentRecord(), record.ouProfileData == expectedProfileData, record.ouDialogData == expectedDialogData else { self.cancel(); return }
@@ -9064,7 +9073,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
                 let cost = GoldgramOUProtocol.listEstimate(model,usage:usage).map { String(format:"$%.6f (оценка по каталогу, без кэша)",$0) } ?? "неизвестна"
                 self.reportText = (value.reason == "length" ? "Ответ остановлен по лимиту API. Используйте «Продолжить незавершённый ответ».\n" : "")+"Токены API (возможна оценка): "+tokens+". Стоимость: "+cost+"."
             } else {
-                self.question.text = text; self.reportText = value?.reason == "length" ? "Бюджет генерации исчерпан до появления видимого ответа. Увеличьте бюджет или смените модель." : "Поток не завершён: "+(error ?? "пустой ответ")+". Повторите вручную."
+                self.question.text = text; self.reportText = value?.reason == "length" ? "Исчерпан лимит токенов генерации до ответа. Проверьте «Бюджет генерации» в настройках OU. Это ограничение длины, а не баланса." : "Поток не завершён: "+(error ?? "пустой ответ")+". Повторите вручную."
                 let received = value?.text ?? self.partial
                 if !received.isEmpty { unsavedAnswer = received }
             }
@@ -9077,7 +9086,7 @@ private final class GoldgramOUChatScreen: UIViewController, UITableViewDataSourc
             self.render()
             self.refreshAfterPayment(key:key)
         })
-        let streamingConfig = config(); streamingConfig.timeoutIntervalForRequest = extended ? 300 : 180; streamingConfig.timeoutIntervalForResource = extended ? 1200 : 600
+        let streamingConfig = config(); streamingConfig.timeoutIntervalForRequest = 600; streamingConfig.timeoutIntervalForResource = 1800
         let session = URLSession(configuration:streamingConfig,delegate:transport,delegateQueue:nil); self.session = session
         let task = session.dataTask(with:request)
         beginOUFinance(op,model:model.id,profile:scope.profile)

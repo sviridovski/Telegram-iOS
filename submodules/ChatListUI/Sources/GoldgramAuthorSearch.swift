@@ -3272,6 +3272,31 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
     private var period = 0
     private var status = ""
     private var preview = ""
+    // Only the latest OU request on this screen. Never part of Dialog or Turn.
+    private var traceSaved = false
+    private var traceOpen = false
+    private var traceText = ""
+    private var traceCut = false
+    private var traceRow:Int?
+    private weak var traceView:UITextView?
+    private func clearTrace() {
+        traceView?.text = ""
+        traceSaved = false; traceText = ""; traceCut = false; traceOpen = false; traceRow = nil
+    }
+    private func showTrace(_ text:String,_ clipped:Bool) {
+        guard !text.isEmpty else { return }
+        let first = traceText.isEmpty
+        traceText = text
+        traceCut = clipped
+        if first { status = "OU рассуждает…"; render(); return }
+        guard traceOpen,let view = traceView else { return }
+        let follows = !view.isDragging && !view.isDecelerating && view.contentOffset.y + view.bounds.height >= view.contentSize.height - 32
+        let offset = view.contentOffset
+        view.text = traceBody
+        if follows { view.scrollRangeToVisible(NSRange(location:view.textStorage.length,length:0)) }
+        else { view.contentOffset = offset }
+    }
+    private var traceBody:String { traceText + (traceCut ? "\n… Показаны первые 256 КиБ." : "") }
     private var rows: [Row] = []
     private var ready = false
     private var broker: GoldgramPluginNetwork?
@@ -3315,9 +3340,11 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
     }
     override func viewWillDisappear(_ animated:Bool) {
         super.viewWillDisappear(animated)
+        clearTrace()
         stop()
     }
     @objc private func lockScreen() {
+        clearTrace()
         if ready && !temporary && GoldgramAuthorSearchBridge.isCurrentAccount(context) {
             suspendedDraft = GoldMindSuspendedDraft(account:book.account,project:project,dialog:current,text:draft)
         } else if temporary || !GoldgramAuthorSearchBridge.isCurrentAccount(context) {
@@ -3800,6 +3827,13 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         let model = web ? GoldMindPolicy.sources[source]+" · "+GoldMindPolicy.windows[period] : (options.ou ? "OU · "+options.model : "DeepSeek · "+config.model)
         badge.setTitle((developerMode ? "GitHub · " : "")+model+" ▾",for:.normal)
         rows = []
+        traceRow = nil
+        func addTrace() {
+            guard !traceText.isEmpty,traceRow == nil else { return }
+            traceRow = rows.count
+            let title = traceOpen ? "▾ Рассуждение" : "▸ Рассуждение"
+            rows.append(Row(name:title,detail:traceOpen ? "" : "OU · только на этом экране",action:nil))
+        }
         func add(_ name:String,_ detail:String,_ action:(() -> Void)? = nil) {
             rows.append(Row(name:name,detail:detail,action:action))
         }
@@ -3849,6 +3883,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
                 showReplies(first+offset)
                 if let image = turn.thumbnail { rows.append(Row(name:"Фото",detail:"Миниатюра",action:nil,image:image)) }
                 add("user",turn.question) { [weak self] in self?.read(turn.question) }
+                if offset == visible.count-1 && traceSaved { addTrace() }
                 add("reply",turn.answer) { [weak self] in self?.read(turn.answer) }
                 if turn.truncated { add("Ответ прерван","") }
                 for link in turn.webSources ?? [] where link.valid {
@@ -3869,6 +3904,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         }
         if let file = attached { add("Убрать вложение",file) { [weak self] in self?.attached = nil; self?.report("") } }
         if waiting && !draft.isEmpty { add("user",draft) }
+        addTrace()
         if !preview.isEmpty && (!waiting || options.style.streaming) { add("live",preview) { [weak self] in self?.read(self?.preview ?? "") } }
         if !status.isEmpty { add(status,"") }
         if !waiting && !web && !temporary && options.trustMemory == true { add("Инструкции проекта без подтверждения","") }
@@ -3879,6 +3915,32 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
     func tableView(_ tableView:UITableView,numberOfRowsInSection section:Int) -> Int { rows.count }
     func tableView(_ tableView:UITableView,cellForRowAt indexPath:IndexPath) -> UITableViewCell {
         let item = rows[indexPath.row]
+        if indexPath.row == traceRow && traceOpen {
+            let cell = UITableViewCell(style:.default,reuseIdentifier:nil)
+            cell.backgroundColor = .clear
+            let header = UILabel()
+            header.text = item.name
+            header.textColor = Self.mint
+            header.font = .preferredFont(forTextStyle:.body)
+            let body = UITextView()
+            body.isEditable = false
+            body.textColor = .lightGray
+            body.backgroundColor = UIColor(white:0.09,alpha:1)
+            body.layer.cornerRadius = 12
+            body.font = .preferredFont(forTextStyle:.footnote)
+            body.text = traceBody
+            traceView = body
+            let stack = UIStackView(arrangedSubviews:[header,body])
+            stack.axis = .vertical
+            stack.spacing = 8
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            cell.contentView.addSubview(stack)
+            let guide = cell.contentView.layoutMarginsGuide
+            NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:guide.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo:guide.trailingAnchor),stack.topAnchor.constraint(equalTo:guide.topAnchor),
+                stack.bottomAnchor.constraint(equalTo:guide.bottomAnchor),body.heightAnchor.constraint(equalToConstant:240)])
+            return cell
+        }
         if ["user","reply","live"].contains(item.name) {
             return GoldWorkspaceOU.message(item.detail,user:item.name == "user",live:item.name == "live")
         }
@@ -3897,6 +3959,13 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
     }
     func tableView(_ tableView:UITableView,didSelectRowAt indexPath:IndexPath) {
         tableView.deselectRow(at:indexPath,animated:true)
+        if active,indexPath.row == traceRow,!traceText.isEmpty {
+            traceOpen.toggle()
+            rows[indexPath.row] = Row(name:traceOpen ? "▾ Рассуждение" : "▸ Рассуждение",detail:traceOpen ? "" : "OU · только на этом экране",action:nil)
+            tableView.reloadRows(at:[indexPath],with:.none)
+            if traceOpen { tableView.scrollToRow(at:indexPath,at:.middle,animated:false) }
+            return
+        }
         guard active,ticket == nil,task == nil,localJob == nil, rows.indices.contains(indexPath.row) else { return }
         rows[indexPath.row].action?()
     }
@@ -3993,7 +4062,8 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
         present(alert,animated:true)
     }
-    private func reset(_ id:UUID? = nil) {
+    private func reset(_ id:UUID? = nil,keepTrace:Bool = false) {
+        if keepTrace { traceSaved = true } else { clearTrace() }
         suspendedDraft = nil
         fileScope = UUID()
         attached = nil; photo = nil; thumbnail = nil; workEpoch = UUID()
@@ -4106,6 +4176,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         var style = Rules.Preferences()
         var mode = "fast"
         var ask = false
+        var ouLimit:Int?
         var trustMemory:Bool?
         var automatic:Bool?
         var recall:Bool?
@@ -4418,7 +4489,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         private let headings = ["Стиль ответа","Память и контекст","Генерация","Подтверждения"]
         private let labels = [["Креативность","Живость тона","Эмоциональность","Длина ответа","Эмодзи"],
                               ["Автоматический контекст","Последних пар вручную","Искать в других чатах","Локальный архив","Глубина поиска"],
-                              ["Показывать поток","Сохранять при остановке","Режим DeepSeek"],
+                              ["Показывать поток","Сохранять при остановке","Режим DeepSeek","Лимит токенов OU"],
                               ["Подтверждать отправку","Инструкции без запроса","Сбросить стиль"]]
         private var automatic:Bool { value.automatic ?? (value.style.contextPairs > 0) }
         override func viewDidLoad() {
@@ -4439,7 +4510,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         override func tableView(_ tableView:UITableView,titleForFooterInSection section:Int) -> String? {
             return ["Стиль применяется к этому и новым чатам проекта. Длина — ориентир для модели.",
                     "Авто использует текущую беседу. Для поиска в других чатах напишите «Вспомни …» или /topic и ключ. Для OU включите контекст в Центре OU.",
-                    "При остановке можно сохранить полученную часть ответа.",
+                    "OU делит лимит между рассуждением и ответом. Больший лимит может увеличить стоимость. Свыше 16 384 нужны свежие данные модели. При остановке можно сохранить полученную часть ответа.",
                     "«Инструкции без запроса» относится к PROJECT_CONTEXT.md. Личная сводка, фрагменты других чатов, фото и документы требуют подтверждения."][section]
         }
         override func tableView(_ tableView:UITableView,cellForRowAt path:IndexPath) -> UITableViewCell {
@@ -4521,6 +4592,11 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             case (2,2):
                 let modes = ["adaptive","fast","smart","max"]
                 select(modes,modes.firstIndex(of:value.mode) ?? 1) { $0.mode = modes[$1] }
+            case (2,3):
+                let limits = [0] + GoldgramOUProtocol.personalOutputLimits
+                select(limits.map { $0 == 0 ? "Авто" : String($0) },limits.firstIndex(of:value.ouLimit ?? 0) ?? 0) { option,index in
+                    option.ouLimit = index == 0 ? nil : limits[index]
+                }
             case (3,0): toggle(value.ask) { $0.ask = $1 }
             case (3,1): toggle(value.trustMemory == true) { $0.trustMemory = $1; $0.trustRecall = $1 }
             default: cell.textLabel?.textColor = GoldMindScreen.mint
@@ -4531,6 +4607,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             guard path.section == 3,path.row == 2 else { return }
             value.style = Rules.Preferences()
             value.size = 1
+            value.ouLimit = nil
             tableView.reloadData()
         }
     }
@@ -4578,7 +4655,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         item.thread.updated = Date()
         if temporary {
             book.dialogs = [item]
-            reset(item.id)
+            reset(item.id,keepTrace:true)
             report("Временный чат · только в этом окне")
             return
         }
@@ -4603,7 +4680,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         }
         preview = answer
         if save(next) {
-            reset(item.id)
+            reset(item.id,keepTrace:true)
             if refresh && ticket == nil && active && !cut { analyze(auto:true,left:1); return }
             if !web { report("Сохранено · START_HERE.md v\(folder.documents["START_HERE.md"]?.last?.version ?? 0)") }
         }
@@ -4726,6 +4803,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         }
         guard draft.utf8.count <= 8000,let key = GoldgramAIQueryLease.acquire(account) else { report("ИИ занят или вопрос длиннее 8000 байт."); return }
         ticket = key
+        clearTrace()
         preview = ""
         status = "Ожидаю ответ…"
         var pending = Dialog(id:id,project:project,thread:thread,scope:scope,options:o,lastOU:o.ou,pages:web ? nil : dialog?.pages)
@@ -4759,9 +4837,10 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         }
         let progress = { [weak self] (text:String) in
             guard let self,self.ticket == key else { return }
+            if !text.isEmpty && self.preview.isEmpty && !self.traceText.isEmpty { self.status = "OU формирует ответ…"; self.preview = text; self.render() }
             self.preview = text
             let clock = ProcessInfo.processInfo.systemUptime
-            if pref.streaming && clock-self.lastPaint > 0.16 {
+            if pref.streaming && !text.isEmpty && clock-self.lastPaint > 0.16 {
                 self.lastPaint = clock
                 self.repaint()
             }
@@ -4793,7 +4872,10 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
                 [["role":"user","content":turn.question],["role":"assistant","content":turn.answer]]
             }
             lastCache["ou"] = nil
-            ou.run(presenter:self,modelID:model,history:history,prompt:prompt,question:outgoing,style:style,maximum:o.size == 3,confirm:sensitive,photo:photo,depth:depth,cacheUsage:{ [weak self] usage in
+            ou.run(presenter:self,modelID:model,history:history,prompt:prompt,question:outgoing,style:style,maximum:o.size == 3,confirm:sensitive,photo:photo,depth:depth,outputLimit:o.ouLimit,trace:{ [weak self] text,clipped in
+                guard let self,self.ticket == key,self.active else { return }
+                self.showTrace(text,clipped)
+            },cacheUsage:{ [weak self] usage in
                 guard let self,self.ticket == key,!self.temporary else { return }
                 self.lastCache["ou"] = GoldDeveloperPolicy.cacheLabel(usage)
             },valid:valid,progress:progress) { answer,cut,error in

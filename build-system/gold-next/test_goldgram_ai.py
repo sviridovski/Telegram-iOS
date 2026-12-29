@@ -161,6 +161,24 @@ let encoded = try! JSONEncoder().encode(options)
 precondition(try! JSONDecoder().decode(GoldgramStreamOptions.self, from: encoded) == options)
 struct OldPluginRecord: Codable { var streamingOptions: GoldgramStreamOptions? }
 precondition(try! JSONDecoder().decode(OldPluginRecord.self, from: Data("{}".utf8)).streamingOptions == nil)
+// OU display must stay separate from the answer, including length-only stops.
+var ouDisplay = GoldgramSSEParser(largeResponse:true,extendedResponse:true)
+ouDisplay.displayOUTrace = true
+let traceFrames = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Этап \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"reasoning\":\"2\"}}]}\n\n"
+for byte in traceFrames.utf8 { precondition(ouDisplay.feed(Data([byte]))) }
+precondition(ouDisplay.ouTrace == "Этап 2" && ouDisplay.text.isEmpty && ouDisplay.thinking)
+var exhausted = ouDisplay
+precondition(exhausted.feed(Data("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n".utf8)))
+precondition(exhausted.done && exhausted.reason == "length" && exhausted.text.isEmpty)
+var plainOU = GoldgramSSEParser(largeResponse:true)
+precondition(plainOU.feed(Data(traceFrames.utf8)) && plainOU.ouTrace.isEmpty)
+let bigTrace = "data: {\"choices\":[{\"delta\":{\"reasoning\":\""+String(repeating:"x",count:64000)+"\"}}]}\n\n"
+for _ in 0..<5 { precondition(ouDisplay.feed(Data(bigTrace.utf8))) }
+precondition(ouDisplay.traceClipped && ouDisplay.ouTrace.utf8.count <= 256 * 1024)
+precondition(ouDisplay.feed(Data("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".utf8)))
+precondition(ouDisplay.done && ouDisplay.text == "ok" && !ouDisplay.thinking)
+let visibleJSON = try! JSONSerialization.data(withJSONObject:ouDisplay.response(partial:false))
+precondition(!String(decoding:visibleJSON,as:UTF8.self).contains("Этап") && visibleJSON.count < 1024)
 var p = GoldgramSSEParser()
 let chunks = ": keepalive\r\n\r\ndata: {\"choices\":[{\"delta\":{\"reasoning_content\":\"private\"}}]}\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"Привет 🌍\"}}]}\n\n"
 for byte in chunks.utf8 { precondition(p.feed(Data([byte]))) }

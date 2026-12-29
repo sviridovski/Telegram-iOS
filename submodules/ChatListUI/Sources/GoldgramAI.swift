@@ -2999,7 +2999,7 @@ public final class GoldgramAIButtonGroup: UIView {
 }
 
 // #274 bounded SSE parser; accumulate complete UTF-8 lines across packets.
-// Never retain or return raw reasoning text, only an activity flag.
+// Only Gold Mind explicitly opts into a transient OU display. Never serialize it.
 struct GoldgramStreamOptions: Codable, Equatable {
     var enabled = false
     var preview = true
@@ -3021,6 +3021,9 @@ struct GoldgramSSEParser {
     private var eventBytes = 0
     private var received = 0
     private(set) var text = ""
+    var displayOUTrace = false
+    private(set) var ouTrace = ""
+    private(set) var traceClipped = false
     private(set) var thinking = false
     private(set) var usage: [String: Int] = [:]
     private(set) var model: String?
@@ -3080,7 +3083,13 @@ struct GoldgramSSEParser {
                         webCitations.append(["url":url,"title":title])
                     }
                 }
-                if let reasoning = delta["reasoning_content"] as? String, !reasoning.isEmpty { thinking = true }
+                if let part = (delta["reasoning_content"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) ?? (delta["reasoning"] as? String), !part.isEmpty {
+                    thinking = true
+                    if displayOUTrace && largeResponse && !webSearch && !traceClipped {
+                        if ouTrace.utf8.count + part.utf8.count <= 256 * 1024 { ouTrace += part }
+                        else { traceClipped = true }
+                    }
+                }
                 if let content = delta["content"] as? String, !content.isEmpty {
                     guard text.utf8.count + content.utf8.count <= (extendedResponse ? 384 * 1024 : (largeResponse ? 128 * 1024 : 64 * 1024)) else { return false }
                     text += content; thinking = false
@@ -3115,8 +3124,12 @@ final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked S
     private let keepIncomplete: Bool
     private let update: (GoldgramSSEParser) -> Void
     private let result: (GoldgramSSEParser?, String?) -> Void
-    init(webSearch: Bool = false, providerName: String = "DeepSeek", largeResponse: Bool = false, extendedResponse: Bool = false, update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
-        self.providerName = providerName; self.keepIncomplete = largeResponse; self.parser = GoldgramSSEParser(webSearch:webSearch,largeResponse:largeResponse,extendedResponse:extendedResponse); self.update = update; self.result = result; super.init()
+    init(webSearch: Bool = false, providerName: String = "DeepSeek", largeResponse: Bool = false, extendedResponse: Bool = false, displayOUTrace: Bool = false, update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
+        self.providerName = providerName; self.keepIncomplete = largeResponse
+        var initial = GoldgramSSEParser(webSearch:webSearch,largeResponse:largeResponse,extendedResponse:extendedResponse)
+        initial.displayOUTrace = displayOUTrace && providerName == "OpenUncensored"
+        self.parser = initial
+        self.update = update; self.result = result; super.init()
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
