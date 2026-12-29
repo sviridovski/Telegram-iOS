@@ -1,8 +1,10 @@
 # START_HERE — Goldgram
 
-## 29.12.2026 · goldGPT G05.2 · [#476 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52554778369)
+## 29.12.2026 · goldGPT G05.2 · [#477 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52600338107)
 
-[ed4684dd60eba8d36a3c033c5b5490e2aac9dc34](https://github.com/sviridovski/Telegram-iOS/commit/ed4684dd60eba8d36a3c033c5b5490e2aac9dc34) поверх #475. В обычной беседе поиск по другим чатам и личная сводка требуют явного запроса. Для найденных внешних фрагментов и сводки включено подтверждение. Исправлены сохранение projectReplies и привязка уточнений о копировании SHA к завершённому ответу в этом диалоге у той же модели. Старые ответы не восстанавливаются автоматически. 
+[2c06f6e8f460da3294aeca3e7f0612d9202921f1](https://github.com/sviridovski/Telegram-iOS/commit/2c06f6e8f460da3294aeca3e7f0612d9202921f1) поверх [#476](https://github.com/sviridovski/Telegram-iOS/actions/runs/52554778369) (`ed4684dd60eb`). В #476 проверка test_personal_metadata.py ожидала прямое присваивание thread.turns = recent(. В #477 изменён только тест. Он проверяет выборку recentTurns и ограничение истории после последнего проектного ответа. Локально прошли блок GoldMindScreen и три проверки на намеренно испорченном коде. Полная сборка и проверка на устройстве ещё не подтверждены.
+
+G05.2 поверх #475. В обычной беседе поиск по другим чатам и личная сводка требуют явного запроса. Для найденных внешних фрагментов и сводки включено подтверждение. Исправлены сохранение projectReplies и привязка уточнений о копировании SHA к завершённому ответу в этом диалоге у той же модели. Старые ответы не восстанавливаются автоматически. 
 
 **Постоянное требование владельца.** goldGPT отвечает прямо в чате на обычные вопросы без программирования, GitHub и ручного выбора режима. По проекту сам находит источники и объясняет простыми словами. Технические подробности по запросу. Сохранять подтверждение передачи исходников и платных действий. Вопросы не разрешают правки.
 
@@ -18,8 +20,8 @@
 | --- | --- |
 | Последняя установленная | #475 G05.1 частично проверена. #472, поиск G03 и сохранение черновика подтверждены. G01–G02 приняты на #470–471. В #458 экспорт ZIP и коммит с iPhone проверены. #433 originals/T9b подтверждены, без рецидива не повторять. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
-| HEAD кода | `ed4684dd60eba8d36a3c033c5b5490e2aac9dc34` (#476 G05.2) |
-| Последний CI | [#476 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52554778369) |
+| HEAD кода | `2c06f6e8f460da3294aeca3e7f0612d9202921f1` (#477 G05.2) |
+| Последний CI | [#477 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52600338107) |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
 | Блокер | goldGPT — G05.2 до проверки на устройстве не принят. #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
