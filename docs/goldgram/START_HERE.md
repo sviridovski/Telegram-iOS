@@ -1,8 +1,8 @@
 # START_HERE — Goldgram
 
-## 29.12.2026 · goldGPT G04.1 · [#474 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/52410125199) · проверка на iPhone
+## 29.12.2026 · goldGPT G05.1 · [#475 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52482494886)
 
-028f83dd916ddfb29ee1d72fa3555f366e74d0e0 · На iPhone подтверждены обычный диалог без программирования, два уточнения и смена темы. Вопрос о GGEnergyMetric автоматически нашёл объявление и применения в Postbox. Видна подготовка запроса, итоговый ответ по проекту ещё не показан. G04 открыт.
+[6d86026dd3defc30e05e40a63c48236c00d8ff16](https://github.com/sviridovski/Telegram-iOS/commit/6d86026dd3defc30e05e40a63c48236c00d8ff16) поверх установленной #474. Для запроса о SHA подбираются меню копирования, SHA документации и сокращённый HEAD. Бюджет учитывает заголовки всех файлов и перераспределяет остаток между фрагментами. Повторные запросы чтения и поиска в задаче останавливаются с объяснением.
 
 **Постоянное требование владельца.** goldGPT отвечает прямо в чате на обычные вопросы без программирования, GitHub и ручного выбора режима. По проекту сам находит источники и объясняет простыми словами. Технические подробности по запросу. Сохранять подтверждение передачи исходников и платных действий. Вопросы не разрешают правки.
 
@@ -18,12 +18,12 @@
 | --- | --- |
 | Последняя установленная | #474 G04.1 частично проверена. #472, поиск G03 и сохранение черновика подтверждены. G01–G02 приняты на #470–471. В #458 экспорт ZIP и коммит с iPhone проверены. #433 originals/T9b подтверждены, без рецидива не повторять. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
-| HEAD кода | `028f83dd916ddfb29ee1d72fa3555f366e74d0e0` (#474 G04.1) |
-| Последний CI | [#474 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/52410125199) |
+| HEAD кода | `6d86026dd3defc30e05e40a63c48236c00d8ff16` (#475 G05.1) |
+| Последний CI | [#475 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52482494886) |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
 | Блокер | G04 — ждём ответ о метрике и уточнение в ленте. #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | Проверить ответ о GGEnergyMetric в ленте, сразу задать «А как это считается?» и сменить тему в том же чате. Остальные проверки см. CURRENT_STATUS. |
+| Следующее действие | После успешного CI проверить полный SHA в goldGPT, затем ответ о GGEnergyMetric и «А как это считается?» в ленте. Обычный диалог #474 уже проверен. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | Цель CI | 15–20 минут с действующими проверками. История замеров в DECISIONS_LOG.md. |
 
