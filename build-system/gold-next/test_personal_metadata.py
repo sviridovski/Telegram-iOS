@@ -785,9 +785,13 @@ assert 'let direct = !web && !sensitive' in mind and 'var ask = false' in mind
 for marker in ('GoldWorkspace.command(draft)', 'Data(contentsOf:url) == data', 'checkpoint(item,in:&next)', 'thread.webSearchEnabled != true', 'ou.run(presenter:self'):
     assert marker in mind, marker
 for marker in ('GoldWorkspaceOU.drawer(', 'GoldWorkspaceOU.message(', 'GoldWorkspace.limit', 'pageCursor', 'pageData(page,root:',
-               'thread.turns = recent(', 'adaptiveMind:adaptive', 'self.ou.run(presenter:self', 'options.ou ? "ou" : "ds"',
+               'let recentTurns = recent(d,automatic:adaptive,limit:pref.contextPairs)', 'adaptiveMind:adaptive', 'self.ou.run(presenter:self', 'options.ou ? "ou" : "ds"',
                'NLEmbedding.sentenceEmbedding', 'workspaceStudio(self.draft)', 'self.workEpoch == key', 'value.account == book.account'):
     assert marker in mind, marker
+# G05.2 limits ordinary history to turns after the last project reply.
+history = mind.split('let recentTurns = recent(d,automatic:adaptive,limit:pref.contextPairs)', 1)[1].split('let depth =', 1)[0]
+assert 'let boundary = d.projectReplies?.last?.position ?? 0' in history
+assert 'thread.turns = Array(recentTurns.suffix(max(0,turnCount(d)-boundary)))' in history
 for marker in ('source.archive.readPage(ref)', 'self.ou.sourceBook()?.index.revision', 'item.count', 'local.pendingText = draft',
                'd.mixed != true', 'GoldWorkspace.terms(turn.answer)', 'self.workEpoch == key', 'trustRecall', 'StylePage(style:.insetGrouped)',
                'PHPickerConfiguration()', 'photo:photo', 'mindPhoto:photo', 'existing.id', 'self.reset(d.id)'):
