@@ -1,6 +1,6 @@
 # PROJECT_CONTEXT — архитектура и инварианты Goldgram
 
-## 29.12.2026 · goldGPT G04.1 · [#474 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/52410125199)
+## 29.12.2026 · goldGPT G04.1 · #474
 
 Кандидат [028f83dd916ddfb29ee1d72fa3555f366e74d0e0](https://github.com/sviridovski/Telegram-iOS/commit/028f83dd916ddfb29ee1d72fa3555f366e74d0e0) поверх #473. Исправлен выбор поиска для «за что отвечает … в Goldgram». Короткое уточнение получает тему последнего проектного вопроса в этом чате у той же модели до следующей обычной реплики. Ограничены совпадения из чужих диалогов и libwebp.
 
