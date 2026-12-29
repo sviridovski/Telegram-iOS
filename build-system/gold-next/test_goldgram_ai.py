@@ -2695,10 +2695,37 @@ precondition(!GoldGPTCore.archiveRelevant(["отвеч","goldg","ggene"],["от�
 precondition(GoldGPTCore.archiveRelevant(["отвеч","goldg","ggene"],["ggene"],linked:false))
 precondition(GoldGPTCore.archiveRelevant([],[],linked:true))
 print("goldGPT G04.1: conversation, project follow-ups and memory passed")
+private let shaQuestion = "Бро, найди в Goldgram, где в меню и настройках отображается полный SHA коммита и как он сокращается. Без правок"
+private let copyQuestion = "А где он копируется целиком?"
+precondition(GoldGPTCore.intent(shaQuestion) == .read)
+precondition(GoldGPTCore.anchor(copyQuestion,[shaQuestion]) == shaQuestion)
+precondition(GoldGPTCore.anchor(copyQuestion,[]) == nil)
+precondition(GoldGPTCore.anchor("А как это считается?",[shaQuestion,copyQuestion,metricQuestion]) == metricQuestion)
+for input in [copyQuestion,metricQuestion,"А как это считается?","Почему небо голубое?","Что такое память?","Не показывай сводку памяти","А на закате?"] {
+    precondition(GoldGPTCore.recallMode(input,enabled:true) == .none)
+}
+precondition(GoldGPTCore.recallMode("Бро, вспомни поездку",enabled:true) == .search)
+precondition(GoldGPTCore.recallMode("/topic пример",enabled:true) == .topic)
+precondition(GoldGPTCore.recallMode("Покажи сводку памяти",enabled:true) == .overview)
+precondition(GoldGPTCore.recallMode("Покажи сводку памяти",enabled:false) == .none)
 private let qwen = GoldGPTCore.Adapter.ou("qwen/test")
 private let direct = GoldGPTCore.Adapter.deepSeek("deepseek-test")
 precondition(qwen.viaOU && qwen.id == "qwen/test" && !direct.viaOU)
 precondition(GoldGPTCore.Task(prompt:"запрос",intent:.read,adapter:qwen).route == "read")
+'''
+workspace = g01_source[g01_source.index("private enum GoldWorkspace {"):]
+g01_test += "\n" + workspace[:workspace.index("        struct Proposal:Codable")] + workspace[workspace.index("        var entries:[Fact]"):workspace.index("        var removed:")] + workspace[workspace.index("        func context(_ query:String,limit:Int)"):workspace.index("    static let limit = 256")] + workspace[workspace.index("    static func terms(_ text:String)"):workspace.index("    static func remember(_ text:String)")] + "}\n"
+g01_test += r'''
+private var memoryFixture = GoldWorkspace.Memory()
+memoryFixture.entries = [
+    .init(section:"Обо мне",subject:"Коллекция",text:"CANARY123",manual:false),
+    .init(section:"Предпочтения",subject:"Концерт",text:"CANARY456",manual:true)
+]
+precondition(memoryFixture.context(copyQuestion,limit:1250).isEmpty)
+precondition(memoryFixture.context("А как это считается?",limit:1250).isEmpty)
+precondition(memoryFixture.context("Концерт",limit:1250).contains("CANARY456"))
+precondition(!memoryFixture.context("Концерт",limit:1250).contains("CANARY123"))
+precondition(memoryFixture.context("",limit:1250).contains("CANARY123"))
 '''
 with tempfile.TemporaryDirectory() as g01_dir:
     g01_path = pathlib.Path(g01_dir) / "goldgpt.swift"
@@ -2710,6 +2737,11 @@ for guard in ["!temporary","!web","photo == nil","attached == nil","pickedOU == 
 assert "if routeGoldGPT() { return }" in g01_source
 assert "let route = chatTask?.route" in g01_source
 assert "item.projectReplies = Array(replies.suffix(100))" in g01_source
+assert "pending.projectReplies = dialog?.projectReplies" in g01_source
+assert "let shared = overview ? providerNote" in g01_source
+assert "if overview || recallMode == .search" in g01_source
+assert "if hits > 0 || global" not in g01_source
+assert "if external { sensitive = true }" in g01_source
 assert "preview.reviewOnly = true" in g01_source
 assert "if developerMode { developerSubmit(); return }" in g01_source
 print("goldGPT G01: local intent, provider routing and chat guards passed")
