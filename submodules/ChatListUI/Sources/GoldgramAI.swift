@@ -3476,6 +3476,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
     private var streamGuard: (() -> Bool)?
     private var activeOptions = GoldgramStreamOptions()
     // Native project UI only. Never include the trace in plugin events, messages or the ledger.
+    var projectReview: ((String,String,@escaping ()->Void)->Void)?
     var projectDisplay: ((String,Bool) -> Void)?
     private var projectStream: Bool { conversation && !webSearch && projectDisplay != nil }
     private var usageStart: (timestamp: Double, uptime: TimeInterval)?
@@ -3739,6 +3740,10 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
                 if self.webConsent() { send(); return }
             } else if route != .balance {
                 if self.mindPhoto == nil, GoldgramPersonalChatRules.canSkipConfirmation(conversation: self.conversation, completion: route == .completion, ordinaryConsent: self.conversation ? false : self.skipRequestConfirmation(), personalConsent: self.conversation ? self.personalConsent() : false) && !(payload.flatMap { String(data:$0,encoding:.utf8) }.map(GoldgramPersonalChatRules.Document.requiresConfirmation) ?? false) { send(); return }
+            }
+            if self.projectStream,route == .completion,let review = self.projectReview {
+                review("DeepSeek · подтвердите передачу документа",message,send)
+                return
             }
             guard presenter.presentedViewController == nil else { self.busy = false; completion(["error":"Закройте открытое окно и повторите запрос."]); return }
             let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)

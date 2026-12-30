@@ -2660,6 +2660,9 @@ let unsafe = #"{"tool":"next","term":"other"}"#
 let expected = ["GoldDeveloper","GoldgramDeveloper"]
 let pair = first + "\n" + second
 precondition((try? JSONSerialization.jsonObject(with: Data(pair.utf8))) == nil)
+precondition(SearchTest.unwrapCommand("```json\n"+first+"\n```") == first)
+precondition(SearchTest.unwrapCommand("Пояснение\n```json\n"+first+"\n```").hasPrefix("Пояснение"))
+precondition(SearchTest.unwrapCommand("```swift\nlet a = 1\n```").hasPrefix("```swift"))
 let repoPaths = (0..<43).map { String(format:"Sources/File%02d.swift",$0) }
 precondition(SearchTest.treePage(repoPaths,"*")!.contains("@40:*"))
 precondition(SearchTest.treePage(repoPaths,"@40:*")!.hasSuffix("File42.swift"))
@@ -2741,6 +2744,7 @@ print("goldGPT G04.1: conversation, project follow-ups and memory passed")
 private let shaQuestion = "Бро, найди в Goldgram, где в меню и настройках отображается полный SHA коммита и как он сокращается. Без правок"
 private let copyQuestion = "А где он копируется целиком?"
 precondition(GoldGPTCore.intent(shaQuestion) == .read)
+precondition(GoldGPTCore.intent("Бро, изучи архитектуру Gold Mind в нашем репозитории. Проследи весь путь сообщения от нажатия кнопки отправки до получения ответа OU. Найди потенциальные проблемы производительности и предложи улучшения. Пока без правок.") == .read)
 precondition(GoldGPTCore.anchor(copyQuestion,[shaQuestion]) == shaQuestion)
 precondition(GoldGPTCore.anchor(copyQuestion,[]) == nil)
 precondition(GoldGPTCore.anchor("А как это считается?",[shaQuestion,copyQuestion,metricQuestion]) == metricQuestion)
@@ -2786,6 +2790,11 @@ assert "if overview || recallMode == .search" in g01_source
 assert "if hits > 0 || global" not in g01_source
 assert "if external { sensitive = true }" in g01_source
 assert "preview.reviewOnly = true" in g01_source
+proposal = g01_source.split("private func proposeTask(",1)[1].split("private var turnError",1)[0]
+assert proposal.index("if let inlineReview") < proposal.index("let preview = GoldSourceEditor()")
+assert "streamProject(developer,inline:true)" in g01_source
+assert "if self.inlineReview == nil { close(true" in g01_source
+assert "self.clearProjectReview()" in g01_source and "reviewRange.contains(indexPath.row)" in g01_source
 assert "if developerMode { developerSubmit(); return }" in g01_source
 print("goldGPT G01: local intent, provider routing and chat guards passed")
 

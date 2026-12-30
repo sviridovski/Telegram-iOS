@@ -2651,7 +2651,7 @@ final class GoldWorkspaceOU {
         close?(.stopped,[:])
     }
     func run(presenter:UIViewController,modelID requestedID:String,history:[[String:String]],prompt:String,question:String,
-             style:GoldgramOUResponseStyle,maximum:Bool,confirm:Bool,photo:Data? = nil,depth:GoldReasoningDepth? = nil,outputLimit:Int? = nil,trace:((String,Bool)->Void)? = nil,cacheUsage:(([String:Int])->Void)? = nil,valid:@escaping ()->Bool,
+             style:GoldgramOUResponseStyle,maximum:Bool,confirm:Bool,photo:Data? = nil,depth:GoldReasoningDepth? = nil,outputLimit:Int? = nil,trace:((String,Bool)->Void)? = nil,projectReview:((String,String,@escaping ()->Void)->Void)? = nil,cacheUsage:(([String:Int])->Void)? = nil,valid:@escaping ()->Bool,
              progress:@escaping (String)->Void,complete:@escaping (String?,Bool,String)->Void) {
         guard let p = commander(),valid() else { complete(nil,false,"Включите AI Commander и проверьте разрешения."); return }
         let scope = account+"."+p.id.uuidString
@@ -2767,6 +2767,11 @@ final class GoldWorkspaceOU {
         if modelID != requestedID || photo != nil || confirm || document || !warnings.isEmpty || state.isManualPersonal(modelID) || plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit {
             let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any]
             let lines = (json?["messages"] as? [[String:String]] ?? []).compactMap { $0["content"] }
+            if let projectReview,photo == nil {
+                let notice = [modelID,"Подтвердите параметры OU · до \(plan.outputTokens) токенов"] + warnings
+                projectReview(notice.joined(separator:"\n"),lines.joined(separator:"\n\n"),launch)
+                return
+            }
             let alert = UIAlertController(title:photo == nil ? "Передать контекст в OU?" : "Передать фото и текст в OU?",message:([modelID,"Платный запрос · до \(plan.outputTokens) токенов"] + warnings + lines).joined(separator:"\n"),preferredStyle:.alert)
             alert.addAction(UIAlertAction(title:"Отмена",style:.cancel) { _ in complete(nil,false,"Отменено") })
             alert.addAction(UIAlertAction(title:"Передать",style:.default) { _ in launch() })
