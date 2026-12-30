@@ -852,14 +852,16 @@ enum GoldgramOUProtocol {
         let outputTokens: Int
         var expanded: Bool { textBytes > 28000 }
     }
-    static func contextPlan(model: Model?, fresh: Bool, requestedBytes: Int, output: Int) -> ContextPlan {
-        let window = model?.contextLength
+    static func contextPlan(model: Model?, fresh: Bool, requestedBytes: Int, output: Int, explicitMindLimit: Bool = false) -> ContextPlan {
+        let manual = explicitMindLimit && personalOutputLimits.contains(output) && output > standardPersonalOutputLimit
+        let window = manual && !fresh ? nil : model?.contextLength
         let requestedOutput = min(max(1,output),personalOutputLimits.last ?? standardPersonalOutputLimit)
-        // Larger output is opt-in and requires fresh, explicit window AND output metadata.
+        // Gold Mind confirms the exact manual budget before payment. Missing metadata is not a provider limit.
         let extendedVerified = fresh && window != nil && model?.maxOutput != nil
-        let allowedOutput = extendedVerified ? requestedOutput : min(requestedOutput,standardPersonalOutputLimit)
-        let maxOutput = model?.maxOutput ?? allowedOutput
-        let reserve = max(1,min(allowedOutput,maxOutput,window.map { max(1,$0/2) } ?? allowedOutput))
+        let allowedOutput = (manual || extendedVerified) ? requestedOutput : min(requestedOutput,standardPersonalOutputLimit)
+        let maxOutput = manual && !fresh ? allowedOutput : (model?.maxOutput ?? allowedOutput)
+        let windowCap = window.map { manual ? max(1,$0-256) : max(1,$0/2) } ?? allowedOutput
+        let reserve = max(1,min(allowedOutput,maxOutput,windowCap))
         let inputLimit = window.map { max(0,$0-reserve-256) }
         let requested = personalContextBudgets.contains(requestedBytes) ? requestedBytes : 28000
         let allowed = fresh && window != nil ? requested : min(requested,28000)
@@ -1223,8 +1225,8 @@ struct GoldgramOUCore: Codable, Equatable {
         if let catalogue, catalogue.models.contains(where:{ $0.id == id }) { return Self.fresh(catalogue.updated,now:now,seconds:3600) && (catalogueAttempt ?? 0) <= catalogue.updated }
         return Self.fresh(personalManualModels?.first(where:{ $0.model.id == id })?.checked,now:now,seconds:3600)
     }
-    func personalPlan(for id: String, now: Double = Date().timeIntervalSince1970) -> GoldgramOUProtocol.ContextPlan {
-        GoldgramOUProtocol.contextPlan(model:personalModels.first(where:{ $0.id == id }),fresh:metadataFresh(id,now:now),requestedBytes:personalContextBytes ?? 28000,output:effectivePersonalOutput)
+    func personalPlan(for id: String, explicitMindLimit: Bool = false, now: Double = Date().timeIntervalSince1970) -> GoldgramOUProtocol.ContextPlan {
+        GoldgramOUProtocol.contextPlan(model:personalModels.first(where:{ $0.id == id }),fresh:metadataFresh(id,now:now),requestedBytes:personalContextBytes ?? 28000,output:effectivePersonalOutput,explicitMindLimit:explicitMindLimit)
     }
     mutating func saveManualModel(_ model: GoldgramOUProtocol.Model, checked: Double?) -> Bool {
         guard model.valid, model.available != false, GoldgramOUProtocol.modelIDURL(model.id) != nil else { return false }

@@ -3273,6 +3273,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
     private var status = ""
     private var preview = ""
     // Only the latest OU request on this screen. Never part of Dialog or Turn.
+    private var ouUsageLabel = ""
     private var traceSaved = false
     private var traceOpen = false
     private var traceText = ""
@@ -3281,6 +3282,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
     private weak var traceView:UITextView?
     private func clearTrace() {
         traceView?.text = ""
+        ouUsageLabel = ""
         traceSaved = false; traceText = ""; traceCut = false; traceOpen = false; traceRow = nil
     }
     private func showTrace(_ text:String,_ clipped:Bool) {
@@ -3288,7 +3290,13 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         let first = traceText.isEmpty
         traceText = text
         traceCut = clipped
-        if first { status = "OU рассуждает…"; render(); return }
+        if first {
+            traceOpen = true
+            status = "OU рассуждает…"
+            render()
+            if following,let row = traceRow { tableView.scrollToRow(at:IndexPath(row:row,section:0),at:.middle,animated:false) }
+            return
+        }
         guard traceOpen,let view = traceView else { return }
         let follows = !view.isDragging && !view.isDecelerating && view.contentOffset.y + view.bounds.height >= view.contentSize.height - 32
         let offset = view.contentOffset
@@ -3907,6 +3915,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         addTrace()
         if !preview.isEmpty && (!waiting || options.style.streaming) { add("live",preview) { [weak self] in self?.read(self?.preview ?? "") } }
         if !status.isEmpty { add(status,"") }
+        if !waiting && !ouUsageLabel.isEmpty { add(ouUsageLabel,"") }
         if !waiting && !web && !temporary && options.trustMemory == true { add("Инструкции проекта без подтверждения","") }
         tableView.reloadData()
         if following && !rows.isEmpty { tableView.scrollToRow(at:IndexPath(row:rows.count-1,section:0),at:.bottom,animated:false) }
@@ -4510,7 +4519,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         override func tableView(_ tableView:UITableView,titleForFooterInSection section:Int) -> String? {
             return ["Стиль применяется к этому и новым чатам проекта. Длина — ориентир для модели.",
                     "Авто использует текущую беседу. Для поиска в других чатах напишите «Вспомни …» или /topic и ключ. Для OU включите контекст в Центре OU.",
-                    "OU делит лимит между рассуждением и ответом. Больший лимит может увеличить стоимость. Свыше 16 384 нужны свежие данные модели. При остановке можно сохранить полученную часть ответа.",
+                    "OU делит лимит между рассуждением и ответом. Больший лимит может увеличить стоимость. Свыше 16 384 потребуется подтверждение. Если каталог указывает меньший предел, отправка остановится. При остановке можно сохранить полученную часть ответа.",
                     "«Инструкции без запроса» относится к PROJECT_CONTEXT.md. Личная сводка, фрагменты других чатов, фото и документы требуют подтверждения."][section]
         }
         override func tableView(_ tableView:UITableView,cellForRowAt path:IndexPath) -> UITableViewCell {
@@ -4878,6 +4887,10 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             },cacheUsage:{ [weak self] usage in
                 guard let self,self.ticket == key,!self.temporary else { return }
                 self.lastCache["ou"] = GoldDeveloperPolicy.cacheLabel(usage)
+                if let total = usage["total_tokens"] {
+                    self.ouUsageLabel = "OU · всего \(total) токенов"
+                    if let generated = usage["completion_tokens"] { self.ouUsageLabel += " · генерация \(generated)" }
+                }
             },valid:valid,progress:progress) { answer,cut,error in
                 finish(answer,cut,error,[])
             }

@@ -2668,7 +2668,11 @@ final class GoldWorkspaceOU {
         tuned.responseStyle = style
         tuned.personalLengthOverride = maximum ? "unbounded" : nil
         tuned.personalOutputTokens = outputLimit ?? (maximum ? state.personalOutputTokens : nil)
-        let plan = tuned.personalPlan(for:modelID)
+        let plan = tuned.personalPlan(for:modelID,explicitMindLimit:outputLimit != nil)
+        if let requested = outputLimit, requested > GoldgramOUProtocol.standardPersonalOutputLimit, plan.outputTokens < requested {
+            complete(nil,false,"Выбрано \(requested). По каталогу OU доступно не более \(plan.outputTokens) до учёта запроса. Обновите каталог, уменьшите лимит или смените модель. Запрос не отправлен.")
+            return
+        }
         guard var data = GoldgramOUProtocol.payload(model:modelID,history:state.personalContext ? history : [],question:question,
             prompt:prompt,style:style,adaptive:true,personalOutputTokens:tuned.personalOutputTokens,personalPlan:plan,
             personalLengthOverride:tuned.personalLengthOverride) else { complete(nil,false,"Запрос не помещается в контекст OU."); return }
@@ -2680,9 +2684,17 @@ final class GoldWorkspaceOU {
               let body = GoldgramPersonalChatRules.withPhoto(data,photo) else {
             complete(nil,false,"Выберите модель OU с поддержкой фото."); return
         }
+        guard let outgoingJSON = (try? JSONSerialization.jsonObject(with:body)) as? [String:Any],
+              let sentLimit = outgoingJSON["max_tokens"] as? Int, sentLimit == plan.outputTokens else {
+            complete(nil,false,"Не удалось проверить лимит OU. Запрос не отправлен.")
+            return
+        }
         let usage = p.grants.contains("gold.ai.usage")
         var warnings = storage.financeWarnings(projected:GoldgramOUProtocol.requestEstimate(data,model:model)?.cost,canUsage:usage,canBalance:p.grants.contains("gold.ai.balance"))
         if let outputLimit,plan.outputTokens < outputLimit { warnings.append("Лимит снижен до \(plan.outputTokens) токенов. Проверьте возможности модели и обновите каталог OU.") }
+        if plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit && (!tuned.metadataFresh(modelID) || model.maxOutput == nil || model.contextLength == nil) {
+            warnings.append("Возможности модели не подтверждены. OU может отклонить запрос или ограничить генерацию.")
+        }
         if photo != nil { warnings.append("Стоимость обработки изображения в предварительную оценку не входит.") }
         let check = { [weak self] () -> Bool in
             guard valid(),let now = self?.commander() else { return false }
@@ -2727,11 +2739,11 @@ final class GoldWorkspaceOU {
                 guard check() else { complete(nil,false,"Доступ к OU изменился."); return }
                 if let value,!value.ouTrace.isEmpty { trace?(value.ouTrace,value.traceClipped) }
                 guard let value,value.done else { complete(nil,false,error ?? "OU не прислал завершение потока."); return }
+                if usage { cacheUsage?(value.usage) }
                 guard !value.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
-                    complete(nil,false,cut ? "OU исчерпал лимит генерации (\(plan.outputTokens) токенов) до ответа. Увеличьте лимит в «Стиль и контекст» или уменьшите глубину. Запрос мог быть оплачен." : "OU завершил генерацию без текста ответа. Запрос мог быть оплачен.")
+                    complete(nil,false,cut ? "OU завершил генерацию по лимиту до ответа. Запрошено до \(plan.outputTokens) токенов. Запрос мог быть оплачен." : "OU завершил генерацию без текста ответа. Запрос мог быть оплачен.")
                     return
                 }
-                if usage { cacheUsage?(value.usage) }
                 complete(value.text,cut,"")
             })
             var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:600)
@@ -2755,7 +2767,7 @@ final class GoldWorkspaceOU {
         if modelID != requestedID || photo != nil || confirm || document || !warnings.isEmpty || state.isManualPersonal(modelID) || plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit {
             let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any]
             let lines = (json?["messages"] as? [[String:String]] ?? []).compactMap { $0["content"] }
-            let alert = UIAlertController(title:photo == nil ? "Передать контекст в OU?" : "Передать фото и текст в OU?",message:([modelID,"Платный запрос · до \(plan.outputTokens) токенов"] + lines + warnings).joined(separator:"\n"),preferredStyle:.alert)
+            let alert = UIAlertController(title:photo == nil ? "Передать контекст в OU?" : "Передать фото и текст в OU?",message:([modelID,"Платный запрос · до \(plan.outputTokens) токенов"] + warnings + lines).joined(separator:"\n"),preferredStyle:.alert)
             alert.addAction(UIAlertAction(title:"Отмена",style:.cancel) { _ in complete(nil,false,"Отменено") })
             alert.addAction(UIAlertAction(title:"Передать",style:.default) { _ in launch() })
             presenter.present(alert,animated:true)

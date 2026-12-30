@@ -1421,6 +1421,17 @@ precondition(GoldgramOUProtocol.contextPlan(model:nil,fresh:true,requestedBytes:
 expandedModel.maxOutput = 65536; expandedModel.contextLength = 32768
 precondition(GoldgramOUProtocol.contextPlan(model:expandedModel,fresh:true,requestedBytes:28000,output:65536).outputTokens == 16384)
 precondition(GoldgramOUProtocol.contextPlan(model:large,fresh:true,requestedBytes:28000,output:65536).outputTokens == 8192)
+// Gold Mind must not apply the automatic 16K fallback to a confirmed manual limit.
+for fresh in [true,false] {
+    var incomplete = large
+    incomplete.maxOutput = fresh ? nil : 16384
+    incomplete.contextLength = fresh ? 100000 : 32768
+    let choice = GoldgramOUProtocol.contextPlan(model:incomplete,fresh:fresh,requestedBytes:28000,output:65536,explicitMindLimit:true)
+    let request = GoldgramOUProtocol.payload(model:"large",history:[],question:"Q",adaptive:true,personalOutputTokens:65536,personalPlan:choice)!
+    let decoded = try! JSONSerialization.jsonObject(with:request) as! [String:Any]
+    precondition(decoded["max_tokens"] as? Int == 65536)
+}
+precondition(GoldgramOUProtocol.contextPlan(model:large,fresh:true,requestedBytes:28000,output:65536,explicitMindLimit:true).outputTokens == 8192)
 let extendedBody = GoldgramOUProtocol.payload(model:"large",history:[],question:"Q",adaptive:true,personalOutputTokens:65536,personalPlan:extendedPlan,personalLengthOverride:"detailed")!
 precondition(GoldgramOUProtocol.requestEstimate(extendedBody,model:large)?.output == 65536)
 precondition(String(data:extendedBody,encoding:.utf8)!.contains("1000–3000"))
