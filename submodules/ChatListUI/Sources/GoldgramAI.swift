@@ -3126,10 +3126,10 @@ final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked S
     private let keepIncomplete: Bool
     private let update: (GoldgramSSEParser) -> Void
     private let result: (GoldgramSSEParser?, String?) -> Void
-    init(webSearch: Bool = false, providerName: String = "DeepSeek", largeResponse: Bool = false, extendedResponse: Bool = false, displayOUTrace: Bool = false, update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
+    init(webSearch: Bool = false, providerName: String = "DeepSeek", largeResponse: Bool = false, extendedResponse: Bool = false, displayOUTrace: Bool = false, projectTrace: Bool = false, update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
         self.providerName = providerName; self.keepIncomplete = largeResponse
         var initial = GoldgramSSEParser(webSearch:webSearch,largeResponse:largeResponse,extendedResponse:extendedResponse)
-        initial.displayOUTrace = displayOUTrace && providerName == "OpenUncensored"
+        initial.displayOUTrace = (displayOUTrace && providerName == "OpenUncensored") || (projectTrace && providerName == "DeepSeek" && !webSearch)
         self.parser = initial
         self.update = update; self.result = result; super.init()
     }
@@ -3475,6 +3475,9 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
     private var streamPanel: GoldgramStreamPanel?
     private var streamGuard: (() -> Bool)?
     private var activeOptions = GoldgramStreamOptions()
+    // Native project UI only. Never include the trace in plugin events, messages or the ledger.
+    var projectDisplay: ((String,Bool) -> Void)?
+    private var projectStream: Bool { conversation && !webSearch && projectDisplay != nil }
     private var usageStart: (timestamp: Double, uptime: TimeInterval)?
     private func beginUsage() {
         usageStart = (Date().timeIntervalSince1970, ProcessInfo.processInfo.systemUptime)
@@ -3595,10 +3598,11 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
         if options.preview || options.reasoning {
             streamPanel = GoldgramStreamPanel(host: host, options: options, stop: { [weak self] in _ = self?.stopStream() })
         }
-        let transport = GoldgramSSETransport(webSearch:webSearch, update: { [weak self] value in
+        let transport = GoldgramSSETransport(webSearch:webSearch,largeResponse:projectStream,extendedResponse:projectStream,projectTrace:projectStream, update: { [weak self] value in
             guard let self, self.streamID == id else { return }
             guard self.streamGuard?() == true else { self.finishStream(id, value: nil, error: "request_cancelled"); return }
             self.streamState = value
+            if !value.ouTrace.isEmpty { self.projectDisplay?(value.ouTrace,value.traceClipped) }
             self.streamPanel?.display(value, options: options)
             var event: [String: Any] = ["text":value.text, "thinking":options.reasoning && value.thinking, "done":false]
             if options.usage { event["usage"] = value.usage }
@@ -3606,6 +3610,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
         }, result: { [weak self] value, error in
             guard let self, self.streamID == id else { return }
             if let value, self.streamGuard?() == true {
+                if !value.ouTrace.isEmpty { self.projectDisplay?(value.ouTrace,value.traceClipped) }
                 var event: [String: Any] = ["text":value.text, "thinking":false, "done":true]
                 if options.usage { event["usage"] = value.usage }
                 progress(event)
@@ -3646,7 +3651,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
                   let model = body["model"] as? String, GoldgramNetworkPolicy.modelID(model),
                   let messages = GoldgramPersonalChatRules.cleanMessages(body["messages"], conversation: conversation, adaptiveMind:adaptiveMind),
                   let prompt = messages.first?["content"], let text = messages.last?["content"] else { completion(["error":"Некорректный запрос к DeepSeek."]); return }
-            var clean: [String: Any] = ["model":model,"messages":messages,"stream":streaming,"max_tokens":max(1,min(2048,body["max_tokens"] as? Int ?? 900))]
+            var clean: [String: Any] = ["model":model,"messages":messages,"stream":streaming,"max_tokens":projectStream ? 16384 : max(1,min(2048,body["max_tokens"] as? Int ?? 900))]
             if isWeb {
                 guard let tools = GoldgramPersonalChatRules.webTools(model:model,conversation:conversation),
                       !GoldgramPersonalChatRules.Document.requiresConfirmation(raw) else { completion(["error":"Веб-поиск доступен только на Flash без фрагментов документов."]); return }
@@ -3672,7 +3677,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
                 message = "Модель: "+model+"\n\nПромпт:\n"+prompt+"\n\nТекст:\n"+text
             }
         }
-        let ms = max(1000,min(route != .completion ? 30000 : 240000,args["timeoutMs"] as? Int ?? (route != .completion ? 15000 : 75000)))
+        let ms = projectStream && route == .completion ? 600000 : max(1000,min(route != .completion ? 30000 : 240000,args["timeoutMs"] as? Int ?? (route != .completion ? 15000 : 75000)))
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Double(ms)/1000)
         request.httpMethod = method; request.httpBody = payload
         request.setValue(streaming ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
@@ -3690,7 +3695,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
                 }
                 let cfg = URLSessionConfiguration.ephemeral
                 cfg.httpShouldSetCookies = false; cfg.httpCookieStorage = nil; cfg.urlCache = nil; cfg.urlCredentialStorage = nil
-                cfg.timeoutIntervalForRequest = Double(ms)/1000; cfg.timeoutIntervalForResource = Double(ms)/1000
+                cfg.timeoutIntervalForRequest = Double(ms)/1000; cfg.timeoutIntervalForResource = self.projectStream ? 1800 : Double(ms)/1000
                 if streaming {
                     if isWeb { progress(["text":"","webStarted":true]) }
                     self.startStream(request, config: cfg, options: options, key: key, progress: progress, completion: completion); return

@@ -172,6 +172,13 @@ precondition(exhausted.feed(Data("data: {\"choices\":[{\"delta\":{},\"finish_rea
 precondition(exhausted.done && exhausted.reason == "length" && exhausted.text.isEmpty)
 var plainOU = GoldgramSSEParser(largeResponse:true)
 precondition(plainOU.feed(Data(traceFrames.utf8)) && plainOU.ouTrace.isEmpty)
+var projectDS = GoldgramSSEParser(largeResponse:true,extendedResponse:true)
+projectDS.displayOUTrace = true
+precondition(projectDS.feed(Data(traceFrames.utf8)))
+precondition(projectDS.feed(Data("data: {\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".utf8)))
+precondition(projectDS.done && projectDS.ouTrace == "Этап 2" && projectDS.text == "answer")
+let projectJSON = try! JSONSerialization.data(withJSONObject:projectDS.response(partial:false))
+precondition(!String(decoding:projectJSON,as:UTF8.self).contains("Этап"))
 let bigTrace = "data: {\"choices\":[{\"delta\":{\"reasoning\":\""+String(repeating:"x",count:64000)+"\"}}]}\n\n"
 for _ in 0..<5 { precondition(ouDisplay.feed(Data(bigTrace.utf8))) }
 precondition(ouDisplay.traceClipped && ouDisplay.ouTrace.utf8.count <= 256 * 1024)
@@ -2653,6 +2660,13 @@ let unsafe = #"{"tool":"next","term":"other"}"#
 let expected = ["GoldDeveloper","GoldgramDeveloper"]
 let pair = first + "\n" + second
 precondition((try? JSONSerialization.jsonObject(with: Data(pair.utf8))) == nil)
+let repoPaths = (0..<43).map { String(format:"Sources/File%02d.swift",$0) }
+precondition(SearchTest.treePage(repoPaths,"*")!.contains("@40:*"))
+precondition(SearchTest.treePage(repoPaths,"@40:*")!.hasSuffix("File42.swift"))
+precondition(SearchTest.treePage(repoPaths,"@40:*")!.contains("File39") == false)
+precondition(SearchTest.treePage(repoPaths,"@-1:*") == nil)
+precondition(SearchTest.treePage(repoPaths,"@44:*") == nil)
+precondition(SearchTest.treePage(repoPaths,"file09")!.hasSuffix("File09.swift"))
 precondition(SearchTest.searchBatch(pair) == expected)
 precondition(SearchTest.searchBatch("[" + first + "," + second + "]") == expected)
 precondition(SearchTest.searchBatch(first + "\r\n" + first) == ["GoldDeveloper"])
