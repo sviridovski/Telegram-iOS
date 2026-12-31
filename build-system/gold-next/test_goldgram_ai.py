@@ -2663,6 +2663,33 @@ precondition((try? JSONSerialization.jsonObject(with: Data(pair.utf8))) == nil)
 precondition(SearchTest.unwrapCommand("```json\n"+first+"\n```") == first)
 precondition(SearchTest.unwrapCommand("Пояснение\n```json\n"+first+"\n```").hasPrefix("Пояснение"))
 precondition(SearchTest.unwrapCommand("```swift\nlet a = 1\n```").hasPrefix("```swift"))
+let dsTerms = ["GoldMindScreen","GoldgramOUProtocol","requestOU","sendMessage","goldMind"]
+func dsCall(_ word:String) -> String {
+    """
+    <｜DSML｜invoke name="search_code">
+    <｜DSML｜parameter name="term" string="true">\(word)</｜DSML｜parameter>
+    <｜DSML｜parameter name="summary" string="true">ищем экран Gold Mind</｜DSML｜parameter>
+    </｜DSML｜invoke>
+    """
+}
+let dsPacket = "<｜DSML｜calls>\n"+dsTerms.map(dsCall).joined(separator:"\n")+"\n</｜DSML｜calls>"
+let dsResult = SearchTest.projectCommand(dsPacket)!
+precondition(SearchTest.searchBatch(dsResult) == dsTerms)
+precondition(!SearchTest.canPreview(dsPacket))
+precondition(!SearchTest.canPreview("  <｜DS"))
+precondition(SearchTest.canPreview("Проверил отправку сообщения."))
+precondition(!SearchTest.projectText(dsPacket).contains("DSML"))
+precondition(SearchTest.projectCommand(first) == first)
+precondition(SearchTest.projectCommand("Обычный ответ") == "Обычный ответ")
+let spaced = dsPacket.replacingOccurrences(of:"｜DSML｜",with:" | DSML | ")
+precondition(SearchTest.searchBatch(SearchTest.projectCommand(spaced)!) == dsTerms)
+for invalid in [String(dsPacket.dropLast()),"текст"+dsPacket,dsPacket+"ответ",dsPacket+dsPacket,
+                dsPacket.replacingOccurrences(of:"search_code",with:"create_file"),
+                dsPacket.replacingOccurrences(of:"</｜DSML｜calls>",with:dsCall("six")+"</｜DSML｜calls>"),
+                dsPacket.replacingOccurrences(of:"requestOU",with:""),
+                dsPacket.replacingOccurrences(of:"requestOU",with:String(repeating:"a",count:201))] {
+    precondition(SearchTest.projectCommand(invalid) == nil)
+}
 let repoPaths = (0..<43).map { String(format:"Sources/File%02d.swift",$0) }
 precondition(SearchTest.treePage(repoPaths,"*")!.contains("@40:*"))
 precondition(SearchTest.treePage(repoPaths,"@40:*")!.hasSuffix("File42.swift"))

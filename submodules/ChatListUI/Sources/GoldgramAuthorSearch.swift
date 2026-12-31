@@ -857,6 +857,65 @@ private enum GoldDeveloperPolicy {
          Если данных достаточно, дай итог сейчас. Иначе верни только один JSON без Markdown. Для поиска используй {"tool":"search_code","term":"имя функции","summary":"уже проверенные факты"}. Можно искать до пяти имён одним массивом таких объектов. Для списка путей используй {"tool":"list_tree","term":"часть пути или *"}, для чтения {"tool":"read_file","term":"точный путь"}, для участка текущего файла {"find":"точная строка","file":0}. Индексы FILE с нуля. Других инструментов нет. Не повторяй поиск. Если не можешь продвинуться, дай частичный итог и укажи, чего не хватает.
         """
     }
+    static func hasDSML(_ text:String) -> Bool {
+        text.contains("DSML") && text.range(of:#"</?\s*[|｜]\s*DSML"#,options:.regularExpression) != nil
+    }
+    static func projectText(_ text:String) -> String {
+        hasDSML(text) ? "В этом сообщении сохранилась команда поиска. Итогового ответа нет." : text
+    }
+    static func canPreview(_ text:String) -> Bool {
+        guard let first = text.first(where:{ !$0.isWhitespace }),!"{[`<".contains(first) else { return false }
+        return !hasDSML(text) && !sensitive(text)
+    }
+    // Parse a whole envelope only. Never interpret a partial stream or mixed prose as actions.
+    static func projectCommand(_ text:String) -> String? {
+        guard hasDSML(text) else { return unwrapCommand(text) }
+        guard text.utf8.count <= 64000,!sensitive(text) else { return nil }
+        var body = text.trimmingCharacters(in:.whitespacesAndNewlines)
+        if body.hasPrefix("```") {
+            let lines = body.components(separatedBy:.newlines)
+            guard lines.count >= 3,let header = lines.first,["```","```dsml","```xml"].contains(header.lowercased()),lines.last == "```" else { return nil }
+            body = lines.dropFirst().dropLast().joined(separator:"\n")
+        }
+        let normalized = body.replacingOccurrences(of:#"(</?)\s*[|｜]\s*DSML\s*[|｜]\s*"#,with:"$1|DSML|",options:.regularExpression)
+        var rest = normalized[...]
+        func take(_ token:String) -> Bool {
+            while rest.first?.isWhitespace == true { rest.removeFirst() }
+            guard rest.hasPrefix(token) else { return false }
+            rest = rest.dropFirst(token.count)
+            return true
+        }
+        let root:String
+        if take("<|DSML|calls>") { root = "calls" }
+        else if take("<|DSML|tool_calls>") { root = "tool_calls" }
+        else { return nil }
+        var rows:[[String:String]] = []
+        while !take("</|DSML|"+root+">") {
+            guard rows.count < 5 else { return nil }
+            var row:[String:String] = [:]
+            for name in ["search_code","read_file","list_tree"] {
+                if take("<|DSML|invoke name=\""+name+"\">") { row["tool"] = name; break }
+            }
+            guard row["tool"] != nil else { return nil }
+            while !take("</|DSML|invoke>") {
+                var key = ""
+                for name in ["term","summary"] {
+                    if take("<|DSML|parameter name=\""+name+"\" string=\"true\">") { key = name; break }
+                }
+                guard !key.isEmpty,row[key] == nil,let end = rest.firstIndex(of:"<") else { return nil }
+                row[key] = String(rest[..<end])
+                rest = rest[end...]
+                guard take("</|DSML|parameter>") else { return nil }
+            }
+            guard row["term"] != nil else { return nil }
+            rows.append(row)
+        }
+        guard !rows.isEmpty,rest.allSatisfy({ $0.isWhitespace }) else { return nil }
+        let object:Any = rows.count == 1 ? (rows[0] as Any) : (rows as Any)
+        guard let bytes = try? JSONSerialization.data(withJSONObject:object),
+              let json = String(data:bytes,encoding:.utf8),searchBatch(json)?.isEmpty != true else { return nil }
+        return json
+    }
     static func unwrapCommand(_ value:String) -> String {
         let clean = value.trimmingCharacters(in:.whitespacesAndNewlines)
         let lines = clean.components(separatedBy:.newlines)
@@ -2217,8 +2276,7 @@ private final class GoldDeveloper:UITableViewController {
         let live = liveHost != nil
         let progress: (String)->Void = { [weak self] value in
             guard let self,self.active,self.lease != nil,!value.isEmpty else { return }
-            let trimmed = value.drop(while:{ $0.isWhitespace })
-            guard trimmed.first != "{",trimmed.first != "[",trimmed.first != "`",!P.sensitive(value) else { return }
+            guard P.canPreview(value) else { return }
             self.displayText?(value)
         }
         if targetChoice.ou,let depth {
@@ -2966,7 +3024,20 @@ private final class GoldDeveloper:UITableViewController {
                 self.show(self.turnError.isEmpty ? "Нет полного ответа. Проверьте ключ и модель." : self.turnError)
                 return
             }
-            let answer = self.inlineReview == nil ? rawAnswer : P.unwrapCommand(rawAnswer)
+            let answer:String
+            if !edit && (self.inlineReview != nil || P.hasDSML(rawAnswer)) {
+                guard let parsed = P.projectCommand(rawAnswer) else {
+                    self.show("Модель вернула неполную или недопустимую команду. Поиск по ней не запускался.")
+                    return
+                }
+                answer = parsed
+            } else {
+                guard !P.hasDSML(rawAnswer) else {
+                    self.show("Команда не подходит для режима правок. Изменения не применены.")
+                    return
+                }
+                answer = rawAnswer
+            }
             if let close = self.closeTurn {
                 let first = answer.drop(while:{ $0.isWhitespace }).first
                 if !edit && first != "{" && first != "[" && P.searchBatch(answer) == nil {
@@ -3904,7 +3975,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             history = (dialog?.projectReplies ?? []).filter { $0.provider == routed.adapter.label }.map { [$0.question,$0.answer] }
         } else { history = book.developerHistory?[scope] ?? [] }
         let useful = history.filter { pair in
-            guard let question = pair.first else { return false }
+            guard let question = pair.first,!GoldDeveloperPolicy.hasDSML(pair.last ?? "") else { return false }
             return GoldGPTCore.intent(question) != .sync && pair.last?.contains("Исходники загружаются по мере чтения") != true
         }
         let keys = GoldDeveloperPolicy.terms(request)
@@ -4187,7 +4258,8 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             for (index,pair) in pairs.enumerated() where pair.count == 2 {
                 add("user",pair[0]) { [weak self] in self?.read(pair[0]) }
                 if projectTrace && traceSaved && index == pairs.count-1 { addTrace() }
-                add("reply",pair[1]) { [weak self] in self?.read(pair[1]) }
+                let text = GoldDeveloperPolicy.projectText(pair[1])
+                add("reply",text) { [weak self] in self?.read(text) }
             }
         } else if let d = dialog {
             let turns = oldTurns + d.thread.turns
@@ -4203,7 +4275,8 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
                 for (idx,reply) in batch.enumerated() {
                     add("user",reply.question) { [weak self] in self?.read(reply.question) }
                     if projectTrace && traceSaved && position == count && idx == batch.count-1 { addTrace() }
-                    add("reply","goldGPT · "+reply.provider+"\n\n"+reply.answer) { [weak self] in self?.read(reply.answer) }
+                    let text = GoldDeveloperPolicy.projectText(reply.answer)
+                    add("reply","goldGPT · "+reply.provider+"\n\n"+text) { [weak self] in self?.read(text) }
                 }
             }
             for (offset,turn) in visible.enumerated() {
