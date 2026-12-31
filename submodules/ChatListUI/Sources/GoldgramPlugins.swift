@@ -2764,11 +2764,12 @@ final class GoldWorkspaceOU {
             session.dataTask(with:request).resume()
         }
         let document = GoldgramPersonalChatRules.Document.requiresConfirmation(String(decoding:data,as:UTF8.self))
-        if modelID != requestedID || photo != nil || confirm || document || !warnings.isEmpty || state.isManualPersonal(modelID) || plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit {
+        if projectReview != nil || modelID != requestedID || photo != nil || confirm || document || !warnings.isEmpty || state.isManualPersonal(modelID) || plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit {
             let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any]
             let lines = (json?["messages"] as? [[String:String]] ?? []).compactMap { $0["content"] }
             if let projectReview,photo == nil {
-                let notice = [modelID,"Подтвердите параметры OU · до \(plan.outputTokens) токенов"] + warnings
+                guard !lines.isEmpty,lines.last == question else { complete(nil,false,"Не удалось проверить данные для отправки в OU."); return }
+                let notice = [modelID,"Платный запрос OU · до \(plan.outputTokens) токенов"] + warnings
                 projectReview(notice.joined(separator:"\n"),lines.joined(separator:"\n\n"),launch)
                 return
             }

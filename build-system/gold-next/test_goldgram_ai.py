@@ -2711,6 +2711,16 @@ precondition(SearchTest.analysisTool(["tool":"next","plan":["edits":[["file":0]]
 precondition(SearchTest.analysisTool(["tool":"next","plan":NSNull()]) == nil)
 precondition(SearchTest.analysisTool(["tool":"create_file"]) == nil)
 precondition(SearchTest.analysisTool(["tool":"read_file"]) == "read_file")
+precondition(SearchTest.rejectAnalysis(nil,final:false))
+precondition(SearchTest.rejectAnalysis("[{",final:false))
+precondition(!SearchTest.rejectAnalysis(dsResult,final:false))
+precondition(SearchTest.rejectAnalysis(dsResult,final:true))
+precondition(!SearchTest.rejectAnalysis("Вывод по проекту",final:true))
+precondition(!SearchTest.finalAnalysis(call:1,limit:5,inlineOU:true))
+precondition(SearchTest.finalAnalysis(call:2,limit:5,inlineOU:true))
+precondition(SearchTest.finalAnalysis(call:1,limit:1,inlineOU:true))
+precondition(!SearchTest.finalAnalysis(call:2,limit:5,inlineOU:false))
+precondition(SearchTest.finalAnalysis(call:5,limit:5,inlineOU:false))
 precondition(!SearchTest.analysisPrompt(final:false).contains("next"))
 precondition(SearchTest.analysisPrompt(final:false).contains("search_code"))
 precondition(!SearchTest.analysisPrompt(final:true).contains("search_code"))
@@ -2832,6 +2842,9 @@ assert "if external { sensitive = true }" in g01_source
 assert "preview.reviewOnly = true" in g01_source
 proposal = g01_source.split("private func proposeTask(",1)[1].split("private var turnError",1)[0]
 assert proposal.index("if let inlineReview") < proposal.index("let preview = GoldSourceEditor()")
+assert proposal.index('if analysisProvider == "OU"') < proposal.index("inlineReview(info,payload)")
+assert "projectReview:consent" in g01_source and "reviewOU || writeMeter(quota)" in g01_source
+assert "if projectReview != nil || modelID != requestedID" in (root / "submodules/ChatListUI/Sources/GoldgramPlugins.swift").read_text()
 assert "streamProject(developer,inline:true)" in g01_source
 assert "if self.inlineReview == nil { close(true" in g01_source
 assert "self.clearProjectReview()" in g01_source and "reviewRange.contains(indexPath.row)" in g01_source
