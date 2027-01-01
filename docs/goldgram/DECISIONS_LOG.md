@@ -1,5 +1,13 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 01.01.2027 · goldGPT G06 · [#486 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/53086538787)
+
+Код c4fc21bc26128ba5d8a129eb8436cd185597bcff. Попытка 3 успешна, job 40 мин 05 с. Шаги восстановления и сохранения Bazel успешны. [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/53086538787/artifacts/18386229378). Владелец установил #486. После #485 охват вырос, но проверка G06 не пройдена.
+
+На iPhone при анализе Gold Mind через OU первая попытка дала «Команды отклонены». Точная форма команды неизвестна. В runAgent ветка rejectAnalysis предложила отдельный платный итог по прежним данным. После подтверждения получен длинный ответ с пробелами по send и парсеру, смешаны обычная и проектная ветки. В исходниках #486 обычный send L6341 ведёт в transmit, проектный вызов ou.run L2345 отдельный. GoldgramAI.swift L3149 ограничивает промежуточные обновления интервалом 0,15 с.
+
+Далее проверить на том же вопросе без правок в Gold Mind → чат проекта → OU. Нужны один подтверждённый запрос, краткий маршрут с доказательствами, отдельные ветки и отсутствие повторной оплаты по тем же данным.
+
 ## 01.01.2027 · CI #486 failure · infrastructure
 
 CI #486 attempt 1: failure, общее время 54 мин 51 с, job build 54 мин 30 с. GitHub annotation: `The hosted runner lost communication with the server.` Последний начатый шаг — Restore bounded Bazel disk cache; preliminary lifecycle и SQLite/plugin/AI contracts success, Build clean Swiftgram pending. Кэш не подтверждён, IPA/артефактов нет. API job logs: 404 BlobNotFound; точная причина потери связи не установлена. Ошибки компиляции кода G06 не наблюдалось; до неё CI не дошёл. Перезапуск того же SHA рекомендуется; новый коммит кода не нужен до конкретной ошибки. Перезапуск пока не запрошен.
