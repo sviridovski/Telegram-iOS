@@ -1,5 +1,11 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 01.01.2027 · G06.4 · диагностика повторного согласия
+
+[#489](https://github.com/sviridovski/Telegram-iOS/actions/runs/53143790733) success, попытка 9, job 39 мин 30 с, AI и шаги кэша прошли. На iPhone «запрос 2 из 5», фрагменты 4 файлов. В askModel каждый шаг проходит через inlineReview с разовым подтверждением. Нужен явный выбор всей задачи с лимитом или одного запроса.
+
+[OU Lab](https://github.com/sviridovski/Telegram-iOS/actions/runs/53177822127) gold-ou-tests 0d906e9e0dddcd56542039ec2fac2bddb84d8c0a. Один разрешённый синтетический платный вызов deepseek-v4.1-flash-1214-uncensored-thinking, HTTP 200, SSE завершён, 71 + 96 токенов. Swift #489 принял search_code и list_tree. UI не проверен. Не публиковать секреты, ответы, рассуждения или баланс.
+
 ## 01.01.2027 · Goldgram OU Lab
 
 Ветка gold-ou-tests, SHA 6688075fd5fccd1d8ad364c7f9b1a963c907d667. [OU Lab #1](https://github.com/sviridovski/Telegram-iOS/actions/runs/53145426724) success, Linux, 16:31:22–16:31:54 МСК. В окружении OU-TEST секрет OU_API_KEY доступен. Проверка авторизации /v1/credits и каталога /v1/models?available=true вернула HTTP 200, deepseek-v4.1-flash-1214-uncensored-thinking есть в списке. Генераций 0. Swift-проверки на снимке парсера #489 прошли (search_code + list_tree, Demo*, отказ для create_file, постороннего текста и команд вместо итога). При изменениях парсера обновлять снимок. Реальный поток OU и iPhone пока не проверены.
