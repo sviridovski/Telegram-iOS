@@ -2699,6 +2699,36 @@ for invalid in [String(dsPacket.dropLast()),"текст"+dsPacket,dsPacket+"от
                 dsPacket.replacingOccurrences(of:"requestOU",with:String(repeating:"a",count:201))] {
     precondition(SearchTest.projectCommand(invalid) == nil)
 }
+let browse = #"{"tool":"list_tree","term":"GoldMind*","summary":"directory"}"#
+let names = ["GoldMindScreen","completionURL","stream","GoldgramOUProtocol"]
+let calls = names.map { #"{"tool":"search_code","term":"\#($0)"}"# }
+let mixed = "["+(calls+[browse]).joined(separator:",")+"]"
+precondition(SearchTest.searchBatch(mixed) == []) // legacy search-only gate
+for packet in [mixed,(calls+[browse]).joined(separator:"\n"),"```json\n"+mixed+"\n```"] {
+    let parsed = SearchTest.projectCommand(packet)!
+    precondition(!SearchTest.rejectAnalysis(parsed,final:false))
+    precondition(SearchTest.rejectAnalysis(parsed,final:true))
+    let combo = SearchTest.combinedLookup(parsed)!
+    precondition(combo.terms == names && combo.tree == "GoldMind*" && combo.note == "directory")
+    let page = SearchTest.treePage(["Sources/GoldMindView.swift","Other.swift"],combo.tree)!
+    precondition(page.contains("GoldMindView.swift") && !page.contains("Other.swift"))
+}
+let comboXML = "<｜DSML｜calls>\n"+names.map(dsCall).joined(separator:"\n")+"\n"+dsCall("GoldMind*").replacingOccurrences(of:"search_code",with:"list_tree")+"\n</｜DSML｜calls>"
+let normalizedBatch = SearchTest.projectCommand(comboXML)!
+precondition(SearchTest.combinedLookup(normalizedBatch)?.terms == names)
+precondition(SearchTest.combinedLookup(normalizedBatch)?.tree == "GoldMind*")
+precondition(SearchTest.directReport("Ответь сразу, без правок"))
+precondition(!SearchTest.directReport("Проследи путь сообщения"))
+for bad in [mixed+" extra", String(mixed.dropLast()),"["+browse+","+browse+"]",
+            mixed.replacingOccurrences(of:"list_tree",with:"create_file"),
+            mixed.replacingOccurrences(of:"completionURL",with:""),
+            "["+(calls+[first,browse]).joined(separator:",")+"]",
+            "["+browse+","+unsafe+"]",
+            "["+browse+","+#"{"tool":"search_code","term":"x","edits":[]}"#+"]"] {
+    precondition(SearchTest.combinedLookup(bad) == nil)
+    precondition(SearchTest.rejectAnalysis(bad,final:false))
+}
+print("G06.3 mixed search and directory batch passed")
 let repoPaths = (0..<43).map { String(format:"Sources/File%02d.swift",$0) }
 let folders = ["Alpha/UI/App.swift","Alpha/UI/Loader.swift","Alpha/Root.swift","Beta/File.swift","README.md"]
 let topFolders = SearchTest.treePage(folders,"dir:/")!
