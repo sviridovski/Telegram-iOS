@@ -8,6 +8,25 @@ struct GoldSearchTests {
         let bytes = try Data(contentsOf:URL(fileURLWithPath:path))
         let source = String(decoding:bytes,as:UTF8.self)
         let data = try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1]),options:.mappedIfSafe)
+        let question = "Изучи архитектуру Gold Mind и проследи путь сообщения до ответа OU. Без правок."
+        precondition(S.messageRoute(question))
+        precondition(!S.messageRoute("Найди настройки Gold Mind"))
+        precondition(!S.messageRoute("Архитектура Gold Mind и DeepSeek"))
+        precondition(S.routeLines("private func send() {}",path).isEmpty)
+        var routeBytes = 0
+        for file in S.routeFiles {
+            let code = try String(contentsOfFile:file,encoding:.utf8)
+            let sample = S.routeLines(code,file)
+            precondition(!sample.isEmpty, "Missing source anchors in "+file)
+            let original = code.components(separatedBy:"\n")
+            for row in sample.split(separator:"\n") {
+                let parts = row.dropFirst().split(separator:" ",maxSplits:1)
+                let line = Int(parts[0])!
+                precondition(original[line-1].trimmingCharacters(in:.whitespaces).hasPrefix(String(parts[1].prefix(80))))
+            }
+            routeBytes += sample.utf8.count
+        }
+        precondition(routeBytes < 16000)
         let keys = S.query(["устроен","радар"])
         let scores = S.scores(data,keys)
         let id = GoldProjectMirror.blobID(bytes)

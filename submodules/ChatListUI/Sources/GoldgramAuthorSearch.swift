@@ -2814,12 +2814,14 @@ private final class GoldDeveloper:UITableViewController {
         let url = Bundle.main.url(forResource:"GoldSearch",withExtension:"ggi")
         let visitedPaths = visited
         let query = (task == agentTask ? (followupSubject ?? task) : task).lowercased()
+        let trace = wantsMessageRoute(edit)
         Mirror.io.async(execute:DispatchWorkItem { [weak self] in
             let data = url.flatMap { try? Data(contentsOf:$0,options:.mappedIfSafe) }
             let scores = data.map { GoldSourceSearch.scores($0,keys) } ?? [:]
             let (scope,label,occupiedPaths,entries,directory) = Mirror.select(map,query,keys,scores,visitedPaths) {
                 P.safe($0) && !P.sensitive($0)
             }
+            let targets = trace ? directory.filter { GoldSourceSearch.routeFiles.contains($0["path"] as? String ?? "") } : []
             DispatchQueue.main.async {
                 guard let self,self.mirrorTicket == id else { return }
                 self.mirrorTicket = nil
@@ -2829,6 +2831,13 @@ private final class GoldDeveloper:UITableViewController {
                 if self.indexed.isEmpty { self.indexed = directory }
                 self.agentNote = label+". Сверяй вывод по фрагментам. Номера L обозначают начало фрагмента."
                 self.progressStep(label)
+                if trace {
+                    guard targets.count == GoldSourceSearch.routeFiles.count else {
+                        self.show("В снимке не хватает файлов Gold Mind. Запрос OU не отправлен."); return
+                    }
+                    self.fetchCandidates(targets,0,keys,false)
+                    return
+                }
                 guard !entries.isEmpty else {
                     if !edit,self.inlineReview != nil,!self.agentFiles.isEmpty {
                         self.rankProject(self.agentFiles.filter { self.staged[$0.path] == nil },keys,false)
@@ -2845,6 +2854,11 @@ private final class GoldDeveloper:UITableViewController {
         })
     }
 
+    private func wantsMessageRoute(_ edit:Bool) -> Bool {
+        !edit && inlineReview != nil && branch == P.sourceBranch && usedCalls == 0
+            && analysisProvider == "OU" && repo == P.home && !GoldSourceSearch.wantsTests(agentTask.lowercased())
+            && GoldSourceSearch.messageRoute(agentTask)
+    }
     private func rankProject(_ files:[P.File],_ keys:[String],_ edit:Bool) {
         let id = UUID()
         mirrorTicket = id
@@ -2852,8 +2866,26 @@ private final class GoldDeveloper:UITableViewController {
         let request = ((followupSubject ?? agentTask)+" "+keys.joined(separator:" ")).lowercased()
         let testing = GoldSourceSearch.wantsTests(request)
         let research = !edit && inlineReview != nil
+        let trace = wantsMessageRoute(edit)
         progressStep("Проверяю совпадения в исходниках")
         Mirror.io.async(execute:DispatchWorkItem { [weak self] in
+            if trace {
+                let route = files.filter { GoldSourceSearch.routeFiles.contains($0.path) }
+                let snippets = route.map { GoldSourceSearch.routeLines($0.text,$0.path) }
+                DispatchQueue.main.async {
+                    guard let self,self.mirrorTicket == id else { return }
+                    self.mirrorTicket = nil
+                    guard self.active else { return }
+                    guard Set(route.map { $0.path }) == Set(GoldSourceSearch.routeFiles),
+                          snippets.allSatisfy({ !$0.isEmpty }) else {
+                        self.show("Не удалось собрать маршрут Gold Mind из трёх файлов. Обновите снимок проекта. Запрос OU не отправлен.")
+                        return
+                    }
+                    self.agentNote = "Выборочные строки текущей версии. L — номер строки, пропуски между строками возможны."
+                    self.proposeTask(route,snippets,false,messageRoute:true)
+                }
+                return
+            }
             var results:[(P.File,GoldSourceSearch.Match)] = []
             for file in files {
                 if !testing && GoldSourceSearch.fixture(file.path) && !request.contains((file.path as NSString).lastPathComponent.lowercased()) { continue }
@@ -2998,7 +3030,7 @@ private final class GoldDeveloper:UITableViewController {
             }
         }
     }
-    private func proposeTask(_ files:[P.File],_ samples:[String],_ edit:Bool,matches:[GoldSourceSearch.Match]? = nil) {
+    private func proposeTask(_ files:[P.File],_ samples:[String],_ edit:Bool,matches:[GoldSourceSearch.Match]? = nil,messageRoute:Bool = false) {
         var question = "Инструкции владельца: "+journal.rules+"\nПроект "+repo+"\nВетка "+branch
         question += "\n"+P.clip(handoff,files.isEmpty ? 3000 : 550)+"\nЗадача: "+agentTask
         let recent = chatTask == nil ? journal.events.suffix(2).joined(separator:"\n") : ""
@@ -3024,7 +3056,10 @@ private final class GoldDeveloper:UITableViewController {
         var sent:[String] = []
         for (i,header) in headers.enumerated() {
             let limit:Int
-            if research,let matches {
+            if messageRoute {
+                guard samples[i].utf8.count <= available else { show("Не хватает места для маршрута. Запрос OU не отправлен."); return }
+                limit = samples[i].utf8.count
+            } else if research,let matches {
                 let weight = max(1,matches[i].pieces.count)
                 let total = matches[i...].reduce(0) { $0 + max(1,$1.pieces.count) }
                 limit = max(0,available*weight/total)
@@ -3064,11 +3099,11 @@ private final class GoldDeveloper:UITableViewController {
             }
             let count = files.isEmpty ? "Контекст проекта" : "Файлов с фрагментами — "+String(files.count)
             if analysisProvider == "OU" {
-                let final = P.finalAnalysis(call:usedCalls+1,limit:requestLimit,inlineOU:true)
-                reviewStep = (final ? "Итог по собранным данным" : "Анализ с возможностью поиска")+" · "+count+" · запрос "+String(usedCalls+1)+" из "+String(requestLimit)
+                let final = messageRoute || P.finalAnalysis(call:usedCalls+1,limit:requestLimit,inlineOU:true)
+                reviewStep = messageRoute ? "Маршрут Gold Mind · один запрос · "+count : (final ? "Итог по собранным данным" : "Анализ с возможностью поиска")+" · "+count+" · запрос "+String(usedCalls+1)+" из "+String(requestLimit)
                 turnError = ""
                 // Prepare the actual OU payload. Only the single review callback can launch it.
-                runAgent(payload,files,samplesForCall,false)
+                runAgent(payload,files,samplesForCall,false,forceFinal:messageRoute)
                 return
             }
             let info = count+" · "+String(usedCalls+1)+" из "+String(requestLimit)+"\n"+taskProvider+" · до "+String(limit)+" токенов"
@@ -3131,7 +3166,10 @@ private final class GoldDeveloper:UITableViewController {
 
         Если явно попросили создать файл и указали имя, верни {"tool":"create_file","term":"полный путь от корня репозитория","content":"текст"}. Для правок верни только JSON {"summary":"краткий план и проверки","edits":[{"file":0,"before":"точная уникальная подстрока из фрагмента","after":"замена"}]}. До 8 непересекающихся замен. Если данных недостаточно, объясни словами.
         """ : P.analysisPrompt(final:final)
-        askModel(payload,prompt,"задача разработчика",choice:taskModel) { [weak self] answer in
+        let instruction = forceFinal ? prompt + """
+         Начни с короткой цепочки для вопроса по проекту. Отдельно в одной строке покажи обычный чат. Не соединяй ветки без прямого вызова. Затем до трёх конкретных наблюдений по коду и действий для проверки. Учитывай условия обновления экрана, различай частоту и длительность. Нет замеров — не объявляй причину тормозов. Не пересказывай CI и документы. Ссылайся кратко, используй имя файла без каталогов и L. До 180 слов, без вступления и повторов.
+        """ : prompt
+        askModel(payload,instruction,"задача разработчика",choice:taskModel) { [weak self] answer in
             guard let self else { return }
             guard let rawAnswer = answer,!rawAnswer.isEmpty else {
                 self.show(self.turnError.isEmpty ? "Нет полного ответа. Проверьте ключ и модель." : self.turnError)
@@ -3142,13 +3180,7 @@ private final class GoldDeveloper:UITableViewController {
                 let parsedCommand = P.projectCommand(rawAnswer)
                 if inlineOU {
                     if P.rejectAnalysis(parsedCommand,final:final) {
-                        if !final && self.usedCalls < self.requestLimit {
-                            self.reviewStep = "Команды отклонены. Можно запросить итог по тем же данным · отдельный платный запрос"
-                            self.turnError = ""
-                            self.runAgent(payload,files,samples,false,forceFinal:true)
-                        } else {
-                            self.show("OU снова запросил инструменты вместо итога. Команды не выполнены. Повторной отправки нет.")
-                        }
+                        self.show("OU прислал команду вместо ответа. Команда не выполнена. Второй запрос не отправлен.")
                         return
                     }
                 }

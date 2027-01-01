@@ -79,6 +79,63 @@ enum GoldSourceSearch {
         return String(decoding:end,as:UTF8.self)
     }
 
+    // Collect sparse, numbered source lines from the reviewed revision only.
+    static func messageRoute(_ question:String) -> Bool {
+        let q = question.lowercased()
+        let words = q.split { !$0.isLetter && !$0.isNumber }
+        return (q.contains("gold mind") || q.contains("goldmind")) && words.contains("ou")
+            && ["путь","цепоч","маршрут","архитектур","отправ","поток","trace","flow","pipeline"].contains { q.contains($0) }
+    }
+    static let routeFiles = ["GoldgramAuthorSearch.swift","GoldgramPlugins.swift","GoldgramAI.swift"].map { "submodules/ChatListUI/Sources/"+$0 }
+    static func routeLines(_ source:String,_ path:String) -> String {
+        guard let index = routeFiles.firstIndex(of:path) else { return "" }
+        let anchors:[String]
+        switch index {
+        case 0:
+            anchors = ["go.addTarget(self,action:#selector(submit)", "@objc private func submit()", "if routeGoldGPT()", "send()",
+                "private func routeGoldGPT(", "var intent = GoldGPTCore.intent", "case .chat: return false", "default: startGoldGPT(intent)",
+                "private func startGoldGPT(", "developerSubmit(GoldGPTCore.Task", "private func developerSubmit(", "if route == \"read\" || route == \"resume\"",
+                "streamProject(developer,inline:true)", "func beginAnalysis(", "runTask(question)", "private func runTask(", "switchGold(target) { self.syncProject",
+                "private func syncProject(", "self.startContext(route", "private func startContext(", "else { self.discover(self.agentTask",
+                "private func discover(", "searchProject(map,task,keys", "private func searchProject(", "self.fetchCandidates(targets", "private func fetchCandidates(",
+                "if repo == P.home { rankProject(agentFiles", "private func rankProject(", "self.proposeTask(route,", "self.proposeTask(selected", "private func proposeTask(", "runAgent(payload,files,samplesForCall",
+                "private func runAgent(", "askModel(payload,instruction", "private func askModel(", "self.displayText?(value)", "review(step+", "launch()", "ou.run(presenter:self.liveHost",
+                "finish(cut ?", "self.recordTask?(self.agentTask,answer)", "close(false,\"\")", "developer.recordTask =", "self?.pendingGoldGPT = (",
+                "developer.closeTurn =", "self.acceptProjectReply()", "private func acceptProjectReply(", "item.projectReplies =", "if save(next) { reset(item.id,keepTrace:",
+                "developer.displayText =", "self.preview = text", "self.repaint()", "private func repaint()", "guard let i = rows.lastIndex", "rows[i] = Row(name:\"live\"", "tableView.reloadRows(at:[IndexPath(row:i",
+                "private func send()", "transmit(\"\"", "private func transmit(", "ou.run(presenter:self,modelID:model,history:history"]
+        case 1:
+            anchors = ["final class GoldWorkspaceOU", "func run(presenter:UIViewController,modelID requestedID", "let url = URL(string:GoldgramOUProtocol.completionURL)",
+                "let transport = GoldgramSSETransport(providerName:\"OpenUncensored\"", "progress(value.text)", "},result:{ [weak self] value,error", "let cut = value?.reason", "guard let value,value.done", "complete(value.text,cut",
+                "request.httpBody = body", "request.setValue(\"text/event-stream\"", "let session = URLSession(configuration:cfg,delegate:transport", "session.dataTask(with:request).resume()", "if let projectReview,photo == nil", "projectReview(notice.joined"]
+        default:
+            anchors = ["struct GoldgramSSEParser", "mutating func feed(_ data:", "private mutating func consume(", "if value == \"[DONE]\"", "if let delta = choice", "if let content = delta", "text += content", "final class GoldgramSSETransport", "private var parser: GoldgramSSEParser", "guard parser.feed(data)", "if parser.done { finish(parser", "if Date().timeIntervalSince(lastUpdate)", "DispatchQueue.main.async { [update]", "DispatchQueue.main.async { [result] in result(value, error)"]
+        }
+        var pending = Dictionary(grouping:anchors,by:{ String($0.prefix(4)) })
+        var rows:[String] = []
+        let lines = source.components(separatedBy:"\n")
+        let scope = ["private final class GoldMindScreen","final class GoldWorkspaceOU","struct GoldgramSSEParser"][index]
+        let boundary = lines.firstIndex { $0.contains(scope) } ?? lines.count
+        for (i,line) in lines.enumerated() {
+            if index != 0 && i < boundary { continue }
+            let trimmed = line.drop(while:{ $0.isWhitespace })
+            let key = String(trimmed.prefix(4))
+            guard let group = pending[key],let anchor = group.first(where:{ trimmed.hasPrefix($0) }) else { continue }
+            if index == 0 && i < boundary && ["send()", "private func send()", "self.repaint()", "self.preview = text", "private func repaint()", "tableView.reloadRows(at:[IndexPath(row:i"].contains(anchor) { continue }
+            pending[key] = group.filter { $0 != anchor }
+            let value = String(trimmed)
+            rows.append("L"+String(i+1)+" "+clipped(value,550)+(value.utf8.count > 550 ? "…" : ""))
+            if rows.count == anchors.count { break }
+        }
+        let required = [["go.addTarget", "if routeGoldGPT", "streamProject(developer", "ou.run(presenter:self.liveHost", "self.recordTask?", "self.acceptProjectReply", "private func send()", "ou.run(presenter:self,modelID:model,history:history"],
+                        ["let transport =", "session.dataTask", "complete(value.text"],
+                        ["guard parser.feed", "if Date().timeIntervalSince", "text += content"]][index]
+        let missing = pending.values.flatMap { $0 }
+        guard !missing.contains(where:{ item in required.contains(where:{ item.hasPrefix($0) }) }),
+              rows.count * 5 >= anchors.count * 4 else { return "" }
+        return rows.joined(separator:"\n")
+    }
+
     struct Lookups {
         private var seen = Set<[String]>()
         mutating func accept(_ tool:String,_ terms:[String]) -> Bool {
