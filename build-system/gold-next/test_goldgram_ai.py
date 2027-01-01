@@ -2662,7 +2662,9 @@ gd_parser = gd_source[gd_source.index("    static func searchBatch("):gd_source.
 gd_sensitive = gd_source[gd_source.index("    static func sensitive(_ value:String)"):gd_source.index("    static func tree(_ files:[File])")]
 assert "if let terms = P.searchBatch(answer)" in gd_source
 assert "presentSources(Array(hits.prefix(4)),terms,edit)" in gd_source
-gd_fixture = "import Foundation\nenum SearchTest {\n" + gd_sensitive + gd_parser + "}\n" + r'''
+gd_read_support = gd_source[gd_source.index("    struct File {"):gd_source.index("    static func tokenPart(")] + gd_source[gd_source.index("    static func safe(_ path:String)"):gd_source.index("    static func sensitive(_ value:String)")]
+gd_clip = gd_source[gd_source.index("    static func clip(_ value:String,_ bytes:Int)"):gd_source.index("\n    static func ",gd_source.index("    static func clip(_ value:String,_ bytes:Int)"))]
+gd_fixture = "import Foundation\nenum SearchTest {\n" + '    static let home = "sviridovski/Telegram-iOS"\n' + gd_read_support + gd_sensitive + gd_parser + gd_clip + "}\n" + r'''
 let first = #"{"tool":"search_code","term":"GoldDeveloper","summary":"Ищу раздел Gold Developer и его настройки"}"#
 let second = #"{"tool":"search_code","term":"GoldgramDeveloper","summary":"Ищу раздел Gold Developer и его настройки"}"#
 let unsafe = #"{"tool":"next","term":"other"}"#
@@ -2754,6 +2756,37 @@ precondition(!SearchTest.canFinishAfterDSML(brokenDSML+" sk-"+String(repeating:"
 precondition(!SearchTest.canFinishAfterDSML("plain",final:false,used:1,limit:5,evidence:true))
 precondition(SearchTest.analysisPrompt(final:false).utf8.count <= 3200)
 print("G06.5 DSML final-only checks passed")
+
+let five = ["func send","func submit","GoldMindPolicy","completionURL","GoldMindClient"]
+let canonical = five.map { #"{"tool":"search_code","term":"\#($0)","summary":null}"# }
+let aliases = five.map { #"{"name":"search_code","arguments":{"query":"\#($0)"}}"# }
+let canonicalArray = "["+canonical.joined(separator:",")+"]"
+let aliasArray = "["+aliases.joined(separator:",")+"]"
+let wrapper = "{\"commands\":"+aliasArray+"}"
+let fenced = "\u{0060}\u{0060}\u{0060}json\n"+aliasArray+"\n\u{0060}\u{0060}\u{0060}"
+let packets:[String] = [canonicalArray,canonical.joined(separator:"\n"),wrapper,fenced]
+for packet in packets {
+    precondition(SearchTest.researchReads(packet) == five.map{ .search($0) })
+}
+let varied = #"[{"tool":"search_code","terms":["fetch","store"]},{"tool":"list_tree","filter":"Sources"},{"function":{"name":"read_file","arguments":"{\"path\":\"Sources/One.swift\"}"},"type":"function","id":"a"},{"find":"func submit","file":0}]"#
+precondition(SearchTest.researchReads(varied) == [.search("fetch"),.search("store"),.tree("Sources"),.read("Sources/One.swift"),.find(0,"func submit")])
+precondition(SearchTest.researchReads(dsPacket) == dsTerms.map{ .search($0) })
+for bad in [varied+" prose",varied.replacingOccurrences(of:"read_file",with:"create_file"),varied.replacingOccurrences(of:"\"file\":0",with:"\"file\":true"),varied.replacingOccurrences(of:"\"query\":",with:"\"write\":"),
+            #"[{"tool":"search_code","term":"ok"},{"tool":"exec","term":"ls"}]"#,
+            #"{"tool":"search_code","term":"ok","edits":[]}"#,
+            #"{"tool":"search_code","term":"ok","query":"other"}"#,
+            #"{"tool":"search_code","term":"sk-aaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            #"{"tool":"search_code","terms":["a","b","c","d","e","f"]}"#] {
+    if bad == varied { continue }
+    precondition(SearchTest.researchReads(bad) == nil)
+}
+precondition(SearchTest.researchRecovery("[]",final:false,used:1,limit:5,corrected:false) == 1)
+precondition(SearchTest.researchRecovery("[]",final:false,used:2,limit:5,corrected:true) == 2)
+precondition(SearchTest.researchRecovery("[]",final:false,used:4,limit:5,corrected:false) == 2)
+precondition(SearchTest.researchRecovery("[]",final:true,used:5,limit:5,corrected:true) == 0)
+precondition(SearchTest.researchRecovery("sk-aaaaaaaaaaaaaaaaaaaaaaaaaaa",final:false,used:1,limit:5,corrected:false) == 0)
+print("G06.6 OU read protocol passed")
+
 let repoPaths = (0..<43).map { String(format:"Sources/File%02d.swift",$0) }
 let folders = ["Alpha/UI/App.swift","Alpha/UI/Loader.swift","Alpha/Root.swift","Beta/File.swift","README.md"]
 let topFolders = SearchTest.treePage(folders,"dir:/")!
@@ -2822,6 +2855,88 @@ let twoScreens = "final class FirstScreen {\n    func routeTask() { startWork() 
 let routes = GoldSourceSearch.best(twoScreens,"Demo.swift",["routetask","unrelated"],research:true)!.sample(1800)
 precondition(routes.contains("тип FirstScreen") && routes.contains("тип SecondScreen"))
 print("G06.5 source owner checks passed")
+'''
+gd_dispatch = gd_source[gd_source.index("    // Each model round"):gd_source.index("    private var requestedLine = 1")]
+gd_fixture += r'''
+final class FixtureDeveloper {
+    typealias P = SearchTest
+    typealias JSON = [String:Any]
+    struct Map { let tree = "fixture" }
+    struct Journal { let files = 24 }
+    let repo = P.home, root = "fixture"
+    let projectMap:Map? = Map()
+    let journal = Journal()
+    var active = true,busy = false
+    var inlineReview:Bool? = true
+    var usedCalls = 1,requestLimit = 5
+    var indexed:[JSON],agentFiles:[P.File]
+    let corpus:[P.File]
+    var agentNote = "",requestedLine = 1
+    var requestedPath:String?
+    var recoveryReport = false
+    var lookups = GoldSourceSearch.Lookups()
+    var outputFiles:[P.File] = []
+    var outputSamples:[String] = []
+    var failed = false
+    init(_ data:[String:String]) {
+        corpus = data.keys.sorted().map { P.File(path:$0,mode:"100644",original:data[$0]!,text:data[$0]!) }
+        indexed = corpus.map { ["path":$0.path] }
+        agentFiles = []
+    }
+    var visited:Set<String> { Set(agentFiles.map{$0.path}) }
+    func show(_ s:String) { failed = true }
+    func searchProject(_ map:Map,_ query:String,_ terms:[String],_ edit:Bool) {
+        let keys = GoldSourceSearch.query(terms)
+        let found = corpus.compactMap { file -> (P.File,GoldSourceSearch.Match)? in
+            guard let match = GoldSourceSearch.best(file.text,file.path,keys,research:true) else { return nil }
+            return (file,match)
+        }.sorted { $0.1.score > $1.1.score }
+        agentFiles = corpus
+        agentNote = "Локальный поиск"
+        proposeTask(found.map{$0.0},[],false,matches:found.map{$0.1})
+    }
+    func presentExact(_ file:P.File,_ edit:Bool) {
+        let lines = file.text.components(separatedBy:"\n")
+        let start = requestedLine-1
+        if lines.indices.contains(start) { proposeTask([file],["L"+String(start+1)+"\n"+lines[start...].prefix(240).joined(separator:"\n")],false) }
+        else { proposeTask([],[],false) }
+    }
+    func fetchCandidates(_ rows:[JSON],_ i:Int,_ terms:[String],_ edit:Bool) {
+        if let path = requestedPath,let file = corpus.first(where:{$0.path==path}) {
+            if !agentFiles.contains(where:{$0.path==path}) { agentFiles.append(file) }
+            requestedPath = nil; presentExact(file,false)
+        } else { searchProject(Map(),"",terms,false) }
+    }
+    func presentSources(_ files:[P.File],_ terms:[String],_ edit:Bool) { searchProject(Map(),"",terms,false) }
+    func proposeTask(_ files:[P.File],_ samples:[String],_ edit:Bool,matches:[GoldSourceSearch.Match]?=nil) {
+        if ouCollecting && !edit {
+            collectOU(files,samples,matches)
+            nextOURead()
+            return
+        }
+        outputFiles = files; outputSamples = samples
+    }
+    func resolve(_ reads:[P.ResearchRead],_ input:[P.File]) { startOUReads(reads,input) }
+''' + gd_dispatch + r'''
+
+}
+let fixture = [
+    "Sources/MainScreen.swift":"final class GoldMindScreen {\n    func submit() { routeGoldGPT() }\n    func routeGoldGPT() { developer.askModel() }\n}\n",
+    "Sources/Developer.swift":"final class GoldDeveloper {\n    func askModel() { workspace.run() }\n}\n",
+    "Sources/OU.swift":"final class GoldWorkspaceOU {\n    func run() { transport.stream() }\n    let completionURL = \"https://example.invalid/v1/chat/completions\"\n}\n",
+    "Sources/Transport.swift":"final class Transport {\n    func stream() { finish() }\n    func finish() { view.update() }\n}\n"
+]
+func verifyBatch() {
+    let dev = FixtureDeveloper(fixture)
+    dev.resolve([.tree("Sources"),.search("func submit"),.read("Sources/OU.swift"),.search("stream"),.find(0,"func submit")],
+                [SearchTest.File(path:"Sources/MainScreen.swift",mode:"100644",original:fixture["Sources/MainScreen.swift"]!,text:fixture["Sources/MainScreen.swift"]!)])
+    precondition(!dev.failed && dev.outputFiles.contains(where:{$0.path=="Sources/OU.swift"}) && dev.outputSamples.contains(where:{$0.contains("func run")}))
+    dev.resolve([.search("func submit"),.search("stream")],[])
+    precondition(dev.recoveryReport)
+    print("G06.6 mixed local reads and repeated lookup passed")
+}
+
+verifyBatch()
 '''
 with tempfile.TemporaryDirectory() as gd_tmp:
     gd_path = pathlib.Path(gd_tmp) / "search.swift"
