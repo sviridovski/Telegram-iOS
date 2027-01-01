@@ -1,5 +1,13 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 01.01.2027 · Goldgram OU Lab
+
+Ветка gold-ou-tests, SHA 6688075fd5fccd1d8ad364c7f9b1a963c907d667. [OU Lab #1](https://github.com/sviridovski/Telegram-iOS/actions/runs/53145426724) success, Linux, 16:31:22–16:31:54 МСК. В окружении OU-TEST секрет OU_API_KEY доступен. Проверка авторизации /v1/credits и каталога /v1/models?available=true вернула HTTP 200, deepseek-v4.1-flash-1214-uncensored-thinking есть в списке. Генераций 0. Swift-проверки на снимке парсера #489 прошли (search_code + list_tree, Demo*, отказ для create_file, постороннего текста и команд вместо итога). При изменениях парсера обновлять снимок. Реальный поток OU и iPhone пока не проверены.
+
+Владелец разрешил платную диагностику при новой ошибке. Только специальный коммит в тестовой ветке, первая попытка, один синтетический потоковый запрос до 2048 токенов вывода без повторов. Не публиковать ключи, баланс, ответы или рассуждения. Обычная проверка без генерации.
+
+Сборка приложения #489 на 3c6c96da9d5f2cfb4ea63e2b08b878c84f10b233, попытка 1 failure, build cancelled через 15 мин 01 с без назначенного runner и без шагов. Перезапущена, попытка 2 queued. Сверить CI перед дальнейшей проверкой на устройстве.
+
 ## 01.01.2027 · goldGPT G06.3 · [#489 queued](https://github.com/sviridovski/Telegram-iOS/actions/runs/53143790733)
 
 Код [3c6c96da9d5f2cfb4ea63e2b08b878c84f10b233](https://github.com/sviridovski/Telegram-iOS/commit/3c6c96da9d5f2cfb4ea63e2b08b878c84f10b233). #488 установлена, CI success, job 39 мин 07 с, на iPhone отказ обработки ответа OU. На снимке виден план совместить поиск кода и каталога. Точный пакет неизвестен. Не считать причину подтверждённой до проверки.
