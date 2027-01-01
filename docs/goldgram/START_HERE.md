@@ -1,6 +1,8 @@
 # START_HERE — Goldgram
 
-## 01.01.2027 · G06.5 · диагностика DSML
+## 01.01.2027 · G06.5 · тест восстановления OU
+
+[OU Lab](https://github.com/sviridovski/Telegram-iOS/actions/runs/53186996164) d085c32edac2eb6cbd03e4166ceee93d1ddf37a7 success. Один разрешённый платный вызов deepseek-v4.1-flash-1214-uncensored-thinking на синтетических двух маршрутах. HTTP 200, поток завершён, 436 + 904 = 1340 токенов. Проверены текстовая форма, кириллица и упоминание RelayBridge, смысл полностью не проверялся. Swift Linux отдельно проверил отказ DSML, возможность итога, ограничения по бюджету, секретам и повтору, метки типов и согласие. Исходный пакет с iPhone неизвестен. Сквозная проверка устройства открыта.
 
 [#490](https://github.com/sviridovski/Telegram-iOS/actions/runs/53178273596) success, попытка 1, job 22 мин 09 с. Swift G06.4 прошёл, Bazel восстановлен и сохранён, Mx восстановлен. iPhone подтвердил остановку на неподдерживаемом DSML (сам пакет неизвестен). Разовый режим штатно остановился перед 2/5, 4 файла. После разрешения продолжения получен текст. OU смешал проектный и обычный маршруты, сослался на GoldgramOUChatScreen.stream вместо GoldWorkspaceOU.run. Сохранить строгий отказ от исполнения непроверенных команд, использовать оставшийся бюджет только с согласием. В OU Lab ветка gold-ou-tests, одна разрешённая генерация на специальный запуск, без секретов и ответов в логах.
 
@@ -23,7 +25,7 @@
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
 | Блокер | DSML останавливает #490. goldGPT — G05.2 до проверки на устройстве не принят. #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | Проверить переход к итогу при отказе парсера и разделение маршрутов. |
+| Следующее действие | Опубликовать G06.5 и сверить CI. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | Цель CI | 15–20 минут с действующими проверками. История замеров в DECISIONS_LOG.md. |
 
