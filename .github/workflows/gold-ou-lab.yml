@@ -958,7 +958,12 @@ jobs:
           let five = ["func send","func submit","GoldMindPolicy","completionURL","GoldMindClient"]
           let canonical = five.map { #"{"tool":"search_code","term":"\#($0)","summary":null}"# }
           let aliases = five.map { #"{"name":"search_code","arguments":{"query":"\#($0)"}}"# }
-          for packet in ["["+canonical.joined(separator:",")+"]",canonical.joined(separator:"\n"),"{\"commands\":["+aliases.joined(separator:",")+"]}", "~~~".replacingOccurrences(of:"~",with:"\u{0060}")+"json\n["+aliases.joined(separator:",")+"]\n\u{0060}\u{0060}\u{0060}"] {
+          let canonicalArray = "["+canonical.joined(separator:",")+"]"
+          let aliasArray = "["+aliases.joined(separator:",")+"]"
+          let wrapper = "{\"commands\":"+aliasArray+"}"
+          let fenced = "\u{0060}\u{0060}\u{0060}json\n"+aliasArray+"\n\u{0060}\u{0060}\u{0060}"
+          let packets:[String] = [canonicalArray,canonical.joined(separator:"\n"),wrapper,fenced]
+          for packet in packets {
               precondition(Policy.researchReads(packet) == five.map{ .search($0) })
           }
           let varied = #"[{"tool":"search_code","terms":["fetch","store"]},{"tool":"list_tree","filter":"Sources"},{"function":{"name":"read_file","arguments":"{\"path\":\"Sources/One.swift\"}"},"type":"function","id":"a"},{"find":"func submit","file":0}]"#
