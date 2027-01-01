@@ -1,5 +1,11 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 01.01.2027 · G06.2 · [#488 success](https://github.com/sviridovski/Telegram-iOS/actions/runs/53128862907)
+
+Код 7f23a38692b471ed03d1ebcfddeb8bbf3f56d389. [#488](https://github.com/sviridovski/Telegram-iOS/actions/runs/53128862907) success, job 39 мин 07 с, восстановление и сохранение кэша Bazel прошли. [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/53128862907/artifacts/18399052432). Владелец установил #488. Универсальный поиск вместо специальной ветки #487. Приёмка провалена.
+
+На iPhone после отправки проектного вопроса OU показан отказ обработки команды без итогового ответа и повтора. В видимой части модель планирует четыре search_code и list_tree со звёздочкой. Реальный пакет неизвестен. В #488 searchBatch отклоняет весь смешанный массив, projectCommand также отклоняет эту комбинацию в DSML. Проверить синтетически, сохранить запрет правок, не повторять запросы без согласия.
+
 ## 01.01.2027 · goldGPT G06.2 · [#488 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/53128862907)
 
 Код [7f23a38692b471ed03d1ebcfddeb8bbf3f56d389](https://github.com/sviridovski/Telegram-iOS/commit/7f23a38692b471ed03d1ebcfddeb8bbf3f56d389). Последняя подтверждённая установка #486. #487 CI success, job 24 мин 38 с, установка не подтверждена. В #488 сохранена остановка после отклонённой команды без платного повтора по тем же данным.
