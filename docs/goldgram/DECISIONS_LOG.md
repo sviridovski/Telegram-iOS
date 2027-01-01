@@ -1,5 +1,11 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 01.01.2027 · CI #486 failure · infrastructure
+
+CI #486 attempt 1: failure, общее время 54 мин 51 с, job build 54 мин 30 с. GitHub annotation: `The hosted runner lost communication with the server.` Последний начатый шаг — Restore bounded Bazel disk cache; preliminary lifecycle и SQLite/plugin/AI contracts success, Build clean Swiftgram pending. Кэш не подтверждён, IPA/артефактов нет. API job logs: 404 BlobNotFound; точная причина потери связи не установлена. Ошибки компиляции кода G06 не наблюдалось; до неё CI не дошёл. Перезапуск того же SHA рекомендуется; новый коммит кода не нужен до конкретной ошибки. Перезапуск пока не запрошен.
+
+Код HEAD `c4fc21bc26128ba5d8a129eb8436cd185597bcff` не изменён. [Run #486](https://github.com/sviridovski/Telegram-iOS/actions/runs/53086538787). До success не устанавливать G06. Предыдущий device checkpoint #485 сохранён.
+
 ## 01.01.2027 · goldGPT G06 · [#486 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/53086538787)
 
 [c4fc21bc26128ba5d8a129eb8436cd185597bcff](https://github.com/sviridovski/Telegram-iOS/commit/c4fc21bc26128ba5d8a129eb8436cd185597bcff) поверх #485. На iPhone в #485 получен читаемый ответ, но не хватило кнопки, сети и возврата результата.

@@ -1,12 +1,14 @@
 # START_HERE — Goldgram
 
-## 01.01.2027 · goldGPT G06 · [#486 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/53086538787)
+## 01.01.2027 · goldGPT G06 · [#486 failure — runner lost communication](https://github.com/sviridovski/Telegram-iOS/actions/runs/53086538787)
 
 [c4fc21bc26128ba5d8a129eb8436cd185597bcff](https://github.com/sviridovski/Telegram-iOS/commit/c4fc21bc26128ba5d8a129eb8436cd185597bcff) поверх #485. На iPhone в #485 получен читаемый ответ, но не хватило кнопки, сети и возврата результата.
 
 В чате проекта OU и DeepSeek ищут по всему доступному индексу даже при совпадении в кэше. Отбор определений, селекторов и вызовов, до 8 файлов в подборке, чтение read_file с @номер:путь, часть предыдущих источников и до 22 000 байт на поле вопроса. Последний разрешённый запрос отведён под итог. OU больше не обязан завершать на втором шаге. Для каждого платного шага требуется согласие. Только чтение, действуют фильтры, лимиты файлов и бюджета. Неполный индекс не гарантирует исчерпывающий поиск.
 
 Локально проверены синтаксис Swift с tree-sitter и статические проверки маршрута. Симуляция отбора на исходниках #485 нашла GoldgramAuthorSearch.swift L3856, L4130, L2345, L4067, L4097 и GoldgramPlugins.swift L2653, L2727, L2764. Это ориентиры предыдущей версии. Swift-тесты лимитов, выбора фрагментов и последнего шага добавлены для CI. Платных запросов и проверки G06 на iPhone не было.
+
+CI #486 attempt 1: failure, общее время 54 мин 51 с, job build 54 мин 30 с. GitHub annotation: `The hosted runner lost communication with the server.` Последний начатый шаг — Restore bounded Bazel disk cache; preliminary lifecycle и SQLite/plugin/AI contracts success, Build clean Swiftgram pending. Кэш не подтверждён, IPA/артефактов нет. API job logs: 404 BlobNotFound; точная причина потери связи не установлена. Ошибки компиляции кода G06 не наблюдалось; до неё CI не дошёл. Перезапуск того же SHA рекомендуется; новый коммит кода не нужен до конкретной ошибки. Перезапуск пока не запрошен.
 
 Проверка после success. Gold Mind → чат проекта → OU. Повторить вопрос об архитектуре без правок. Сверить привязку submit, проектный вызов ou.run, SSE, recordTask и acceptProjectReply с файлами и строками. Проверить, что следующий платный шаг можно отменить. Принятый тест #479 не повторять.
 
@@ -25,11 +27,11 @@
 | Последняя установленная | #485 G05.9.1, читаемый итог в чате подтверждён, охват неполный. #483 G05.8, видео получено. После #482 получены снимки DSML, номер уточнять только при необходимости. #481 G05.6 установлена, рассуждение в чате работает. #479 G05.4, рассуждение OU и длинный ответ подтверждены. #472, поиск G03 и сохранение черновика подтверждены. G01–G02 приняты на #470–471. В #458 экспорт ZIP и коммит с iPhone проверены. #433 originals/T9b подтверждены, без рецидива не повторять. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
 | HEAD кода | c4fc21bc26128ba5d8a129eb8436cd185597bcff (#486 G06) |
-| Последний CI | [#486 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/53086538787) |
+| Последний CI | [#486 failure — runner lost communication](https://github.com/sviridovski/Telegram-iOS/actions/runs/53086538787) |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
-| Блокер | goldGPT — G05.2 до проверки на устройстве не принят. #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
+| Блокер | G06: CI #486 прерван потерей связи hosted runner, компиляция и тест iPhone не подтверждены. goldGPT — G05.2 до проверки на устройстве не принят. #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | Сверить CI #486 и после success проверить полноту исследования на iPhone. |
+| Следующее действие | Повторить CI #486 на том же SHA после согласия владельца; после success проверить полноту исследования на iPhone. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | Цель CI | 15–20 минут с действующими проверками. История замеров в DECISIONS_LOG.md. |
 

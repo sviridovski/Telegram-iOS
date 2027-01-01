@@ -1,10 +1,12 @@
 # CURRENT_STATUS — verified checkpoint
 
-## 01.01.2027 · goldGPT G06 · [#486 in_progress](https://github.com/sviridovski/Telegram-iOS/actions/runs/53086538787)
+## 01.01.2027 · goldGPT G06 · [#486 failure — runner lost communication](https://github.com/sviridovski/Telegram-iOS/actions/runs/53086538787)
 
 [c4fc21bc26128ba5d8a129eb8436cd185597bcff](https://github.com/sviridovski/Telegram-iOS/commit/c4fc21bc26128ba5d8a129eb8436cd185597bcff) поверх #485. На iPhone в #485 получен читаемый ответ, но не хватило кнопки, сети и возврата результата.
 
 В чате проекта OU и DeepSeek ищут по всему доступному индексу даже при совпадении в кэше. Отбор определений, селекторов и вызовов, до 8 файлов в подборке, чтение read_file с @номер:путь, часть предыдущих источников и до 22 000 байт на поле вопроса. Последний разрешённый запрос отведён под итог. OU больше не обязан завершать на втором шаге. Для каждого платного шага требуется согласие. Только чтение, действуют фильтры, лимиты файлов и бюджета. Неполный индекс не гарантирует исчерпывающий поиск.
+
+CI #486 attempt 1: failure, общее время 54 мин 51 с, job build 54 мин 30 с. GitHub annotation: `The hosted runner lost communication with the server.` Последний начатый шаг — Restore bounded Bazel disk cache; preliminary lifecycle и SQLite/plugin/AI contracts success, Build clean Swiftgram pending. Кэш не подтверждён, IPA/артефактов нет. API job logs: 404 BlobNotFound; точная причина потери связи не установлена. Ошибки компиляции кода G06 не наблюдалось; до неё CI не дошёл. Перезапуск того же SHA рекомендуется; новый коммит кода не нужен до конкретной ошибки. Перезапуск пока не запрошен.
 
 Проверка после success. Gold Mind → чат проекта → OU. Повторить вопрос об архитектуре без правок. Сверить привязку submit, проектный вызов ou.run, SSE, recordTask и acceptProjectReply с файлами и строками. Проверить, что следующий платный шаг можно отменить. Принятый тест #479 не повторять.
 
