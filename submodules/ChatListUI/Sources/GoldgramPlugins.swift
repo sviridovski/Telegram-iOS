@@ -2503,6 +2503,9 @@ final class GoldWorkspaceOU {
         let data = items.map { GoldgramOUChatScreen.DialogueDrawer.Item(id:$0.0,title:$0.1,pinned:$0.2,updated:$0.3) }
         return GoldgramOUChatScreen.DialogueDrawer(items:data,active:active,workspace:project,onClose:close,onNew:new,onSettings:settings,onChoose:choose,onManage:manage)
     }
+    @MainActor static func projectAnswer(_ text:String) -> NSAttributedString {
+        GoldgramPersonalRichText.render(text)
+    }
     static func message(_ text:String,user:Bool,live:Bool) -> UITableViewCell {
         let cell = GoldgramOUChatScreen.ConversationCell(style:.default,reuseIdentifier:nil)
         cell.configure(user:user,truncated:false,partial:false)

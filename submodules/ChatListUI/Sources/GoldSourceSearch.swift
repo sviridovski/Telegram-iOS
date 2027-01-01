@@ -172,6 +172,8 @@ enum GoldSourceSearch {
         var usesByKey:[String:(Int,Int)] = [:]
         var methodIndent = -1
         var ownerIndent = -1
+        var typeStarts:[(start:Int,end:Int,name:String)] = []
+        let trackTypes = research && name.hasSuffix(".swift")
         var copySite:Int?, preferenceSite:Int?, formatSite:Int?
         for (i,line) in lines.enumerated() {
             let slice = String(line.prefix(1200))
@@ -182,6 +184,14 @@ enum GoldSourceSearch {
             let lower = slice.lowercased().replacingOccurrences(of:"ё",with:"е")
             if research {
                 let indent = slice.prefix { $0.isWhitespace }.count
+                if trackTypes,indent == 0 {
+                    if slice.hasPrefix("}"),let last = typeStarts.indices.last,typeStarts[last].end == lines.count {
+                        typeStarts[last].end = i
+                    }
+                    if let d = decl,!lower.contains("func "),slice.contains("{"),!slice.contains("}") {
+                        typeStarts.append((i,lines.count,String(ns.substring(with:d.range(at:1)).prefix(80))))
+                    }
+                }
                 if indent <= methodIndent && !slice.trimmingCharacters(in:.whitespaces).isEmpty { methodIndent = -1 }
                 if let d = decl,terms.contains(ns.substring(with:d.range(at:1)).lowercased()),lower.contains("func ") {
                     methodIndent = indent
@@ -270,7 +280,9 @@ enum GoldSourceSearch {
             }
             let pieces = chosen.map { start -> String in
                 let block = lines[start...].prefix(28).map { String($0.prefix(1200)).trimmingCharacters(in:.whitespaces) }
-                return "L"+String(start+1)+"\n"+block.joined(separator:"\n")
+                let owner = typeStarts.last { $0.start <= start && start < $0.end }
+                let label = owner.map { " · тип "+$0.name } ?? ""
+                return "L"+String(start+1)+label+"\n"+block.joined(separator:"\n")
             }
             return Match(score:score + min(12,primary.count)*18 + (named ? 16 : 0),pieces:pieces,sites:chosen)
         }

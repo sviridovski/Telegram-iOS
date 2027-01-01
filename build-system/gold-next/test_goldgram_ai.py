@@ -2744,6 +2744,16 @@ pass.allow(identity,after:2,limit:5)
 precondition(pass.take(identity,call:3,limit:5))
 precondition(!pass.take(identity,call:3,limit:5))
 print("G06.4 scoped OU rounds passed")
+let brokenDSML = "<｜DSML｜calls><｜DSML｜invoke name=\"unsupported\"></｜DSML｜invoke></｜DSML｜calls>"
+precondition(SearchTest.projectCommand(brokenDSML) == nil)
+precondition(SearchTest.canFinishAfterDSML(brokenDSML,final:false,used:1,limit:5,evidence:true))
+precondition(!SearchTest.canFinishAfterDSML(brokenDSML,final:true,used:2,limit:5,evidence:true))
+precondition(!SearchTest.canFinishAfterDSML(brokenDSML,final:false,used:1,limit:1,evidence:true))
+precondition(!SearchTest.canFinishAfterDSML(brokenDSML,final:false,used:1,limit:5,evidence:false))
+precondition(!SearchTest.canFinishAfterDSML(brokenDSML+" sk-"+String(repeating:"x",count:30),final:false,used:1,limit:5,evidence:true))
+precondition(!SearchTest.canFinishAfterDSML("plain",final:false,used:1,limit:5,evidence:true))
+precondition(SearchTest.analysisPrompt(final:false).utf8.count <= 3200)
+print("G06.5 DSML final-only checks passed")
 let repoPaths = (0..<43).map { String(format:"Sources/File%02d.swift",$0) }
 let folders = ["Alpha/UI/App.swift","Alpha/UI/Loader.swift","Alpha/Root.swift","Beta/File.swift","README.md"]
 let topFolders = SearchTest.treePage(folders,"dir:/")!
@@ -2808,6 +2818,10 @@ let proof = GoldSourceSearch.best(source,"Example.swift",["start","fetch","finis
 precondition(Set(proof.sites).isSuperset(of:[0,2,6,10]))
 precondition(proof.sample(120).utf8.count <= 120)
 precondition(proof.sample(900).contains("L11"))
+let twoScreens = "final class FirstScreen {\n    func routeTask() { startWork() }\n}\nfinal class SecondScreen {\n    func unrelated() { startWork() }\n}"
+let routes = GoldSourceSearch.best(twoScreens,"Demo.swift",["routetask","unrelated"],research:true)!.sample(1800)
+precondition(routes.contains("тип FirstScreen") && routes.contains("тип SecondScreen"))
+print("G06.5 source owner checks passed")
 '''
 with tempfile.TemporaryDirectory() as gd_tmp:
     gd_path = pathlib.Path(gd_tmp) / "search.swift"
