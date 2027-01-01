@@ -1,5 +1,13 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
+## 01.01.2027 · G06.4 · проверка согласия и итогового ответа
+
+[#489](https://github.com/sviridovski/Telegram-iOS/actions/runs/53143790733) success, попытка 9, job 39 мин 30 с, AI и шаги кэша прошли. На iPhone «запрос 2 из 5», фрагменты 4 файлов. В askModel каждый шаг проходит через inlineReview с разовым подтверждением. Кэш Bazel восстановлен и сохранён, Mx восстановлен.
+
+[OU Lab](https://github.com/sviridovski/Telegram-iOS/actions/runs/53177822127) gold-ou-tests 0d906e9e0dddcd56542039ec2fac2bddb84d8c0a. Один разрешённый синтетический платный вызов deepseek-v4.1-flash-1214-uncensored-thinking, HTTP 200, SSE завершён, 71 + 96 токенов. Swift #489 принял search_code и list_tree. UI не проверен. Не публиковать секреты, ответы, рассуждения или баланс.
+
+[OU Lab итог](https://github.com/sviridovski/Telegram-iOS/actions/runs/53178148840) 63a982d3cac1657e2c21ea0bdffeae77655e8e8f. Второй отдельный платный вызов на синтетическом коде с инструкцией итогового анализа, HTTP 200, SSE, 351 + 629 токенов. Swift принял текст с кириллицей и именем класса. Итого 1147 токенов, исходники приложения не отправлялись. В Swift с заменой UIKit на тестовый экран проверены обработчик согласия и лимит. Реальная сквозная проверка iPhone открыта. На gold-ou-tests текущий специальный запуск проверяет итог, один вызов максимум 2048 токенов вывода, без повтора.
+
 ## 01.01.2027 · G06.4 · диагностика повторного согласия
 
 [#489](https://github.com/sviridovski/Telegram-iOS/actions/runs/53143790733) success, попытка 9, job 39 мин 30 с, AI и шаги кэша прошли. На iPhone «запрос 2 из 5», фрагменты 4 файлов. В askModel каждый шаг проходит через inlineReview с разовым подтверждением. Нужен явный выбор всей задачи с лимитом или одного запроса.
