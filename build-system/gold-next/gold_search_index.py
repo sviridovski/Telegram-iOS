@@ -10,7 +10,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-extensions = set("swift h m mm c cpp cc cxx hpp py js ts tsx kt go rs md txt strings stringsdict xcstrings json xml plist storyboard xib bzl bazel sh yml yaml xcconfig proto tl".split())
+extensions = set("swift h m mm c cpp cc cxx hpp py js ts tsx kt go rs md txt strings stringsdict xcstrings json xml plist storyboard xib bzl bazel sh yml yaml xcconfig proto tl java kts gradle rb lua dart cs php scala html css scss jsx mjs cjs toml cmake inl hxx hh ipp metal glsl vert frag asm s bazelrc bzlmod xcscheme pbxproj xcworkspacedata graphql sql".split())
 blocked = re.compile(r"credential|secret|privatekey|id_rsa|id_ed25519|github_pat_|password|apikey|api_key|keychain", re.I)
 sensitive = re.compile(rb"github_pat_[a-z0-9_]{16,}|gh[pousr]_[a-z0-9]{16}|sk-[a-z0-9_-]{18}|-----BEGIN [A-Z ]*PRIVATE KEY|AKIA[A-Z0-9]{16}", re.I)
 words = re.compile(r"[^\W_]{3,64}")

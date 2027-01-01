@@ -2700,6 +2700,12 @@ for invalid in [String(dsPacket.dropLast()),"текст"+dsPacket,dsPacket+"от
     precondition(SearchTest.projectCommand(invalid) == nil)
 }
 let repoPaths = (0..<43).map { String(format:"Sources/File%02d.swift",$0) }
+let folders = ["Alpha/UI/App.swift","Alpha/UI/Loader.swift","Alpha/Root.swift","Beta/File.swift","README.md"]
+let topFolders = SearchTest.treePage(folders,"dir:/")!
+precondition(topFolders.contains("Alpha/") && topFolders.contains("README.md") && !topFolders.contains("Loader.swift"))
+let nestedFolders = SearchTest.treePage(folders,"dir:Alpha")!
+precondition(nestedFolders.contains("Alpha/UI/") && nestedFolders.contains("Alpha/Root.swift") && !nestedFolders.contains("Beta/"))
+precondition(SearchTest.treePage(folders,"dir:../") == nil)
 precondition(SearchTest.treePage(repoPaths,"*")!.contains("@40:*"))
 precondition(SearchTest.treePage(repoPaths,"@40:*")!.hasSuffix("File42.swift"))
 precondition(SearchTest.treePage(repoPaths,"@40:*")!.contains("File39") == false)

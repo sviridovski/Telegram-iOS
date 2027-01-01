@@ -8,25 +8,21 @@ struct GoldSearchTests {
         let bytes = try Data(contentsOf:URL(fileURLWithPath:path))
         let source = String(decoding:bytes,as:UTF8.self)
         let data = try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1]),options:.mappedIfSafe)
-        let question = "Изучи архитектуру Gold Mind и проследи путь сообщения до ответа OU. Без правок."
-        precondition(S.messageRoute(question))
-        precondition(!S.messageRoute("Найди настройки Gold Mind"))
-        precondition(!S.messageRoute("Архитектура Gold Mind и DeepSeek"))
-        precondition(S.routeLines("private func send() {}",path).isEmpty)
-        var routeBytes = 0
-        for file in S.routeFiles {
-            let code = try String(contentsOfFile:file,encoding:.utf8)
-            let sample = S.routeLines(code,file)
-            precondition(!sample.isEmpty, "Missing source anchors in "+file)
-            let original = code.components(separatedBy:"\n")
-            for row in sample.split(separator:"\n") {
-                let parts = row.dropFirst().split(separator:" ",maxSplits:1)
-                let line = Int(parts[0])!
-                precondition(original[line-1].trimmingCharacters(in:.whitespaces).hasPrefix(String(parts[1].prefix(80))))
-            }
-            routeBytes += sample.utf8.count
+        let demo = S.Match(score:80,pieces:["L42\nfunc scan() {\n    RelayBridge.loadPacket()\n    // WrongThing()\n    let x = \"BogusCall()\"\n}"],sites:[41])
+        let related = S.related([demo],["scan"])
+        precondition(related.contains("relaybridge") && related.contains("loadpacket"))
+        precondition(!related.contains("wrongthing") && !related.contains("boguscall") && !related.contains("scan"))
+        precondition(S.guide(["a/x.swift","a/y.swift","z/t.rb"]).contains("a/ (2)"))
+        precondition(S.allowed("independent/Widget.java") && !S.allowed("a/.env"))
+        let custom = "Libraries/Independent/Entry.java"
+        precondition(S.explicitPaths("изучи "+custom+".").contains(custom.lowercased()))
+        var isolated = GoldProjectMirror.Snapshot(tree:String(repeating:"1",count:40),docs:false)
+        for value in [custom,"UI/Entry.java","other/previous.swift","keys/Secrets.swift"] {
+            isolated.insert(.init(path:value,sha:String(repeating:"2",count:40),type:"blob",mode:"100644",size:140),prefix:"")
         }
-        precondition(routeBytes < 16000)
+        let selection = GoldProjectMirror.select(isolated,"изучи "+custom.lowercased(),["entry"],[:],["other/previous.swift"]) { _ in true }
+        precondition(selection.3.first?["path"] as? String == custom)
+        precondition(selection.4.count == 3 && !selection.3.contains { $0["path"] as? String == "other/previous.swift" })
         let keys = S.query(["устроен","радар"])
         let scores = S.scores(data,keys)
         let id = GoldProjectMirror.blobID(bytes)
