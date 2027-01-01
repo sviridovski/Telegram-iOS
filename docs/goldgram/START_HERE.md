@@ -1,6 +1,10 @@
 # START_HERE — Goldgram
 
-## 01.01.2027 · G06.4 · проверка согласия и итогового ответа
+## 01.01.2027 · goldGPT G06.4 · одно согласие на анализ
+
+[#490](https://github.com/sviridovski/Telegram-iOS/actions/runs/53178273596) queued, попытка 1
+
+Код e983def9fb45a91f71de243382980fadee0e67cc, GoldgramAuthorSearch.swift и test_goldgram_ai.py перечитаны полностью. Gold Mind → чат проекта → OU → вопрос об анализе без правок → «Отправить в OU и продолжить поиск». Явное согласие на передачу новых путей и фрагментов в пределах показанного остатка платных запросов одной задачи. Выбор «Только один запрос в OU» сохраняет пошаговый режим. Проверить на iPhone переход 1 → 2 без повторного окна при выборе всей задачи, итог в чате, остановку и сброс согласия на новом вопросе. При смене ветки, SHA, модели, предупреждений или лимита требуется новая проверка. «Ответь сразу», DeepSeek, правки и публикация без изменений. Бюджет и проверки перед каждым запуском сохранены. Python py_compile прошёл. Полный CI и устройство пока не подтверждены.
 
 [#489](https://github.com/sviridovski/Telegram-iOS/actions/runs/53143790733) success, попытка 9, job 39 мин 30 с, AI и шаги кэша прошли. На iPhone «запрос 2 из 5», фрагменты 4 файлов. В askModel каждый шаг проходит через inlineReview с разовым подтверждением. Кэш Bazel восстановлен и сохранён, Mx восстановлен.
 
@@ -22,12 +26,12 @@
 | --- | --- |
 | Последняя установленная | #489, поиск доходит до повторного согласия 2/5, итог не подтверждён. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
-| HEAD кода | 3c6c96da9d5f2cfb4ea63e2b08b878c84f10b233 |
-| Последний CI | #489 success, попытка 9 |
+| HEAD кода | e983def9fb45a91f71de243382980fadee0e67cc (#490) |
+| Последний CI | [#490](https://github.com/sviridovski/Telegram-iOS/actions/runs/53178273596) queued, попытка 1 |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
-| Блокер | Повторный экран на #489. goldGPT — G05.2 до проверки на устройстве не принят. #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
+| Блокер | #490 ожидает CI и проверки на iPhone. goldGPT — G05.2 до проверки на устройстве не принят. #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | Опубликовать проверенный обработчик и тесты. |
+| Следующее действие | Сверить CI #490, AI, кэш и IPA. Затем проверить согласие на iPhone. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | Цель CI | 15–20 минут с действующими проверками. История замеров в DECISIONS_LOG.md. |
 
