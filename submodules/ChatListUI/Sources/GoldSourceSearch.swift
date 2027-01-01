@@ -106,7 +106,7 @@ enum GoldSourceSearch {
         }
     }
 
-    static func best(_ source:String,_ path:String,_ keys:[String]) -> Match? {
+    static func best(_ source:String,_ path:String,_ keys:[String],research:Bool = false) -> Match? {
         let terms = keys.filter { !$0.isEmpty }
         guard !terms.isEmpty else { return nil }
         let name = (path as NSString).lastPathComponent.lowercased()
@@ -117,9 +117,14 @@ enum GoldSourceSearch {
         let lines = source.components(separatedBy:"\n")
         var candidates:[(Int,Int)] = []
         var definitions:[String:Int] = [:]
-        let declaration = try? NSRegularExpression(pattern:#"^\s*(?:(?:private|fileprivate|public|open|internal|final|static|override|mutating|async|indirect|class)\s+)*(?:func|enum|class|struct|protocol|actor|typealias|extension|def|function)\s+(\w+)"#)
+        let declaration = try? NSRegularExpression(pattern:#"^\s*(?:(?:@objc|@IBAction|@MainActor|private|fileprivate|public|open|internal|final|static|override|mutating|async|indirect|class)\s+)*(?:func|enum|class|struct|protocol|actor|typealias|extension|def|function)\s+(\w+)"#)
         let call = try? NSRegularExpression(pattern:#"\b[A-Z]\w*\.(\w+)\s*\("#)
         let wantsSHA = terms.contains("sha")
+        // Keep the strongest definition and a separate use per symbol in one scan.
+        var definitionsByKey:[String:(Int,Int)] = [:]
+        var usesByKey:[String:(Int,Int)] = [:]
+        var methodIndent = -1
+        var ownerIndent = -1
         var copySite:Int?, preferenceSite:Int?, formatSite:Int?
         for (i,line) in lines.enumerated() {
             let slice = String(line.prefix(1200))
@@ -128,6 +133,17 @@ enum GoldSourceSearch {
             let decl = declaration?.firstMatch(in:slice,range:range)
             if let d = decl { definitions[ns.substring(with:d.range(at:1))] = i }
             let lower = slice.lowercased().replacingOccurrences(of:"ё",with:"е")
+            if research {
+                let indent = slice.prefix { $0.isWhitespace }.count
+                if indent <= methodIndent && !slice.trimmingCharacters(in:.whitespaces).isEmpty { methodIndent = -1 }
+                if let d = decl,terms.contains(ns.substring(with:d.range(at:1)).lowercased()),lower.contains("func ") {
+                    methodIndent = indent
+                }
+                if indent <= ownerIndent && !slice.trimmingCharacters(in:.whitespaces).isEmpty { ownerIndent = -1 }
+                if let d = decl,terms.contains(ns.substring(with:d.range(at:1)).lowercased()),!lower.contains("func ") {
+                    ownerIndent = indent
+                }
+            }
             if wantsSHA && !lower.trimmingCharacters(in:.whitespaces).hasPrefix("//") {
                 if copySite == nil && lower.contains("sha") && lower.contains("скопир") && lower.contains("row(") { copySite = i }
                 if preferenceSite == nil && lower.contains("sha") && lower.contains("journal.") && lower.contains("uipasteboard") && lower.contains("row(") { preferenceSite = i }
@@ -148,6 +164,20 @@ enum GoldSourceSearch {
                 if trimmed.hasPrefix("if ") || trimmed.hasPrefix("guard ") { score += 12 }
             }
             if hits.contains(where:{ $0.contains(" ") }) { score += 55 }
+            if research && executable {
+                let symbol = decl.map { ns.substring(with:$0.range(at:1)).lowercased() }
+                let relevance = score + (ownerIndent >= 0 ? 80 : 0) + (methodIndent >= 0 ? 100 : 0)
+                for key in hits where code.contains(key) {
+                    if symbol == key {
+                        if relevance > (definitionsByKey[key]?.0 ?? -1) { definitionsByKey[key] = (relevance,i) }
+                    } else {
+                        let isCall = code.contains(key+"(") || code.contains(key+" {")
+                        var bonus = code.contains("#selector("+key+")") ? 260 : (isCall ? 50 : 0)
+                        if code.contains(".resume()") || code.contains(key+" = {") { bonus += 40 }
+                        if relevance+bonus > (usesByKey[key]?.0 ?? -1) { usesByKey[key] = (relevance+bonus,i) }
+                    }
+                }
+            }
             candidates.append((score,i))
         }
         candidates.sort { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 > $1.0 }
@@ -182,6 +212,21 @@ enum GoldSourceSearch {
         }
         if sites.isEmpty && named && !lines.isEmpty { sites = [0] }
         guard !sites.isEmpty else { return nil }
+        if research && !wantsSHA {
+            var chosen:[Int] = []
+            let primary = terms.compactMap { definitionsByKey[$0]?.1 ?? usesByKey[$0]?.1 }
+            let references = terms.compactMap { usesByKey[$0]?.1 }
+            let selectors = references.filter { lines[$0].contains("#selector(") }
+            let ordered = selectors + primary + references + sites
+            for start in ordered where chosen.count < 20 {
+                if !chosen.contains(where:{ abs($0-start) < 2 }) { chosen.append(start) }
+            }
+            let pieces = chosen.map { start -> String in
+                let block = lines[start...].prefix(28).map { String($0.prefix(1200)).trimmingCharacters(in:.whitespaces) }
+                return "L"+String(start+1)+"\n"+block.joined(separator:"\n")
+            }
+            return Match(score:score + min(12,primary.count)*18 + (named ? 16 : 0),pieces:pieces,sites:chosen)
+        }
         let pieces = sites.map { rangePiece(lines,$0) }
         return Match(score:score + (named ? 16 : 0),pieces:pieces,sites:sites)
     }

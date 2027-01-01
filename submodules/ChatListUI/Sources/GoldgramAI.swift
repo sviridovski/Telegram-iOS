@@ -933,13 +933,13 @@ enum GoldgramOUProtocol {
         return result.valid ? result : nil
     }
     static func credits(_ data: Data) -> Double? { creditSnapshot(data)?.remaining }
-    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil, customInstruction: String? = nil, adaptive: Bool = false, personalOutputTokens: Int? = nil, personalPlan: ContextPlan? = nil, personalLengthOverride: String? = nil) -> Data? {
+    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil, customInstruction: String? = nil, adaptive: Bool = false, personalOutputTokens: Int? = nil, personalPlan: ContextPlan? = nil, personalLengthOverride: String? = nil, projectRead: Bool = false) -> Data? {
         // Every nonempty history message consumes at least one byte. Adaptive personal history is bounded by bytes, not a pair setting.
         guard !adaptive || (task == nil && customInstruction == nil), personalPlan == nil || adaptive else { return nil }
         guard personalOutputTokens.map({ adaptive && personalOutputLimits.contains($0) }) ?? true,
               personalLengthOverride.map({ adaptive && personalExtendedLengths.contains($0) }) ?? true else { return nil }
         guard validID(model), !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
-              question.utf8.count <= 8000, history.count <= (adaptive ? 28000 : maxContextPairs * 2), history.count % 2 == 0 else { return nil }
+              question.utf8.count <= (projectRead && adaptive && history.isEmpty && personalPlan != nil && memory == nil ? 22000 : 8000), history.count <= (adaptive ? 28000 : maxContextPairs * 2), history.count % 2 == 0 else { return nil }
         guard history.enumerated().allSatisfy({ index, row in
             Set(row.keys) == Set(["role","content"]) && row["role"] == (index % 2 == 0 ? "user" : "assistant") &&
             !(row["content"] ?? "").isEmpty
@@ -3650,7 +3650,7 @@ final class GoldgramPluginNetwork: NSObject, UIDocumentPickerDelegate {
             guard let raw = raw as? String, raw.utf8.count <= 48000,
                   let body = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
                   let model = body["model"] as? String, GoldgramNetworkPolicy.modelID(model),
-                  let messages = GoldgramPersonalChatRules.cleanMessages(body["messages"], conversation: conversation, adaptiveMind:adaptiveMind),
+                  let messages = GoldgramPersonalChatRules.cleanMessages(body["messages"], conversation: conversation, adaptiveMind:adaptiveMind, projectRead:projectStream && projectReview != nil),
                   let prompt = messages.first?["content"], let text = messages.last?["content"] else { completion(["error":"Некорректный запрос к DeepSeek."]); return }
             var clean: [String: Any] = ["model":model,"messages":messages,"stream":streaming,"max_tokens":projectStream ? 16384 : max(1,min(2048,body["max_tokens"] as? Int ?? 900))]
             if isWeb {
@@ -4111,7 +4111,7 @@ enum GoldgramPersonalChatRules {
         conversation ? (completion && personalConsent) : ordinaryConsent
     }
     // Native conversation route is explicitly enabled by its host, never by a worker argument.
-    static func cleanMessages(_ raw: Any?, conversation: Bool, adaptiveMind: Bool = false) -> [[String: String]]? {
+    static func cleanMessages(_ raw: Any?, conversation: Bool, adaptiveMind: Bool = false, projectRead: Bool = false) -> [[String: String]]? {
         guard let rows = raw as? [[String: Any]], rows.count >= 2, rows.count % 2 == 0,
               conversation ? (adaptiveMind || rows.count <= 2 + maxContextPairs * 2) : rows.count == 2 else { return nil }
         var result: [[String: String]] = []
@@ -4120,7 +4120,7 @@ enum GoldgramPersonalChatRules {
             let role = index == 0 ? "system" : (index % 2 == 1 ? "user" : "assistant")
             guard let actual = row["role"] as? String, actual == role, let content = row["content"] as? String else { return nil }
             if conversation {
-                guard Set(row.keys) == Set(["role", "content"]), nonempty(content, max: index == 0 ? 16000 : (role == "user" ? maxQuestionBytes : 28000)) else { return nil }
+                guard Set(row.keys) == Set(["role", "content"]), nonempty(content, max: index == 0 ? 16000 : (role == "user" ? (projectRead && rows.count == 2 ? 22000 : maxQuestionBytes) : 28000)) else { return nil }
             } else {
                 guard content.utf8.count <= (index == 0 ? 16000 : 28000) else { return nil }
             }
@@ -4129,8 +4129,8 @@ enum GoldgramPersonalChatRules {
         }
         return result
     }
-    static func request(thread: Thread, prompt: String, question: String, replacingLast: Bool = false, adaptiveMind: Bool = false) -> (body: String, pairs: Int, available: Int, memoryCount: Int)? {
-        guard nonempty(question, max: maxQuestionBytes), nonempty(prompt, max: 16000), GoldgramNetworkPolicy.modelID(thread.model),
+    static func request(thread: Thread, prompt: String, question: String, replacingLast: Bool = false, adaptiveMind: Bool = false, projectRead: Bool = false) -> (body: String, pairs: Int, available: Int, memoryCount: Int)? {
+        guard nonempty(question, max: projectRead && thread.turns.isEmpty ? 22000 : maxQuestionBytes), nonempty(prompt, max: 16000), GoldgramNetworkPolicy.modelID(thread.model),
               ["adaptive", "fast", "smart", "max"].contains(thread.mode), !replacingLast || !thread.turns.isEmpty else { return nil }
         let preferences = thread.preferences ?? Preferences()
         let memory = thread.memory ?? Memory()
@@ -4149,7 +4149,7 @@ enum GoldgramPersonalChatRules {
             messages.append(["role":"user", "content":question])
             var body: [String: Any] = ["model":thread.model,"messages":messages,"max_tokens":preferences.maxTokens,"temperature":Double(preferences.creativity)/10.0,"thinking":["type":["smart","max"].contains(thread.mode) ? "enabled" : "disabled"]]
             if thread.mode == "smart" || thread.mode == "max" { body["reasoning_effort"] = thread.mode == "max" ? "max" : "high" }
-            if cleanMessages(messages, conversation: true, adaptiveMind:adaptiveMind) != nil, let data = try? JSONSerialization.data(withJSONObject: body), data.count <= 48000,
+            if cleanMessages(messages, conversation: true, adaptiveMind:adaptiveMind, projectRead:projectRead) != nil, let data = try? JSONSerialization.data(withJSONObject: body), data.count <= 48000,
                let raw = String(data:data,encoding:.utf8) { return (raw, pairs.count, history.count, memory.includedCount) }
             guard !pairs.isEmpty else { return nil }; pairs.removeFirst()
         }

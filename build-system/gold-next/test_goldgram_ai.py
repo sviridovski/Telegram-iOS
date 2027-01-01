@@ -820,6 +820,11 @@ personal_chat = s.split("// BEGIN GOLDGRAM_PERSONAL_CHAT_V1\n",1)[1].split("// E
 personal_fixture = r'''
 let prompt = "Personal prompt"
 var thread = GoldgramPersonalChatRules.Thread(profileID:"wsp1", model:"deepseek-flash", mode:"smart")
+let readExcerpt = String(repeating:"я",count:11000)
+precondition(GoldgramPersonalChatRules.request(thread:thread,prompt:"p",question:readExcerpt,projectRead:true) != nil)
+precondition(GoldgramPersonalChatRules.request(thread:thread,prompt:"p",question:readExcerpt) == nil)
+precondition(GoldgramPersonalChatRules.request(thread:thread,prompt:"p",question:readExcerpt+"!",projectRead:true) == nil)
+
 let one = GoldgramPersonalChatRules.request(thread:thread,prompt:prompt,question:"first")!
 precondition(one.pairs == 0 && one.available == 0)
 thread.turns.append(.init(question:"first",answer:"answer one",truncated:false))
@@ -1401,6 +1406,10 @@ precondition(report.models.first(where:{$0.id == "bad"})!.contextLength == nil)
 precondition(report.models.sorted(by:GoldgramOUProtocol.catalogueOrder).first?.id == "large")
 precondition(GoldgramOUProtocol.modelIDURL("../bad") == nil && GoldgramOUProtocol.modelIDURL("a/b")?.contains("%2F") == true)
 let largePlan = GoldgramOUProtocol.contextPlan(model:large,fresh:true,requestedBytes:512000,output:16384)
+let projectExcerpt = String(repeating:"я",count:11000)
+precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:projectExcerpt,adaptive:true,personalPlan:largePlan,projectRead:true) != nil)
+precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:projectExcerpt,adaptive:true,personalPlan:largePlan) == nil)
+precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:projectExcerpt+"!",adaptive:true,personalPlan:largePlan,projectRead:true) == nil)
 precondition(largePlan.textBytes == 512000 && largePlan.outputTokens == 8192 && largePlan.expanded)
 precondition(GoldgramOUProtocol.contextPlan(model:large,fresh:false,requestedBytes:512000,output:16384).textBytes == 28000)
 precondition(GoldgramOUProtocol.contextPlan(model:nil,fresh:true,requestedBytes:512000,output:16384).textBytes == 28000)
@@ -2717,7 +2726,8 @@ precondition(!SearchTest.rejectAnalysis(dsResult,final:false))
 precondition(SearchTest.rejectAnalysis(dsResult,final:true))
 precondition(!SearchTest.rejectAnalysis("Вывод по проекту",final:true))
 precondition(!SearchTest.finalAnalysis(call:1,limit:5,inlineOU:true))
-precondition(SearchTest.finalAnalysis(call:2,limit:5,inlineOU:true))
+precondition(!SearchTest.finalAnalysis(call:2,limit:5,inlineOU:true))
+precondition(SearchTest.finalAnalysis(call:5,limit:5,inlineOU:true))
 precondition(SearchTest.finalAnalysis(call:1,limit:1,inlineOU:true))
 precondition(!SearchTest.finalAnalysis(call:2,limit:5,inlineOU:false))
 precondition(SearchTest.finalAnalysis(call:5,limit:5,inlineOU:false))
@@ -2738,6 +2748,15 @@ for bad in [first + "\n" + unsafe, first + "\n{", first + "\ntext", "[]",
             first + "\n" + second.replacingOccurrences(of:"GoldgramDeveloper",with:"sk-" + String(repeating:"x",count:20))] {
     precondition(SearchTest.searchBatch(bad) == [])
 }
+'''
+g06 = (root / "submodules/ChatListUI/Sources/GoldSourceSearch.swift").read_text()
+gd_fixture += "\n" + g06[:g06.index("\n}",g06.index("    static func best("))] + "\n" + g06[g06.index("    static func rangePiece("):g06.index("    private struct Node")] + "}\n"
+gd_fixture += r'''
+let source = "button.addTarget(self,action:#selector(start))\n\n@objc func start() {\n    client.fetch()\n}\n\nfunc fetch() {\n    finish()\n}\n\nfunc finish() {}"
+let proof = GoldSourceSearch.best(source,"Example.swift",["start","fetch","finish"],research:true)!
+precondition(Set(proof.sites).isSuperset(of:[0,2,6,10]))
+precondition(proof.sample(120).utf8.count <= 120)
+precondition(proof.sample(900).contains("L11"))
 '''
 with tempfile.TemporaryDirectory() as gd_tmp:
     gd_path = pathlib.Path(gd_tmp) / "search.swift"

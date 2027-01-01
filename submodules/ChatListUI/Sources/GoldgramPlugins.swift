@@ -2675,7 +2675,7 @@ final class GoldWorkspaceOU {
         }
         guard var data = GoldgramOUProtocol.payload(model:modelID,history:state.personalContext ? history : [],question:question,
             prompt:prompt,style:style,adaptive:true,personalOutputTokens:tuned.personalOutputTokens,personalPlan:plan,
-            personalLengthOverride:tuned.personalLengthOverride) else { complete(nil,false,"Запрос не помещается в контекст OU."); return }
+            personalLengthOverride:tuned.personalLengthOverride,projectRead:projectReview != nil) else { complete(nil,false,"Запрос не помещается в контекст OU."); return }
         if let depth {
             guard let adjusted = depth.apply(data,ou:true) else { complete(nil,false,"Ошибка выбора глубины OU."); return }
             data = adjusted
