@@ -2321,7 +2321,7 @@ private final class GoldDeveloper:UITableViewController {
             var consent:((String,String,@escaping ()->Void)->Void)?
             if let review = inlineReview {
                 let step = reviewStep
-                consent = { notice,body,launch in
+                consent = { [weak self] notice,body,launch in
                     var consumed = false
                     review(step+"\n"+notice,body) { [weak self] in
                         guard let self,!consumed,self.lease == slot else { return }
