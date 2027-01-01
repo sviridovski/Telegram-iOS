@@ -911,6 +911,24 @@ private enum GoldDeveloperPolicy {
         if first != "{" && first != "[" { return false }
         return final || (searchBatch(parsed)?.isEmpty == true && combinedLookup(parsed) == nil)
     }
+    struct AnalysisPass {
+        private var scope:[String] = []
+        private var next = 0
+        private var end = 0
+        mutating func allow(_ identity:[String],after call:Int,limit:Int) {
+            scope = identity
+            next = call+1
+            end = limit
+        }
+        mutating func take(_ identity:[String],call:Int,limit:Int) -> Bool {
+            guard !scope.isEmpty,scope == identity,limit == end,call == next,call <= end else {
+                self = AnalysisPass()
+                return false
+            }
+            next += 1
+            return true
+        }
+    }
     static func finalAnalysis(call:Int,limit:Int,inlineOU:Bool) -> Bool {
         call >= limit
     }
@@ -1554,6 +1572,11 @@ private final class GoldDeveloper:UITableViewController {
     var closeTurn:((Bool,String)->Void)?
     var inlineProgress:((String)->Void)?
     var inlineReview:((String,String,@escaping ()->Void)->Void)?
+    private var ouNotice = ""
+    var analysisRound:(identity:[String],call:Int,limit:Int,source:String)? {
+        guard analysisProvider == "OU",!directOUReport,!head.isEmpty,!ouNotice.isEmpty else { return nil }
+        return ([repo,branch,head,authorizationScope,agentTask,ouNotice],usedCalls+1,requestLimit,repo+" · "+branch+" · "+String(head.prefix(12)))
+    }
     func beginAnalysis(_ question:String) {
         guard active,inlineReview != nil else { return }
         initialTask = nil
@@ -2404,6 +2427,7 @@ private final class GoldDeveloper:UITableViewController {
                 let step = reviewStep
                 consent = { [weak self] notice,body,launch in
                     var consumed = false
+                    self?.ouNotice = notice
                     review(step+"\n"+notice,body) { [weak self] in
                         guard let self,!consumed,self.lease == slot else { return }
                         consumed = true
@@ -4120,11 +4144,12 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
     private var reviewInfo = ""
     private var reviewPayload = ""
     private var reviewExpanded = false
+    private var approveAnalysis:(detail:String,send:()->Void)?
     private var approveProject:(()->Void)?
     private var reviewRange:Range<Int> = 0..<0
     private func clearProjectReview() {
         reviewInfo = ""; reviewPayload = ""; reviewExpanded = false
-        approveProject = nil; reviewRange = 0..<0
+        approveAnalysis = nil; approveProject = nil; reviewRange = 0..<0
     }
     private var startTurn:(()->Void)?
     private var projectTrace = false
@@ -4176,6 +4201,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
                 guard self.status != message || !self.preview.isEmpty else { return }
                 self.preview = ""; self.status = message; self.render()
             }
+            var pass = GoldDeveloperPolicy.AnalysisPass()
             developer.inlineReview = { [weak self,weak developer] info,payload,send in
                 guard let self,let developer,developer.liveHost === self,self.active,self.ready else { return }
                 self.preview = ""
@@ -4183,6 +4209,33 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
                 self.traceProvider = developer.analysisProvider
                 self.reviewInfo = info
                 self.reviewPayload = payload
+                self.approveAnalysis = nil
+                if let round = developer.analysisRound {
+                    let identity = round.identity
+                    let call = round.call
+                    let limit = round.limit
+                    let start = { [weak self,weak developer] in
+                        guard let self,let developer,developer.liveHost === self,self.active,self.ready,self.projectCancel != nil else { return }
+                        self.clearProjectReview()
+                        self.clearTrace()
+                        self.projectTrace = true
+                        self.following = true
+                        self.status = "OU · запрос "+String(call)+" из "+String(limit)+"…"
+                        self.render()
+                        send()
+                    }
+                    if pass.take(identity,call:call,limit:limit) {
+                        start()
+                        return
+                    }
+                    if call < limit {
+                        let detail = "До "+String(limit-call+1)+" платных запросов, включая этот. Автоматически передавать в OU новые пути и фрагменты кода до конца этой задачи. Без правок. Стоп ■\n"+round.source
+                        self.approveAnalysis = (detail,{
+                            pass.allow(identity,after:call,limit:limit)
+                            start()
+                        })
+                    }
+                } else { pass = GoldDeveloperPolicy.AnalysisPass() }
                 self.approveProject = send
                 self.following = true
                 self.render()
@@ -4601,7 +4654,12 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
                 self.render()
             }
             if reviewExpanded { add("projectData",reviewPayload) }
-            add("Отправить в "+traceProvider,"Разрешить один запрос") { [weak self] in
+            if let batch = approveAnalysis {
+                add("Отправить в OU и продолжить поиск",batch.detail) { [weak self] in
+                    self?.approveAnalysis?.send()
+                }
+            }
+            add(approveAnalysis == nil ? "Отправить в "+traceProvider : "Только один запрос в OU",approveAnalysis == nil ? "Разрешить один запрос" : "Перед следующим шагом спрошу снова") { [weak self] in
                 guard let self,let send = self.approveProject else { return }
                 let provider = self.traceProvider
                 self.clearProjectReview()

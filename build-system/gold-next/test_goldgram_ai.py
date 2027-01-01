@@ -2729,6 +2729,21 @@ for bad in [mixed+" extra", String(mixed.dropLast()),"["+browse+","+browse+"]",
     precondition(SearchTest.rejectAnalysis(bad,final:false))
 }
 print("G06.3 mixed search and directory batch passed")
+var pass = SearchTest.AnalysisPass()
+let identity = ["repo","commit","model","question"]
+precondition(!pass.take(identity,call:1,limit:5))
+pass.allow(identity,after:1,limit:5)
+for round in 2...5 { precondition(pass.take(identity,call:round,limit:5)) }
+precondition(!pass.take(identity,call:6,limit:5))
+pass.allow(identity,after:1,limit:5)
+precondition(!pass.take(identity+["other"],call:2,limit:5))
+precondition(!pass.take(identity,call:2,limit:5))
+pass.allow(identity,after:2,limit:5)
+precondition(!pass.take(identity,call:3,limit:6))
+pass.allow(identity,after:2,limit:5)
+precondition(pass.take(identity,call:3,limit:5))
+precondition(!pass.take(identity,call:3,limit:5))
+print("G06.4 scoped OU rounds passed")
 let repoPaths = (0..<43).map { String(format:"Sources/File%02d.swift",$0) }
 let folders = ["Alpha/UI/App.swift","Alpha/UI/Loader.swift","Alpha/Root.swift","Beta/File.swift","README.md"]
 let topFolders = SearchTest.treePage(folders,"dir:/")!
