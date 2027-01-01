@@ -1,16 +1,8 @@
 # START_HERE — Goldgram
 
-## 01.01.2027 · goldGPT G06.4 · одно согласие на анализ
+## 01.01.2027 · G06.5 · диагностика DSML
 
-[#490](https://github.com/sviridovski/Telegram-iOS/actions/runs/53178273596) queued, попытка 1
-
-Код e983def9fb45a91f71de243382980fadee0e67cc, GoldgramAuthorSearch.swift и test_goldgram_ai.py перечитаны полностью. Gold Mind → чат проекта → OU → вопрос об анализе без правок → «Отправить в OU и продолжить поиск». Явное согласие на передачу новых путей и фрагментов в пределах показанного остатка платных запросов одной задачи. Выбор «Только один запрос в OU» сохраняет пошаговый режим. Проверить на iPhone переход 1 → 2 без повторного окна при выборе всей задачи, итог в чате, остановку и сброс согласия на новом вопросе. При смене ветки, SHA, модели, предупреждений или лимита требуется новая проверка. «Ответь сразу», DeepSeek, правки и публикация без изменений. Бюджет и проверки перед каждым запуском сохранены. Python py_compile прошёл. Полный CI и устройство пока не подтверждены.
-
-[#489](https://github.com/sviridovski/Telegram-iOS/actions/runs/53143790733) success, попытка 9, job 39 мин 30 с, AI и шаги кэша прошли. На iPhone «запрос 2 из 5», фрагменты 4 файлов. В askModel каждый шаг проходит через inlineReview с разовым подтверждением. Кэш Bazel восстановлен и сохранён, Mx восстановлен.
-
-[OU Lab](https://github.com/sviridovski/Telegram-iOS/actions/runs/53177822127) gold-ou-tests 0d906e9e0dddcd56542039ec2fac2bddb84d8c0a. Один разрешённый синтетический платный вызов deepseek-v4.1-flash-1214-uncensored-thinking, HTTP 200, SSE завершён, 71 + 96 токенов. Swift #489 принял search_code и list_tree. UI не проверен. Не публиковать секреты, ответы, рассуждения или баланс.
-
-[OU Lab итог](https://github.com/sviridovski/Telegram-iOS/actions/runs/53178148840) 63a982d3cac1657e2c21ea0bdffeae77655e8e8f. Второй отдельный платный вызов на синтетическом коде с инструкцией итогового анализа, HTTP 200, SSE, 351 + 629 токенов. Swift принял текст с кириллицей и именем класса. Итого 1147 токенов, исходники приложения не отправлялись. В Swift с заменой UIKit на тестовый экран проверены обработчик согласия и лимит. Реальная сквозная проверка iPhone открыта. На gold-ou-tests текущий специальный запуск проверяет итог, один вызов максимум 2048 токенов вывода, без повтора.
+[#490](https://github.com/sviridovski/Telegram-iOS/actions/runs/53178273596) success, попытка 1, job 22 мин 09 с. Swift G06.4 прошёл, Bazel восстановлен и сохранён, Mx восстановлен. iPhone подтвердил остановку на неподдерживаемом DSML (сам пакет неизвестен). Разовый режим штатно остановился перед 2/5, 4 файла. После разрешения продолжения получен текст. OU смешал проектный и обычный маршруты, сослался на GoldgramOUChatScreen.stream вместо GoldWorkspaceOU.run. Сохранить строгий отказ от исполнения непроверенных команд, использовать оставшийся бюджет только с согласием. В OU Lab ветка gold-ou-tests, одна разрешённая генерация на специальный запуск, без секретов и ответов в логах.
 
 **Постоянное требование владельца.** goldGPT отвечает прямо в чате на обычные вопросы без программирования, GitHub и ручного выбора режима. По проекту OU исследует весь доступный репозиторий без привязки к тестовому вопросу, сам находит источники и объясняет простыми словами. Технические подробности по запросу. Сохранять подтверждение передачи исходников и платных действий. Вопросы не разрешают правки.
 
@@ -24,14 +16,14 @@
 ## 2. Текущая контрольная точка (заменять, не дописывать историю)
 | Что | Состояние |
 | --- | --- |
-| Последняя установленная | #489, поиск доходит до повторного согласия 2/5, итог не подтверждён. |
+| Последняя установленная | #490, ошибка DSML при первом запуске, итог после нового запуска и продолжения с шага 2. |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
-| HEAD кода | e983def9fb45a91f71de243382980fadee0e67cc (#490) |
-| Последний CI | [#490](https://github.com/sviridovski/Telegram-iOS/actions/runs/53178273596) queued, попытка 1 |
+| HEAD кода | e983def9fb45a91f71de243382980fadee0e67cc |
+| Последний CI | #490 success |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
-| Блокер | #490 ожидает CI и проверки на iPhone. goldGPT — G05.2 до проверки на устройстве не принят. #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
+| Блокер | DSML останавливает #490. goldGPT — G05.2 до проверки на устройстве не принят. #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | Сверить CI #490, AI, кэш и IPA. Затем проверить согласие на iPhone. |
+| Следующее действие | Проверить переход к итогу при отказе парсера и разделение маршрутов. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | Цель CI | 15–20 минут с действующими проверками. История замеров в DECISIONS_LOG.md. |
 
