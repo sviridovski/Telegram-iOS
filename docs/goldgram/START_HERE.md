@@ -1,6 +1,12 @@
 # START_HERE — Goldgram
 
-## 02.01.2027 · G06.6 · платная проверка цепочки OU
+## 02.01.2027 · goldGPT G06.6 · общий диспетчер чтения OU
+
+[#492](https://github.com/sviridovski/Telegram-iOS/actions/runs/53219689613) queued, попытка 1. Код 760caa7ab5f70877d4990cafd10ce31a2d069eff. Два файла (GoldgramAuthorSearch.swift, test_goldgram_ai.py) полностью сверены с GitHub. G06.6 выделяет единый read-only протокол OU, нормализует JSON массив, объект, известные оболочки и поля, DSML; выполняет смешанные search_code/list_tree/read_file/find локально, передаёт объединённые результаты. Неизвестная или изменяющая команда не выполняется. Один шаг уточнения формата и максимум один итог при повторном отказе в пределах согласия/бюджета; последний вызов без инструментов. Повторные запросы к исходникам пропускаются. Секреты, пути, область согласия, суточный лимит и ограничение файлов сохранены. Обычный DeepSeek, правки и публикация без изменений. Доступ к файлам в пределах индекса и лимитов, не бесконечный. 
+
+[Полная проверка регрессий](https://github.com/sviridovski/Telegram-iOS/actions/runs/53219566222) gold-ou-tests 8b97ee1517379e22976eab4f5e4db0ee6f73819e success. Swift Linux собрал и исполнил полный фрагмент теста из test_goldgram_ai.py (G06.3–G06.6 и прежние проверки). Генераций 0. Python py_compile прошёл. В #491 шаг кэша Bazel восстановлен и сохранён, Mx восстановлен. 
+
+Приёмка после CI success: Gold Mind → OU → исходная задача → «Отправить в OU и продолжить поиск» один раз. Проверить, что пачка из 5 действий проходит, дополнительные шаги при прежних условиях автоматические, в конце текст. Если ошибка, сообщить скрин, не повторять оплату вручную. Полная проверка iOS и точность анализа остаются открытыми.
 
 [OU Lab](https://github.com/sviridovski/Telegram-iOS/actions/runs/53219302766) e2f3792ad8fed825901eb2e22f736b5fad797ebc success. Первый запуск 53219188763 остановлен компилятором теста до оплаты, выражение в тесте упрощено. Реальный следующий запуск 02:56 МСК: три HTTP 200 SSE, первый и второй ответ по пять проверенных операций, материалы 3 и 2 файлов соответственно, третий текстовый итог. Расход 1864+4273+7491=13628 токенов. Использован исходный вопрос владельца и ограниченные публичные фрагменты реального кода; фикстуры Linux вызывают фактические Swift-парсер и диспетчер с подменой UIKit/GitHub на локальные файлы. Смысл финального отчёта полностью не оценён, iPhone не проверен. Разрешённый спецзапуск лаборатории максимум 4 запроса, 4096 токенов вывода на вызов, без автоматического повтора, ключ только в окружении, логи без ответов и секретов.
 
@@ -20,12 +26,12 @@
 | --- | --- |
 | Последняя установленная | #491, после первого согласия отказ JSON (5). |
 | Резервный коммит | `f21f770bb312e005806b62f99b553266b6773414` (#310 accepted); #305 прежний общий резерв. |
-| HEAD кода | 566ce84d954ca94023dc24a0bc30ddf7d7387dde |
-| Последний CI | #491 success |
+| HEAD кода | 760caa7ab5f70877d4990cafd10ce31a2d069eff (#492) |
+| Последний CI | [#492](https://github.com/sviridovski/Telegram-iOS/actions/runs/53219689613) queued, попытка 1 |
 | Изолированный кандидат | [#316](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722), `goldgram-stability-diagnostics`, `94ef6b7e2a0c7484b04019b30b0233d2045d0a6e`; success; [IPA](https://github.com/sviridovski/Telegram-iOS/actions/runs/46309260722/artifacts/15332709571). Установлена и принята по общему отзыву пользователя 30.11; длительная проверка открыта. |
-| Блокер | Отказ JSON на #491. goldGPT — G05.2 до проверки на устройстве не принят. #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
+| Блокер | G06.6 ожидает CI и проверку устройства. goldGPT — G05.2 до проверки на устройстве не принят. #423 SUCCESS; earlier allocation failures cause unconfirmed. Mx observed #429, EN04/05 repair proof open. EN-01 additional dSYM access: repo public, coverage INCOMPLETE; P0 #402 SIGSEGV в initFileHooks (EN-02 candidate #405, CI success, общий device feedback positive; exact T10 subcases not evidenced), historical 0xDEAD10CC lock owner unproven; группировка #391 частичная, объём event 0 неизвестен; Jetsam 17 likely long-idle; extension Postbox SIGTRAP symbolicated, #396 narrow fix CI green, device pending. |
 | GoldAPI | 1.4.0, GGAPI 5, SDK 1.3.0, automation.scan, external.api и GGAPI.tools.  #322 profile-engine scoped local quota/result envelope, 521 V8 mock JS assertions +33 Swift fixture checks. |
-| Следующее действие | Дождаться полного Swift regression без оплаты, затем опубликовать G06.6. |
+| Следующее действие | Сверить CI G06.6, AI, кэш и IPA; проверить на iPhone после success. |
 | Открытые проверки | #301 отдельные OR/словоформы, подсветка/спойлеры, архив, отмена, переход/возврат, DeepSeek; #299 CRUD, сохранение после перезапуска, команды/меню, отмена, лимиты, доступность; #296 реальные оценки новых запросов, перезапуск, лимит/пороги, очистка/отмена/изоляция/периоды отдельно не подтверждены; #295 индивидуальные команды; #293 SSE/Stop/partial и граничные случаи; #292 шаблоны; #291 граничные проверки; #290 ручной импорт/вставка/отмена/негативные случаи; #286 пункт 1, поиск по датам, расширенные разрешения. |
 | Цель CI | 15–20 минут с действующими проверками. История замеров в DECISIONS_LOG.md. |
 
