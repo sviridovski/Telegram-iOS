@@ -2754,7 +2754,14 @@ precondition(!SearchTest.canFinishAfterDSML(brokenDSML,final:false,used:1,limit:
 precondition(!SearchTest.canFinishAfterDSML(brokenDSML,final:false,used:1,limit:5,evidence:false))
 precondition(!SearchTest.canFinishAfterDSML(brokenDSML+" sk-"+String(repeating:"x",count:30),final:false,used:1,limit:5,evidence:true))
 precondition(!SearchTest.canFinishAfterDSML("plain",final:false,used:1,limit:5,evidence:true))
-precondition(SearchTest.analysisPrompt(final:false).utf8.count <= 3200)
+for final in [false,true] {
+    for corrected in [false,true] {
+        let prompt = SearchTest.analysisPrompt(final:final,corrected:corrected)
+        precondition(prompt.utf8.count <= 3200, "analysis prompt exceeds wire budget")
+        precondition(prompt.contains("search_code") == !final)
+        precondition(prompt.contains("Предыдущий формат не принят") == (!final && corrected))
+    }
+}
 print("G06.5 DSML final-only checks passed")
 
 let five = ["func send","func submit","GoldMindPolicy","completionURL","GoldMindClient"]
@@ -2844,7 +2851,11 @@ for bad in [first + "\n" + unsafe, first + "\n{", first + "\ntext", "[]",
 }
 '''
 g06 = (root / "submodules/ChatListUI/Sources/GoldSourceSearch.swift").read_text()
-gd_fixture += "\n" + g06[:g06.index("\n}",g06.index("    static func best("))] + "\n" + g06[g06.index("    static func rangePiece("):g06.index("    private struct Node")] + "}\n"
+# Compile the complete Foundation search implementation (including its extensions).
+# The mirror adapter depends on the separately tested repository cache.
+mirror_start = g06.index("@available(iOS 15.0, *)\nextension GoldProjectMirror {")
+mirror_end = g06.index("// G04. Only analyse files", mirror_start)
+gd_fixture += "\n" + g06[:mirror_start] + g06[mirror_end:] + "\n"
 gd_fixture += r'''
 let source = "button.addTarget(self,action:#selector(start))\n\n@objc func start() {\n    client.fetch()\n}\n\nfunc fetch() {\n    finish()\n}\n\nfunc finish() {}"
 let proof = GoldSourceSearch.best(source,"Example.swift",["start","fetch","finish"],research:true)!
