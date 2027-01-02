@@ -1,4 +1,4 @@
-name: Gold Mind provider catalogue lab
+name: Gold Mind automatic text chat lab
 on:
   push:
     branches: [gold-ou-tests]
@@ -13,13 +13,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'a51906476ce07bda526d84ba858d286efa9b964d'
+          ref: 'd5d0e5100c366aa7a0f7429b6c141771801af27e'
           fetch-depth: 1
           sparse-checkout: |
             submodules/ChatListUI/Sources
             build-system/gold-next
           persist-credentials: false
-      - name: Run exact failed AI preflight section and remaining changed contracts
+      - name: Parse production Swift and run offline production contracts
         shell: bash
         run: |
           set -eu
@@ -33,20 +33,9 @@ jobs:
           start = tests.index('# Gold Developer: replay the two searches')
           mirror = tests.index('# G02: test the actual cache')
           external = tests.index('# G06.9 external API catalogue')
-          # Run the same failing test and all subsequent relevant checks.
-          # Unchanged G02 uses CryptoKit on macOS; original CI will run it.
-          import re, traceback
-          real_run = subprocess.run
-          def diagnostic_run(args, **kw):
-              try:
-                  return real_run(args, **kw)
-              except subprocess.CalledProcessError:
-                  if args[0] == 'swift':
-                      p = pathlib.Path(args[-1])
-                      for i, line in enumerate(p.read_text().splitlines(), 1):
-                          if 'precondition(' in line: print(f'{p.name}:{i} {line}', flush=True)
-                  raise
-          subprocess.run = diagnostic_run
+          ou_start = tests.index('# OpenUncensored pure API contracts')
+          ou_end = tests.index("assert 'GoldgramAI.OpenUncensored.v1'",ou_start)
+          exec(compile(tests[ou_start:ou_end], 'ou-payload-fixture', 'exec'))
           exec(compile(tests[start:mirror], 'preflight-search-router', 'exec'))
           exec(compile(tests[external:], 'preflight-provider-catalogue', 'exec'))
           PY
