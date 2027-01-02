@@ -1,6 +1,12 @@
 # DECISIONS_LOG — engineering history, evidence and recovery
 
-## 02.01.2027 · G06.9 · каталог сторонних провайдеров · CI #495 queued
+## 02.01.2027 · G06.9b · Gold Mind · [CI #496](https://github.com/sviridovski/Telegram-iOS/actions/runs/53328197098) queued
+
+Исходная ветка gold-next-243-author-search, HEAD `a51906476ce07bda526d84ba858d286efa9b964d`. Один коммит поверх #495. [#495](https://github.com/sviridovski/Telegram-iOS/actions/runs/53292995521) упала на шаге 7 до Bazel и IPA. Тест собирал неполный GoldSourceSearch без fixture(_:), Swift пытался вызвать одноимённый словарь. Теперь включены расширения поиска кроме отдельно проверяемого адаптера зеркала. [Lab #2](https://github.com/sviridovski/Telegram-iOS/actions/runs/53296914445) затем выявила превышение 3200 байт в analysisPrompt. Сократили инструкцию, включили подсказку коррекции в проверяемую функцию, тестируем все четыре сочетания final и corrected при прежнем лимите.
+
+[Lab #3](https://github.com/sviridovski/Telegram-iOS/actions/runs/53297226803) SUCCESS на текущем HEAD. Swift parse, py_compile, регрессии поиска и чтения, маршрутизация, каталог и выбор модели прошли без платных вызовов. Полная iOS-сборка и работа на устройстве ещё не подтверждены. Следующий шаг — сверить CI #496, при успехе проверить каталог, обычный чат и поиск по проекту по чек-листу ниже. Не запускать дубликат.
+
+## 02.01.2027 · G06.9 · каталог сторонних провайдеров · CI #495 failure
 
 **Текущий исходный HEAD** `5bdf83d12cbd8e7b336a3c700ac921b415a9735c` (ровно +1 коммит поверх #494, четыре файла). [CI #495](https://github.com/sviridovski/Telegram-iOS/actions/runs/53292995521) queued; IPA/устройство пока не приняты. Предыдущий #494 (SHA b737e9c7535f0c551daaa9f0006273b23725c903, run 53290693563) failure, jobs API пуст; причина не доказана. Не создавать дополнительные сборки до результата #495.
 
