@@ -2680,18 +2680,18 @@ final class GoldWorkspaceOU {
         guard let profile = GoldMindExternalStore(account:account).profile(selection) else { return "API · профиль недоступен" }
         return profile.name+" · "+profile.model
     }
-    private func runExternal(presenter:UIViewController,selection:String,history:[[String:String]],prompt:String,question:String,style:GoldgramOUResponseStyle,maximum:Bool,photo:Data?,outputLimit:Int?,trace:((String,Bool)->Void)?,projectReview:((String,String,@escaping ()->Void)->Void)?,cacheUsage:(([String:Int])->Void)?,valid:@escaping ()->Bool,progress:@escaping (String)->Void,complete:@escaping (String?,Bool,String)->Void) {
+    private func runExternal(presenter:UIViewController,selection:String,history:[[String:String]],prompt:String,question:String,style:GoldgramOUResponseStyle,maximum:Bool,photo:Data?,outputLimit:Int?,automaticMind:Bool,confirm:Bool,trace:((String,Bool)->Void)?,projectReview:((String,String,@escaping ()->Void)->Void)?,cacheUsage:(([String:Int])->Void)?,valid:@escaping ()->Bool,progress:@escaping (String)->Void,complete:@escaping (String?,Bool,String)->Void) {
         let providers = GoldMindExternalStore(account:account)
         guard valid(),goldgramAIAllowed(account:account),session == nil,
               let profile = providers.profile(selection),let key = providers.key(profile),
               let url = GoldMindExternalProfile.safeEndpoint(profile.endpoint) else { complete(nil,false,"Добавьте или выберите действующий профиль API."); return }
         guard photo == nil else { complete(nil,false,"Пользовательские API пока поддерживают текст, без фото."); return }
-        let limit = GoldgramOUProtocol.personalOutputBudget(length:maximum ? "unbounded" : style.length,override:outputLimit)
+        let limit:Int? = automaticMind ? nil : GoldgramOUProtocol.personalOutputBudget(length:maximum ? "unbounded" : style.length,override:outputLimit)
         guard let body = profile.body(history:history,prompt:prompt,question:question,limit:limit) else {
             complete(nil,false,"Контекст API превышает допустимый размер."); return
         }
-        let review = ([prompt]+history.compactMap{$0["content"]}+[question]).joined(separator:"\n\n")
-        let notice = profile.name+" · "+profile.model+"\n"+profile.endpoint+"\nПлатный запрос "+profile.name+" · до "+String(limit)+" токенов. Стоимость и лимиты определяет провайдер."
+        let budget = limit.map { "до "+String($0)+" токенов" } ?? "автоматический лимит провайдера"
+        let notice = profile.name+" · "+profile.model+"\n"+profile.endpoint+"\nПлатный запрос "+profile.name+" · "+budget+". Стоимость и лимиты определяет провайдер."
         let check = { [weak self] () -> Bool in
             guard let self,valid(),goldgramAIAllowed(account:self.account) else { return false }
             return providers.profile(selection) == profile && providers.key(profile) == key
@@ -2702,7 +2702,7 @@ final class GoldWorkspaceOU {
             started = true
             let operation = UUID()
             self.externalOperation = operation
-            let transport = GoldgramSSETransport(providerName:"API",largeResponse:true,extendedResponse:limit > 16384,displayOUTrace:trace != nil,update:{ [weak self] value in
+            let transport = GoldgramSSETransport(providerName:"API",largeResponse:true,extendedResponse:automaticMind || (limit ?? 0) > 16384,displayOUTrace:trace != nil,updateInterval:automaticMind ? 0.4 : 0.15,update:{ [weak self] value in
                 guard let self,self.externalOperation == operation else { return }
                 guard check() else { self.cancel(); complete(nil,false,"Профиль API изменился."); return }
                 if !value.ouTrace.isEmpty { trace?(value.ouTrace,value.traceClipped) }
@@ -2737,6 +2737,10 @@ final class GoldWorkspaceOU {
             self.session = session
             session.dataTask(with:request).resume()
         }
+        if automaticMind && !confirm && projectReview == nil { launch(); return }
+        guard let json = (try? JSONSerialization.jsonObject(with:body)) as? [String:Any],
+              let messages = json["messages"] as? [[String:String]],messages.last?["content"] == question else { complete(nil,false,"Не удалось проверить данные перед отправкой."); return }
+        let review = messages.compactMap{$0["content"]}.joined(separator:"\n\n")
         if let projectReview { projectReview(notice,review,launch); return }
         let alert = UIAlertController(title:"Передать данные в "+profile.name+"?",message:notice+"\n\n"+review,preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Отмена",style:.cancel) { _ in complete(nil,false,"Отменено") })
@@ -2753,10 +2757,12 @@ final class GoldWorkspaceOU {
         close?(.stopped,[:])
     }
     func run(presenter:UIViewController,modelID requestedID:String,history:[[String:String]],prompt:String,question:String,
-             style:GoldgramOUResponseStyle,maximum:Bool,confirm:Bool,photo:Data? = nil,depth:GoldReasoningDepth? = nil,outputLimit:Int? = nil,trace:((String,Bool)->Void)? = nil,projectReview:((String,String,@escaping ()->Void)->Void)? = nil,cacheUsage:(([String:Int])->Void)? = nil,valid:@escaping ()->Bool,
+             style:GoldgramOUResponseStyle,maximum:Bool,confirm:Bool,photo:Data? = nil,depth:GoldReasoningDepth? = nil,outputLimit:Int? = nil,automaticMind:Bool = false,trace:((String,Bool)->Void)? = nil,projectReview:((String,String,@escaping ()->Void)->Void)? = nil,cacheUsage:(([String:Int])->Void)? = nil,valid:@escaping ()->Bool,
              progress:@escaping (String)->Void,complete:@escaping (String?,Bool,String)->Void) {
+        // This path is only for a normal text turn, never for repository dispatch or attachments.
+        let simple = automaticMind && projectReview == nil && photo == nil
         if GoldMindExternalProfile.custom(requestedID) {
-            runExternal(presenter:presenter,selection:requestedID,history:history,prompt:prompt,question:question,style:style,maximum:maximum,photo:photo,outputLimit:outputLimit,trace:trace,projectReview:projectReview,cacheUsage:cacheUsage,valid:valid,progress:progress,complete:complete)
+            runExternal(presenter:presenter,selection:requestedID,history:history,prompt:prompt,question:question,style:style,maximum:maximum,photo:photo,outputLimit:outputLimit,automaticMind:simple,confirm:confirm,trace:trace,projectReview:projectReview,cacheUsage:cacheUsage,valid:valid,progress:progress,complete:complete)
             return
         }
         guard let p = commander(),valid() else { complete(nil,false,"Включите AI Commander и проверьте разрешения."); return }
@@ -2764,7 +2770,7 @@ final class GoldWorkspaceOU {
         let storage = GoldgramOUCoreStore(account:scope)
         let credential = GoldgramOUCredential(account:scope)
         let state = storage.read()
-        let modelID = depth?.variant(requestedID) ?? requestedID
+        let modelID = simple ? requestedID : (depth?.variant(requestedID) ?? requestedID)
         guard state.personalModels.contains(where:{ $0.id == modelID }) else {
             complete(nil,false,"Добавьте в AI Commander модель "+modelID+" или верните настройки модели."); return
         }
@@ -2774,15 +2780,15 @@ final class GoldWorkspaceOU {
         tuned.responseStyle = style
         tuned.personalLengthOverride = maximum ? "unbounded" : nil
         tuned.personalOutputTokens = outputLimit ?? (maximum ? state.personalOutputTokens : nil)
-        let plan = tuned.personalPlan(for:modelID,explicitMindLimit:outputLimit != nil)
-        if let requested = outputLimit, requested > GoldgramOUProtocol.standardPersonalOutputLimit, plan.outputTokens < requested {
+        let plan = simple ? GoldgramOUProtocol.automaticMindPlan(model:model,fresh:state.metadataFresh(modelID),requestedBytes:state.personalContextBytes ?? 28000) : tuned.personalPlan(for:modelID,explicitMindLimit:outputLimit != nil)
+        if !simple,let requested = outputLimit, requested > GoldgramOUProtocol.standardPersonalOutputLimit, plan.outputTokens < requested {
             complete(nil,false,"Выбрано \(requested). По каталогу OU доступно не более \(plan.outputTokens) до учёта запроса. Обновите каталог, уменьшите лимит или смените модель. Запрос не отправлен.")
             return
         }
         guard var data = GoldgramOUProtocol.payload(model:modelID,history:state.personalContext ? history : [],question:question,
-            prompt:prompt,style:style,adaptive:true,personalOutputTokens:tuned.personalOutputTokens,personalPlan:plan,
-            personalLengthOverride:tuned.personalLengthOverride,projectRead:projectReview != nil) else { complete(nil,false,"Запрос не помещается в контекст OU."); return }
-        if let depth {
+            prompt:prompt,style:simple ? nil : style,adaptive:true,personalOutputTokens:simple ? nil : tuned.personalOutputTokens,personalPlan:plan,
+            personalLengthOverride:simple ? nil : tuned.personalLengthOverride,projectRead:projectReview != nil,automaticMind:simple) else { complete(nil,false,"Запрос не помещается в контекст OU."); return }
+        if !simple,let depth {
             guard let adjusted = depth.apply(data,ou:true) else { complete(nil,false,"Ошибка выбора глубины OU."); return }
             data = adjusted
         }
@@ -2797,8 +2803,8 @@ final class GoldWorkspaceOU {
         }
         let usage = p.grants.contains("gold.ai.usage")
         var warnings = storage.financeWarnings(projected:GoldgramOUProtocol.requestEstimate(data,model:model)?.cost,canUsage:usage,canBalance:p.grants.contains("gold.ai.balance"))
-        if let outputLimit,plan.outputTokens < outputLimit { warnings.append("Лимит снижен до \(plan.outputTokens) токенов. Проверьте возможности модели и обновите каталог OU.") }
-        if plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit && (!tuned.metadataFresh(modelID) || model.maxOutput == nil || model.contextLength == nil) {
+        if !simple,let outputLimit,plan.outputTokens < outputLimit { warnings.append("Лимит снижен до \(plan.outputTokens) токенов. Проверьте возможности модели и обновите каталог OU.") }
+        if !simple && plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit && (!tuned.metadataFresh(modelID) || model.maxOutput == nil || model.contextLength == nil) {
             warnings.append("Возможности модели не подтверждены. OU может отклонить запрос или ограничить генерацию.")
         }
         if photo != nil { warnings.append("Стоимость обработки изображения в предварительную оценку не входит.") }
@@ -2829,8 +2835,8 @@ final class GoldWorkspaceOU {
                     _ = storage.writeFinance(ledger)
                 }
             }
-            let large = plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit
-            let transport = GoldgramSSETransport(providerName:"OpenUncensored",largeResponse:true,extendedResponse:large,displayOUTrace:trace != nil,update:{ [weak self] value in
+            let large = simple || plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit
+            let transport = GoldgramSSETransport(providerName:"OpenUncensored",largeResponse:true,extendedResponse:large,displayOUTrace:trace != nil,updateInterval:simple ? 0.4 : 0.15,update:{ [weak self] value in
                 guard let self,self.finish != nil else { return }
                 guard check() else { self.cancel(); complete(nil,false,"Доступ к OU изменился."); return }
                 if !value.ouTrace.isEmpty { trace?(value.ouTrace,value.traceClipped) }
@@ -2870,7 +2876,7 @@ final class GoldWorkspaceOU {
             session.dataTask(with:request).resume()
         }
         let document = GoldgramPersonalChatRules.Document.requiresConfirmation(String(decoding:data,as:UTF8.self))
-        if projectReview != nil || modelID != requestedID || photo != nil || confirm || document || !warnings.isEmpty || state.isManualPersonal(modelID) || plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit {
+        if projectReview != nil || modelID != requestedID || photo != nil || confirm || document || !warnings.isEmpty || state.isManualPersonal(modelID) || (!simple && plan.outputTokens > GoldgramOUProtocol.standardPersonalOutputLimit) {
             let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any]
             let lines = (json?["messages"] as? [[String:String]] ?? []).compactMap { $0["content"] }
             if let projectReview,photo == nil {

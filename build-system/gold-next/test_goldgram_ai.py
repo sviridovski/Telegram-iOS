@@ -1457,6 +1457,23 @@ precondition(String(data:unboundedBody,encoding:.utf8)!.contains("без зад�
 precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:"Q",personalLengthOverride:"detailed") == nil)
 precondition(GoldgramOUProtocol.payload(model:"large",history:[],question:"Q",adaptive:true,personalLengthOverride:"bad") == nil)
 precondition(GoldgramOUProtocol.personalOutputBudget(length:"detailed") == 16384 && GoldgramOUProtocol.personalOutputBudget(length:"unbounded") == 16384)
+// Gold Mind automatic text mode must not impose the old word-count instruction.
+let autoUnknown = GoldgramOUProtocol.automaticMindPlan(model:nil,fresh:false,requestedBytes:512000)
+precondition(autoUnknown.outputTokens == 65536 && autoUnknown.textBytes == 28000)
+var autoSmall = GoldgramOUProtocol.Model(id:"test-small",input:nil,output:nil)
+autoSmall.contextLength = 32768
+autoSmall.maxOutput = 12000
+let autoKnown = GoldgramOUProtocol.automaticMindPlan(model:autoSmall,fresh:true,requestedBytes:512000)
+precondition(autoKnown.outputTokens == 12000 && autoKnown.inputLimit == 20512 && autoKnown.textBytes == 20512)
+let autoStale = GoldgramOUProtocol.automaticMindPlan(model:autoSmall,fresh:false,requestedBytes:512000)
+precondition(autoStale.outputTokens == 12000 && autoStale.textBytes <= 28000)
+let autoBody = GoldgramOUProtocol.payload(model:"test-small",history:[["role":"user","content":"previous"],["role":"assistant","content":"answer"]],question:"Swift 6",prompt:"neutral",adaptive:true,personalPlan:autoKnown,automaticMind:true)!
+let autoJSON = try! JSONSerialization.jsonObject(with:autoBody) as! [String:Any]
+let autoMessages = autoJSON["messages"] as! [[String:String]]
+precondition(autoMessages.count == 4 && autoMessages[0]["content"] == "neutral" && autoMessages.last?["content"] == "Swift 6")
+precondition(autoJSON["max_tokens"] as? Int == 12000 && autoJSON["stream"] as? Bool == true && autoJSON["temperature"] == nil)
+precondition(GoldgramOUProtocol.payload(model:"test-small",history:[],question:"q",adaptive:true,personalPlan:autoKnown,projectRead:true,automaticMind:true) == nil)
+precondition(GoldgramOUProtocol.payload(model:"test-small",history:[],question:"q",style:GoldgramOUResponseStyle(),adaptive:true,personalPlan:autoKnown,automaticMind:true) == nil)
 print("OpenUncensored API fixtures passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
@@ -3193,6 +3210,16 @@ func checkProvider() throws {
     let obj = try JSONSerialization.jsonObject(with:body) as! [String:Any]
     precondition(obj["model"] as? String == second.model && obj["max_completion_tokens"] as? Int == 4096 && obj["max_tokens"] == nil)
     precondition(obj["stream"] as? Bool == true && obj["Authorization"] == nil)
+    let autoBody = second.body(history:[],prompt:"",question:"Swift 6",limit:nil)!
+    let auto = try JSONSerialization.jsonObject(with:autoBody) as! [String:Any]
+    let messages = auto["messages"] as! [[String:String]]
+    precondition(auto["max_tokens"] == nil && auto["max_completion_tokens"] == nil && auto["temperature"] == nil && auto["stream"] as? Bool == true)
+    precondition(messages == [["role":"user","content":"Swift 6"]])
+    let many = (0..<80).flatMap { [["role":"user","content":"Q"+String($0)],["role":"assistant","content":"A"+String($0)]] }
+    let trimmed = try JSONSerialization.jsonObject(with:second.body(history:many,prompt:"",question:"new",limit:nil)!) as! [String:Any]
+    let kept = trimmed["messages"] as! [[String:String]]
+    precondition(kept.count == 121 && kept.first?["content"] == "Q20" && kept.last?["content"] == "new")
+    precondition(second.body(history:[["role":"assistant","content":"bad"]],prompt:"",question:"new",limit:nil) == nil)
     precondition(second.body(history:[["role":"system","content":"untrusted"]],prompt:"p",question:"q",limit:4096) == nil)
     let encoded = try JSONEncoder().encode(loaded)
     precondition(!String(decoding:encoded,as:UTF8.self).contains(key))
@@ -3220,3 +3247,15 @@ assert 'placeholder == "API-ключ"' in g01_source
 assert '("ID модели","")' not in g01_source.split("private func addExternalProvider()",1)[1].split("private func tuning()",1)[0]
 assert 'add("Отправить в "+traceProvider+" и продолжить поиск"' in g01_source
 assert 'externalCatalogue?.invalidateAndCancel()' in g01_source
+
+# Automatic normal chat: source wiring, separate from project and explicit share confirmation.
+mind = g01_source.split("private final class GoldMindScreen:",1)[1]
+workspace_ou = (root / "submodules/ChatListUI/Sources/GoldgramPlugins.swift").read_text().split("final class GoldWorkspaceOU {",1)[1].split("final class GoldgramPluginManager",1)[0]
+assert 'automaticMind:simple' in mind and 'outputLimit:simple ? nil : o.ouLimit' in mind
+assert 'traceOpen = !automaticTurn' in mind and 'refresh && !automaticTurn' in mind
+assert 'projectReview == nil && photo == nil' in workspace_ou
+assert 'if let projectReview { projectReview(notice,review,launch); return }' in workspace_ou
+assert 'if automaticMind && !confirm && projectReview == nil { launch(); return }' in workspace_ou
+assert '|| confirm || document || !warnings.isEmpty || state.isManualPersonal(modelID)' in workspace_ou
+assert 'cfg.timeoutIntervalForResource = 1800' in workspace_ou
+print("Gold Mind automatic text and separate project approval wiring passed")

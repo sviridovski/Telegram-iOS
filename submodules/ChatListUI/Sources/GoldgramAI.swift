@@ -868,6 +868,19 @@ enum GoldgramOUProtocol {
         let bytes = max(0,min(allowed,inputLimit ?? allowed))
         return .init(window:window,textBytes:bytes,jsonBytes:bytes > 28000 ? bytes*2+20000 : 48000,inputLimit:inputLimit,outputTokens:reserve)
     }
+    // Automatic Gold Mind text chat offers a generous total generation budget,
+    // clamped to any advertised output/window limits. Stale or missing metadata
+    // is not treated as a verified capability. Never enlarge the input budget on stale metadata.
+    static func automaticMindPlan(model: Model?, fresh: Bool, requestedBytes: Int) -> ContextPlan {
+        let requestedOutput = personalOutputLimits.last ?? standardPersonalOutputLimit
+        let window = model?.contextLength
+        let reserve = max(1,min(requestedOutput,model?.maxOutput ?? requestedOutput,window.map { max(1,$0/2) } ?? requestedOutput))
+        let inputLimit = window.map { max(0,$0-reserve-256) }
+        let requested = personalContextBudgets.contains(requestedBytes) ? requestedBytes : 28000
+        let allowed = fresh && window != nil ? requested : min(requested,28000)
+        let bytes = max(0,min(allowed,inputLimit ?? allowed))
+        return .init(window:window,textBytes:bytes,jsonBytes:bytes > 28000 ? bytes*2+20000 : 48000,inputLimit:inputLimit,outputTokens:reserve)
+    }
     // UTF-8 bytes + message framing is deliberately conservative, not a tokenizer.
     static func inputEstimate(_ messages: [[String:String]]) -> Int {
         messages.reduce(64) { $0 + ($1["content"] ?? "").utf8.count + 16 }
@@ -933,7 +946,7 @@ enum GoldgramOUProtocol {
         return result.valid ? result : nil
     }
     static func credits(_ data: Data) -> Double? { creditSnapshot(data)?.remaining }
-    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil, customInstruction: String? = nil, adaptive: Bool = false, personalOutputTokens: Int? = nil, personalPlan: ContextPlan? = nil, personalLengthOverride: String? = nil, projectRead: Bool = false) -> Data? {
+    static func payload(model: String, history: [[String:String]], question: String, prompt: String? = nil, style: GoldgramOUResponseStyle? = nil, streaming: Bool = true, task: String? = nil, memory: GoldgramOUMemory? = nil, customInstruction: String? = nil, adaptive: Bool = false, personalOutputTokens: Int? = nil, personalPlan: ContextPlan? = nil, personalLengthOverride: String? = nil, projectRead: Bool = false, automaticMind: Bool = false) -> Data? {
         // Every nonempty history message consumes at least one byte. Adaptive personal history is bounded by bytes, not a pair setting.
         guard !adaptive || (task == nil && customInstruction == nil), personalPlan == nil || adaptive else { return nil }
         guard personalOutputTokens.map({ adaptive && personalOutputLimits.contains($0) }) ?? true,
@@ -952,8 +965,9 @@ enum GoldgramOUProtocol {
                   !customInstruction.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
                   customInstruction.utf16.count <= 1200, customInstruction.utf8.count <= 3200 else { return nil }
         }
-        let effectiveStyle = adaptive ? (style ?? GoldgramOUResponseStyle()) : style
-        let personalLength: String? = adaptive ? "Приоритет длины видимого ответа: выбранный режим важнее противоречащих указаний профиля и длины предыдущих ответов. Не копируй их объём. Это не лимит скрытых рассуждений. Заверши мысль. " + personalLengthInstruction(personalLengthOverride ?? effectiveStyle?.length ?? "medium") : nil
+        guard !automaticMind || (adaptive && !projectRead && task == nil && style == nil && personalLengthOverride == nil) else { return nil }
+        let effectiveStyle = automaticMind ? nil : (adaptive ? (style ?? GoldgramOUResponseStyle()) : style)
+        let personalLength: String? = adaptive && !automaticMind ? "Приоритет длины видимого ответа: выбранный режим важнее противоречащих указаний профиля и длины предыдущих ответов. Не копируй их объём. Это не лимит скрытых рассуждений. Заверши мысль. " + personalLengthInstruction(personalLengthOverride ?? effectiveStyle?.length ?? "medium") : nil
         let baseSystem = [task,customInstruction,prompt,effectiveStyle?.instruction,personalLength].compactMap { $0 }.joined(separator:"\n\n")
         guard baseSystem.utf8.count <= (adaptive ? 5200 : (customInstruction != nil ? 8500 : (task == nil ? 4096 : 5200))) else { return nil }
         // Memory is allowed only for a personal request; Telegram passes a task.
@@ -2582,14 +2596,33 @@ struct GoldMindExternalProfile: Codable, Equatable {
         guard Self.validModel(chosen),models.contains(chosen) else { return nil }
         return GoldMindExternalProfile(id:id,name:name,endpoint:endpoint,model:chosen,tokenField:tokenField,catalog:catalog)
     }
-    func body(history:[[String:String]],prompt:String,question:String,limit:Int) -> Data? {
-        guard valid,Self.validModel(model),(1...65536).contains(limit),!question.isEmpty,question.utf8.count <= 22000,
-              prompt.utf8.count <= 16000,history.count <= 120 else { return nil }
+    func body(history:[[String:String]],prompt:String,question:String,limit:Int?) -> Data? {
+        guard valid,Self.validModel(model),limit.map({ (1...65536).contains($0) }) ?? true,!question.isEmpty,question.utf8.count <= 22000,
+              prompt.utf8.count <= 16000,history.count <= (limit == nil ? 28000 : 120) else { return nil }
         guard history.allSatisfy({ ["user","assistant"].contains($0["role"] ?? "") && $0["content"] != nil && $0.count == 2 }) else { return nil }
-        let messages = [["role":"system","content":prompt]]+history+[["role":"user","content":question]]
-        let json:[String:Any] = ["model":model,"messages":messages,"stream":true,tokenField:limit]
-        guard let data = try? JSONSerialization.data(withJSONObject:json),data.count <= 192000 else { return nil }
-        return data
+        let system = prompt.isEmpty ? [] : [["role":"system","content":prompt]]
+        let current = [["role":"user","content":question]]
+        var first = 0
+        if limit == nil {
+            // Automatic history is bounded to complete newest exchange pairs.
+            guard history.count % 2 == 0,history.enumerated().allSatisfy({ $0.element["role"] == ($0.offset % 2 == 0 ? "user" : "assistant") }) else { return nil }
+            first = history.count
+            var bytes = prompt.utf8.count+question.utf8.count
+            while first >= 2 && history.count-first < 120 {
+                let size = (history[first-2]["content"] ?? "").utf8.count+(history[first-1]["content"] ?? "").utf8.count+32
+                guard size <= 160000-bytes else { break }
+                bytes += size; first -= 2
+            }
+        }
+        while true {
+            let messages = system+Array(history.dropFirst(first))+current
+            var json:[String:Any] = ["model":model,"messages":messages,"stream":true]
+            if let limit { json[tokenField] = limit }
+            guard let data = try? JSONSerialization.data(withJSONObject:json) else { return nil }
+            if data.count <= 192000 { return data }
+            guard limit == nil,first < history.count else { return nil }
+            first += 2
+        }
     }
 }
 
@@ -3263,10 +3296,11 @@ final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked S
     private var lastUpdate = Date.distantPast
     private let providerName: String
     private let keepIncomplete: Bool
+    private let updateInterval: TimeInterval
     private let update: (GoldgramSSEParser) -> Void
     private let result: (GoldgramSSEParser?, String?) -> Void
-    init(webSearch: Bool = false, providerName: String = "DeepSeek", largeResponse: Bool = false, extendedResponse: Bool = false, displayOUTrace: Bool = false, projectTrace: Bool = false, update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
-        self.providerName = providerName; self.keepIncomplete = largeResponse
+    init(webSearch: Bool = false, providerName: String = "DeepSeek", largeResponse: Bool = false, extendedResponse: Bool = false, displayOUTrace: Bool = false, projectTrace: Bool = false, updateInterval: TimeInterval = 0.15, update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
+        self.providerName = providerName; self.keepIncomplete = largeResponse; self.updateInterval = updateInterval
         var initial = GoldgramSSEParser(webSearch:webSearch,largeResponse:largeResponse,extendedResponse:extendedResponse)
         initial.displayOUTrace = (displayOUTrace && ["OpenUncensored","API"].contains(providerName)) || (projectTrace && providerName == "DeepSeek" && !webSearch)
         self.parser = initial
@@ -3285,7 +3319,7 @@ final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked S
         guard !finished else { return }
         guard parser.feed(data) else { finish(keepIncomplete ? parser : nil, providerName == "OpenUncensored" ? GoldgramOUTransportFailure.paid("Некорректный или слишком большой поток SSE.") : "Некорректный или слишком большой поток SSE."); dataTask.cancel(); return }
         if parser.done { finish(parser, nil); return }
-        if Date().timeIntervalSince(lastUpdate) >= 0.15 {
+        if Date().timeIntervalSince(lastUpdate) >= updateInterval {
             lastUpdate = Date()
             let snapshot = parser
             DispatchQueue.main.async { [update] in update(snapshot) }
