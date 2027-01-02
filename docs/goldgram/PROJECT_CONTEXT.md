@@ -1,5 +1,9 @@
 # PROJECT_CONTEXT — архитектура и инварианты Goldgram
 
+## 02.01.2027 · G06.9 · сторонний API: каталог и выбор модели
+
+GoldMindExternalProfile хранит provider UUID, имя, HTTPS endpoint, tokenField, прежний model (legacy) и необязательный каталог. Голый UUID сохраняет старую привязку, UUID+model отделяет новые выборы. GoldMindExternalStore разделяет Keychain по account/provider UUID; обновление каталога требует неизменного профиля и ключа. GoldWorkspaceOU.refreshExternalCatalogue: отдельный ephemeral bounded GET без редиректов, отправки кода или сообщения; GoldMindScreen выбирает и сохраняет модель из каталога, показывает имя в подтверждении; GoldDeveloper продолжает использовать прежний внутренний транспортный флаг для read-only lookup/бюджета, а внешний выбор и имя закрепляются в consent scope. При удалении модели отправка блокируется. OpenAI-compatible /models и /chat/completions SSE, без нативных несовместимых протоколов. HEAD 5bdf83d12cbd8e7b336a3c700ac921b415a9735c. Offline lab SUCCESS; iOS/live provider pending.
+
 ## 29.12.2026 · goldGPT G04.1 · #474
 
 Кандидат [028f83dd916ddfb29ee1d72fa3555f366e74d0e0](https://github.com/sviridovski/Telegram-iOS/commit/028f83dd916ddfb29ee1d72fa3555f366e74d0e0) поверх #473. Исправлен выбор поиска для «за что отвечает … в Goldgram». Короткое уточнение получает тему последнего проектного вопроса в этом чате у той же модели до следующей обычной реплики. Ограничены совпадения из чужих диалогов и libwebp.
