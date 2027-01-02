@@ -1,8 +1,14 @@
 # START_HERE — Goldgram
 
-## 02.01.2027 · G06.9 · каталог сторонних провайдеров · CI #495 queued
+## 02.01.2027 · G06.9a · #495 failure — AI preflight, не приложение
 
-**Текущий исходный HEAD** `5bdf83d12cbd8e7b336a3c700ac921b415a9735c` (ровно +1 коммит поверх #494, четыре файла). [CI #495](https://github.com/sviridovski/Telegram-iOS/actions/runs/53292995521) queued; IPA/устройство пока не приняты. Предыдущий #494 (SHA b737e9c7535f0c551daaa9f0006273b23725c903, run 53290693563) failure, jobs API пуст; причина не доказана. Не создавать дополнительные сборки до результата #495.
+[CI #495](https://github.com/sviridovski/Telegram-iOS/actions/runs/53292995521) завершён failure, job 165041458799, шаг 7 «Validate Goldgram SQLite v1 to v2 migration and plugin/AI contracts». AI=1 native=0 lifecycle=0; Swift search.swift:803:64: cannot call value of non-function type '[String : String]' в definitionCandidates при fixture(path). Причина: Python-тест собирал неполную копию GoldSourceSearch, исключив production static fixture(_:) (в расширении), поэтому Swift разрешал имя как глобальный словарь теста. Native/Bazel/IPA не запускались. Не связано с сетевым OU, ключом, runner или компиляцией UIKit. Предыдущий каталог UX не принят на устройстве.
+
+Подготовлен кандидат `facc5bd91b1a8f276f653894a55a7b7ab11efd32` (один тестовый файл; production без изменений). Вместо ручного вырезания отдельных помощников тест собирает полный Foundation GoldSourceSearch, исключая лишь mirror extension, тестируемый отдельно. Запущена offline lab `3ae830a67e87d77e62bbc6ba5dbca244909d8be0` на точном кандидате: повторяет упавший GD dispatcher и следующие G01/G06.9 тесты, Swift parse. Ноль сетевых/платных запросов; полноценную сборку запускать только после успешного целевого теста. #495 последняя исходная ветка до продвижения кандидата. Следующий шаг — результат лаборатории, один fast-forward и CI, затем прежний чек-лист G06.9.
+
+## 02.01.2027 · G06.9 · каталог сторонних провайдеров · CI #495 failure
+
+**Текущий исходный HEAD** `5bdf83d12cbd8e7b336a3c700ac921b415a9735c` (ровно +1 коммит поверх #494, четыре файла). [CI #495](https://github.com/sviridovski/Telegram-iOS/actions/runs/53292995521) failure (см. G06.9a); IPA/устройство пока не приняты. Предыдущий #494 (SHA b737e9c7535f0c551daaa9f0006273b23725c903, run 53290693563) failure, jobs API пуст; причина не доказана. Не создавать дополнительные сборки до результата #495.
 
 **Проверки:** [provider lab #1](https://github.com/sviridovski/Telegram-iOS/actions/runs/53292906670) SUCCESS, SHA `f75e113a11f5282d1f2f65787647b0fb4fba720c`: Swift parse трёх производственных файлов; production profile/store с имитацией Keychain и offline-фикстурой прошли (GET, произвольный ключ, модели, разделённые идентификаторы, старый профиль, удалённая модель, payload), Python py_compile. Ноль платных запросов/секретов. HEAD и blob AI подтверждены после fast-forward, все четыре blob SHA при записи совпали. Это не сборка UIKit и не live тест стороннего API.
 
