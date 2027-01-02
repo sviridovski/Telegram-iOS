@@ -13,9 +13,9 @@ jobs:
     if: github.repository == 'sviridovski/Telegram-iOS' && github.actor == 'sviridovski' && github.ref == 'refs/heads/gold-ou-tests'
     runs-on: ubuntu-latest
     environment: OU-TEST
-    timeout-minutes: 18
+    timeout-minutes: 30
     env:
-      PAID: ${{ github.run_attempt == '1' && github.event.head_commit.message == 'OU Lab G06.8 actual definitions' }}
+      PAID: ${{ github.run_attempt == '1' && github.event.head_commit.message == 'OU Lab G06.8 live device budget' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -124,8 +124,8 @@ jobs:
               if os.environ.get("PAID")!="true": stop("paid request not authorized for this attempt")
               for n in range(2):
                   question=pathlib.Path(f"question-{n}.txt").read_text()
-                  body={"model":"deepseek-v4.1-flash-1214-uncensored-thinking","stream":True,"stream_options":{"include_usage":True},"max_tokens":8192,"routing":{"allow_fallbacks":False},"messages":[{"role":"system","content":"Проанализируй только реальные страницы исходников, без правок. Учитывай разные одноименные определения. Сошлись на файле и строках, различай подтвержденное и неизвестное. Не выдумывай. Дай итоговый ответ, не команды."},{"role":"user","content":question}]}
-                  conn=http.client.HTTPSConnection("api.openuncensored.com",timeout=180)
+                  body={"model":"deepseek-v4.1-flash-1214-uncensored-thinking","stream":True,"stream_options":{"include_usage":True},"max_tokens":65536,"routing":{"allow_fallbacks":False},"messages":[{"role":"system","content":"Проанализируй только реальные страницы исходников, без правок. Учитывай разные одноименные определения. Сошлись на файле и строках, различай подтвержденное и неизвестное. Не выдумывай. Дай итоговый ответ, не команды."},{"role":"user","content":question}]}
+                  conn=http.client.HTTPSConnection("api.openuncensored.com",timeout=600)
                   conn.request("POST","/v1/chat/completions",json.dumps(body,ensure_ascii=False).encode(),{"Authorization":"Bearer "+key,"Accept":"text/event-stream","Content-Type":"application/json","User-Agent":"Goldgram-OU-Lab/3"})
                   r=conn.getresponse()
                   print("Paid test",n+1,"HTTP",r.status,flush=True)
@@ -144,6 +144,7 @@ jobs:
                           if choice.get("finish_reason"): finish=choice["finish_reason"]
                       if event.get("usage"): usage=event["usage"].get("total_tokens")
                   conn.close()
+                  print("Stream finished:",done,"finish reason:",finish if finish in ("stop","length","tool_calls","content_filter",None) else "other","visible chars",sum(map(len,answer)),"tokens",usage if type(usage) is int else "unknown",flush=True)
                   if not done or not answer or finish not in ("stop",None): stop("incomplete model answer")
                   text="".join(answer).lower()
                   if n==0:
