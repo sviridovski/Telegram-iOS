@@ -2896,10 +2896,8 @@ final class FixtureDeveloper {
         proposeTask(found.map{$0.0},[],false,matches:found.map{$0.1})
     }
     func presentExact(_ file:P.File,_ edit:Bool) {
-        let lines = file.text.components(separatedBy:"\n")
-        let start = requestedLine-1
-        if lines.indices.contains(start) { proposeTask([file],["L"+String(start+1)+"\n"+lines[start...].prefix(240).joined(separator:"\n")],false) }
-        else { proposeTask([],[],false) }
+        collectOUExact(file,requestedLine,ouRequestedEnd)
+        nextOURead()
     }
     func fetchCandidates(_ rows:[JSON],_ i:Int,_ terms:[String],_ edit:Bool) {
         if let path = requestedPath,let file = corpus.first(where:{$0.path==path}) {
@@ -2934,6 +2932,24 @@ func verifyBatch() {
     dev.resolve([.search("func submit"),.search("stream")],[])
     precondition(dev.recoveryReport)
     print("G06.6 mixed local reads and repeated lookup passed")
+    let long = (1...260).map { "line_"+String($0)+" "+String(repeating:"x",count:90) }.joined(separator:"\n")
+    let reader = FixtureDeveloper(["Sources/Large.swift":long,"Modules/Other.swift":"func uniqueCrossModule() {}"])
+    reader.resolve([.search("line_1"),.read("@110-115:Sources/Large.swift"),.read("@200-205:Sources/Large.swift"),.read("Modules/Other.swift")],[])
+    precondition(!reader.failed)
+    precondition(reader.outputSamples.count >= 3)
+    precondition(reader.outputSamples[0].contains("L110 line_110") && reader.outputSamples[0].contains("L115 line_115"))
+    precondition(reader.outputSamples[1].contains("L200 line_200") && reader.outputSamples[1].contains("L205 line_205"))
+    precondition(reader.outputSamples[2].contains("uniqueCrossModule"))
+    reader.resolve([.read("@1-90:Sources/Large.swift")],[])
+    let page = reader.outputSamples[0]
+    precondition(page.hasPrefix("PAGE L1") && page.contains("Продолжение: @") && page.utf8.count < 3100)
+    let cursor = String(page.components(separatedBy:"Продолжение: ").last!)
+    reader.resolve([.read(cursor)],[])
+    precondition(reader.outputSamples[0] != page && reader.outputSamples[0].contains("PAGE L"))
+    precondition(SearchTest.researchRange("@0:Sources/Large.swift") == nil)
+    precondition(SearchTest.researchRange("@15-4:Sources/Large.swift") == nil)
+    precondition(SearchTest.researchRange("@1:../private") == nil)
+    print("G06.7 exact windows, paging and mixed-file priority passed")
 }
 
 verifyBatch()

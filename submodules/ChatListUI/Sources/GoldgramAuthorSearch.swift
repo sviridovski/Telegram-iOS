@@ -933,6 +933,55 @@ private enum GoldDeveloperPolicy {
     enum ResearchRead: Equatable {
         case search(String), tree(String), read(String), find(Int,String)
     }
+    // Exact read windows are independent of search previews and carry their own continuation.
+    struct ResearchRange {
+        let path:String
+        let start:Int
+        let end:Int?
+    }
+    static func researchRange(_ term:String) -> ResearchRange? {
+        var path = term, start = 1
+        var end:Int?
+        if term.hasPrefix("@") {
+            guard let colon = term.firstIndex(of:":") else { return nil }
+            let parts = term[term.index(after:term.startIndex)..<colon].split(separator:"-",omittingEmptySubsequences:false)
+            guard (1...2).contains(parts.count),let first = Int(parts[0]),first > 0 else { return nil }
+            start = first
+            if parts.count == 2 {
+                guard let last = Int(parts[1]),last >= first else { return nil }
+                end = last
+            }
+            path = String(term[term.index(after:colon)...])
+        }
+        guard safe(path),!sensitive(path) else { return nil }
+        return ResearchRange(path:path,start:start,end:end)
+    }
+    static func researchPage(_ file:File,start:Int,end:Int?) -> String? {
+        let lines = file.text.components(separatedBy:"\n")
+        guard start > 0,start <= lines.count,end == nil || end! >= start else { return nil }
+        let last = min(end ?? lines.count,lines.count)
+        var body = "",line = start
+        while line <= last {
+            let item = "L"+String(line)+" "+lines[line-1]+"\n"
+            if body.utf8.count+item.utf8.count > 2100 {
+                if body.isEmpty {
+                    body = clip(item,2000)+"\n[Строка длиннее страницы: показана не полностью.]\n"
+                    line += 1
+                }
+                break
+            }
+            body += item
+            line += 1
+        }
+        guard !sensitive(body) else { return nil }
+        var result = "PAGE L"+String(start)+"–L"+String(line-1)+" / "+String(lines.count)+"\n"+body
+        if line <= last {
+            result += "Продолжение: @"+String(line)+(end.map{"-"+String($0)} ?? "")+":"+file.path
+        } else {
+            result += last == lines.count ? "Конец файла." : "Конец запрошенного диапазона."
+        }
+        return result
+    }
     static func researchReads(_ raw:String) -> [ResearchRead]? {
         guard raw.utf8.count <= 64000,!sensitive(raw) else { return nil }
         guard let decoded: String = hasDSML(raw) ? decodeDSML(raw) : unwrapCommand(raw) else { return nil }
@@ -1042,7 +1091,7 @@ private enum GoldDeveloperPolicy {
         """
         if final { return base+" Поиск завершён. Инструменты отключены. Дай итог сейчас обычным текстом без JSON и тегов. Если данных мало, объясни, что удалось установить и что осталось неизвестным. Не запрашивай файлы." }
         return base+"""
-         FILE — выборка, а не весь репозиторий. Ищи по всем доступным модулям, включая другие каталоги. Для продолжения list_tree передай выданный курсор целиком. Сначала ищи тела вызываемых методов. Если данных достаточно, дай итог сразу. Иначе напечатай в ответе только JSON. Пример: [{"tool":"search_code","term":"start"},{"tool":"search_code","term":"load"}]. Без вызовов функций, тегов и пояснений. Для поиска используй {"tool":"search_code","term":"имя функции","summary":"уже проверенные факты"}. Допустим один массив из 1–5 команд чтения, поиска и списка путей. Вместо summary можно ничего не добавлять. Для списка путей используй {"tool":"list_tree","term":"часть пути, * или dir:/ для корня, dir:папка/ для её содержимого"}, для чтения {"tool":"read_file","term":"точный путь или @120:путь со строки 120"}, для участка текущего файла {"find":"точная строка","file":0}. Индексы FILE с нуля. Других инструментов нет. Не повторяй поиск. Если не можешь продвинуться, дай частичный итог и укажи, чего не хватает.
+         FILE — выборка, а не весь репозиторий. Ищи по всем доступным модулям, включая другие каталоги. Для продолжения list_tree передай выданный курсор целиком. Сначала ищи тела вызываемых методов. Если данных достаточно, дай итог сразу. Иначе напечатай в ответе только JSON. Пример: [{"tool":"search_code","term":"start"},{"tool":"search_code","term":"load"}]. Без вызовов функций, тегов и пояснений. Для поиска используй {"tool":"search_code","term":"имя функции","summary":"уже проверенные факты"}. Допустим один массив из 1–5 команд чтения, поиска и списка путей. Вместо summary можно ничего не добавлять. Для списка путей используй {"tool":"list_tree","term":"часть пути, * или dir:/ для корня, dir:папка/ для её содержимого"}, для чтения {"tool":"read_file","term":"точный путь или @120-180:путь (диапазон); @120:путь (со строки). Передавай курсор Продолжение целиком"}, для участка текущего файла {"find":"точная строка","file":0}. Индексы FILE с нуля. Других инструментов нет. Не повторяй поиск. Пока есть поиск, дочитывай непроверенные звенья через read_file. Если не можешь продвинуться, дай частичный итог и укажи, чего не хватает.
         """
     }
     static func hasDSML(_ text:String) -> Bool {
@@ -2889,12 +2938,14 @@ private final class GoldDeveloper:UITableViewController {
     private var ouCollecting = false
     private var ouInputFiles:[P.File] = []
     private var ouResults:[(P.File,String)] = []
+    private var ouExactResults:[(P.File,String)] = []
+    private var ouRequestedEnd:Int?
     private var ouNotes:[String] = []
     private var ouFormatCorrected = false
 
     private func resetOUReads() {
         ouReads = []; ouCollecting = false
-        ouInputFiles = []; ouResults = []; ouNotes = []
+        ouInputFiles = []; ouResults = []; ouExactResults = []; ouNotes = []; ouRequestedEnd = nil
     }
     private func collectOU(_ files:[P.File],_ samples:[String],_ matches:[GoldSourceSearch.Match]?) {
         guard (matches?.count ?? samples.count) == files.count else { return }
@@ -2907,6 +2958,14 @@ private final class GoldDeveloper:UITableViewController {
             } else if ouResults.count < 8 { ouResults.append((file,fragment)) }
         }
         if !agentNote.isEmpty { ouNotes.append(P.clip(agentNote,800)) }
+    }
+    private func collectOUExact(_ file:P.File,_ start:Int,_ end:Int?) {
+        guard let page = P.researchPage(file,start:start,end:end) else {
+            ouNotes.append("Диапазон недоступен: "+file.path+" L"+String(start)); return
+        }
+        if !ouExactResults.contains(where:{ $0.0.path == file.path && $0.1 == page }) {
+            ouExactResults.append((file,page))
+        }
     }
     private func startOUReads(_ reads:[P.ResearchRead],_ files:[P.File]) {
         resetOUReads()
@@ -2932,19 +2991,13 @@ private final class GoldDeveloper:UITableViewController {
                 guard lookups.accept("find",[file.path,term]),file.text.localizedCaseInsensitiveContains(term) else { continue }
                 let lines = file.text.components(separatedBy:"\n")
                 if let line = lines.firstIndex(where:{ $0.localizedCaseInsensitiveContains(term) }) {
-                    let start = max(0,line-4)
-                    let sample = "L"+String(start+1)+"\n"+lines[start...].prefix(80).joined(separator:"\n")
-                    collectOU([file],[P.clip(sample,4500)],nil)
+                    collectOUExact(file,max(1,line-3),nil)
                 }
             case let .read(term):
-                var pathTerm = term
-                requestedLine = 1
-                if term.hasPrefix("@"),let colon = term.firstIndex(of:":"),
-                   let line = Int(term.dropFirst().prefix(while:{ $0 != ":" })),line > 0 {
-                    requestedLine = line
-                    pathTerm = String(term[term.index(after:colon)...])
-                }
-                guard P.safe(pathTerm),!P.sensitive(pathTerm),lookups.accept("read_file",[term]) else { continue }
+                guard let range = P.researchRange(term) else { ouNotes.append("Некорректный диапазон чтения."); continue }
+                let pathTerm = range.path
+                requestedLine = range.start
+                ouRequestedEnd = range.end
                 let exact = indexed.first { $0["path"] as? String == pathTerm }
                 let candidates = indexed.filter { ($0["path"] as? String)?.split(separator:"/").last.map(String.init) == pathTerm }
                 guard let row = exact ?? (candidates.count == 1 ? candidates.first : nil),let path = row["path"] as? String,P.safe(path),!P.sensitive(path) else {
@@ -2990,7 +3043,7 @@ private final class GoldDeveloper:UITableViewController {
                 }
             }
         }
-        let results = ouResults
+        let results = ouExactResults + ouResults
         let notes = ouNotes
         resetOUReads()
         if results.isEmpty && notes.isEmpty {
@@ -3004,6 +3057,10 @@ private final class GoldDeveloper:UITableViewController {
     private var requestedLine = 1
     private func presentExact(_ file:P.File,_ edit:Bool) {
         guard staged[file.path] == nil else { show("Проверьте черновик этого файла."); return }
+        if ouCollecting && !edit {
+            collectOUExact(file,requestedLine,ouRequestedEnd)
+            nextOURead(); return
+        }
         if !edit,inlineReview != nil {
             let start = requestedLine-1
             let lines = file.text.components(separatedBy:"\n")
@@ -3044,6 +3101,7 @@ private final class GoldDeveloper:UITableViewController {
     private var recoveryReport = false
     private var directOUReport:Bool { analysisProvider == "OU" && inlineReview != nil && (recoveryReport || P.directReport(agentTask)) }
     private var initialEvidence = ""
+    private var ouEvidence:[String] = []
     private var directoryGuide = ""
     private var expandedResearch = false
     private var requestedPath:String?
@@ -3088,6 +3146,7 @@ private final class GoldDeveloper:UITableViewController {
         ouFormatCorrected = false
         resetOUReads()
         initialEvidence = ""
+        ouEvidence = []
         lookupPage = ""
         directoryGuide = ""
         expandedResearch = false
@@ -3449,10 +3508,23 @@ private final class GoldDeveloper:UITableViewController {
         }
         let research = !edit && inlineReview != nil
         var available = (research ? 21900 : 7900)-question.utf8.count-headers.reduce(0) { $0+$1.utf8.count }
-        if research,usedCalls > 0,!initialEvidence.isEmpty {
-            let previous = P.clip(initialEvidence,max(0,files.isEmpty ? available : available/3))
-            question += previous
-            available -= previous.utf8.count
+        let exactBytes = research && analysisProvider == "OU" ? samples.filter{$0.hasPrefix("PAGE ")}.reduce(0){$0+$1.utf8.count} : 0
+        if research,usedCalls > 0 {
+            if analysisProvider == "OU",!ouEvidence.isEmpty {
+                // Keep complete pages in memory for the task; never cut an exact page to pay for older context.
+                let budget = max(0,min(available-exactBytes-(files.count*200),files.isEmpty ? available : available/3))
+                var previous = "", included = 0
+                for item in ouEvidence.reversed() where previous.utf8.count+item.utf8.count <= max(0,budget-300) {
+                    previous += item; included += 1
+                }
+                let note = "\nПредыдущие источники: "+String(included)+" из "+String(ouEvidence.count)+" фрагментов в этом запросе. Остальные можно перечитать по пути и строкам.\n"
+                if (note+previous).utf8.count <= budget {
+                    question += note+previous; available -= (note+previous).utf8.count
+                }
+            } else if !initialEvidence.isEmpty {
+                let previous = P.clip(initialEvidence,max(0,files.isEmpty ? available : available/3))
+                question += previous; available -= previous.utf8.count
+            }
         }
         guard (matches?.count ?? samples.count) == files.count else { show("Неполный набор фрагментов."); return }
         var sent:[String] = []
@@ -3462,8 +3534,11 @@ private final class GoldDeveloper:UITableViewController {
                 let weight = max(1,matches[i].pieces.count)
                 let total = matches[i...].reduce(0) { $0 + max(1,$1.pieces.count) }
                 limit = max(0,available*weight/total)
+            } else if research,analysisProvider == "OU",samples[i].hasPrefix("PAGE ") {
+                limit = samples[i].utf8.count
+                guard limit <= available else { show("Не хватает контекста для целой страницы исходника. Сократите инструкции или число диапазонов."); return }
             } else { limit = max(0,available/(files.count-i)) }
-            let fragment = matches?[i].sample(limit) ?? GoldSourceSearch.clipped(samples[i],limit)
+            let fragment = research && analysisProvider == "OU" && matches == nil && samples[i].hasPrefix("PAGE ") ? samples[i] : (matches?[i].sample(limit) ?? GoldSourceSearch.clipped(samples[i],limit))
             available -= fragment.utf8.count
             guard !fragment.isEmpty else { show("Не хватает контекста. Сократите запрос или инструкции."); return }
             sent.append(fragment)
@@ -3487,7 +3562,12 @@ private final class GoldDeveloper:UITableViewController {
             let limit = 16384
             let payload = question
             let samplesForCall = sent
-            if !files.isEmpty {
+            if analysisProvider == "OU" {
+                for (i,file) in files.enumerated() {
+                    let entry = "\n"+file.path+"\n"+sent[i]+"\n"
+                    if !ouEvidence.contains(entry) { ouEvidence.append(entry) }
+                }
+            } else if !files.isEmpty {
                 var batch = "\nПредыдущие источники (данные без индексов FILE):"
                 for (i,file) in files.enumerated() {
                     let budget = 5000/max(1,files.count)
@@ -3574,7 +3654,8 @@ private final class GoldDeveloper:UITableViewController {
             if inlineOU {
                 let clean = rawAnswer.trimmingCharacters(in:.whitespacesAndNewlines)
                 if !P.researchCommandLike(clean),!P.sensitive(clean),!clean.isEmpty {
-                    self.recordTask?(self.agentTask,clean)
+                    let coverage = "Фрагментов передано OU: "+String(self.ouEvidence.count)+". "+(final ? "Поиск завершён (лимит или режим итогового ответа). " : "")+"Полнота анализа не проверена автоматически.\n\n"
+                    self.recordTask?(self.agentTask,coverage+clean)
                     self.closeTurn?(false,"")
                     return
                 }
