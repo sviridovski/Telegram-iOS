@@ -23,6 +23,8 @@ def fingerprint(word):
         value = (value ^ byte) * 16777619 & 0xffffffff
     return value
 
+# Names of declarations, distinct from mentions. Hints are rechecked against pinned source.
+declarations = re.compile(r"(?m)^[ \t]*(?:(?:public|private|fileprivate|internal|open|final|static|class|override|mutating|nonmutating|nonisolated|distributed|async|export|abstract|unsafe|pub)\s+)*(?:func|def|function|fn|class|struct|enum|protocol|actor|typealias|interface|extension)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
 def tokens(source):
     found = set()
     for word in set(words.findall(source)):
@@ -32,6 +34,7 @@ def tokens(source):
                 found.add(fingerprint(item))
                 if len(item) > 5 and 'а' <= item[0] <= 'я':
                     found.add(fingerprint(item[:5]))
+    found.update(fingerprint('definition:' + name.lower()) for name in declarations.findall(source))
     return sorted(found)
 
 def allowed(path):

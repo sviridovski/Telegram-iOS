@@ -2646,7 +2646,77 @@ final class GoldWorkspaceOU {
         }
         return names
     }
+    private var externalOperation:UUID?
+    func externalLabel(_ selection:String) -> String {
+        guard let profile = GoldMindExternalStore(account:account).profile(selection) else { return "API · профиль недоступен" }
+        return profile.name+" · "+profile.model
+    }
+    private func runExternal(presenter:UIViewController,selection:String,history:[[String:String]],prompt:String,question:String,style:GoldgramOUResponseStyle,maximum:Bool,photo:Data?,outputLimit:Int?,trace:((String,Bool)->Void)?,projectReview:((String,String,@escaping ()->Void)->Void)?,cacheUsage:(([String:Int])->Void)?,valid:@escaping ()->Bool,progress:@escaping (String)->Void,complete:@escaping (String?,Bool,String)->Void) {
+        let providers = GoldMindExternalStore(account:account)
+        guard valid(),goldgramAIAllowed(account:account),session == nil,
+              let profile = providers.profile(selection),let key = providers.key(profile),
+              let url = GoldMindExternalProfile.safeEndpoint(profile.endpoint) else { complete(nil,false,"Добавьте или выберите действующий профиль API."); return }
+        guard photo == nil else { complete(nil,false,"Пользовательские API пока поддерживают текст, без фото."); return }
+        let limit = GoldgramOUProtocol.personalOutputBudget(length:maximum ? "unbounded" : style.length,override:outputLimit)
+        guard let body = profile.body(history:history,prompt:prompt,question:question,limit:limit) else {
+            complete(nil,false,"Контекст API превышает допустимый размер."); return
+        }
+        let review = ([prompt]+history.compactMap{$0["content"]}+[question]).joined(separator:"\n\n")
+        let notice = profile.name+" · "+profile.model+"\n"+profile.endpoint+"\nПлатный запрос API · до "+String(limit)+" токенов. Стоимость и лимиты определяет провайдер."
+        let check = { [weak self] () -> Bool in
+            guard let self,valid(),goldgramAIAllowed(account:self.account) else { return false }
+            return providers.profile(selection) == profile && providers.key(profile) == key
+        }
+        var started = false
+        let launch = { [weak self] in
+            guard let self,!started,check(),self.session == nil else { complete(nil,false,"Параметры API изменились или запрос уже запущен."); return }
+            started = true
+            let operation = UUID()
+            self.externalOperation = operation
+            let transport = GoldgramSSETransport(providerName:"API",largeResponse:true,extendedResponse:limit > 16384,displayOUTrace:trace != nil,update:{ [weak self] value in
+                guard let self,self.externalOperation == operation else { return }
+                guard check() else { self.cancel(); complete(nil,false,"Профиль API изменился."); return }
+                if !value.ouTrace.isEmpty { trace?(value.ouTrace,value.traceClipped) }
+                progress(value.text)
+            },result:{ [weak self] value,error in
+                guard let self,self.externalOperation == operation else { return }
+                self.externalOperation = nil
+                self.session?.finishTasksAndInvalidate()
+                self.session = nil
+                guard check() else { complete(nil,false,"Профиль API изменился."); return }
+                guard let value,value.done,!value.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+                    complete(nil,false,(error ?? "API не завершил текстовый поток.")+" Автоповтора нет; возможное списание неизвестно."); return
+                }
+                if !value.ouTrace.isEmpty { trace?(value.ouTrace,value.traceClipped) }
+                cacheUsage?(value.usage)
+                complete(value.text,value.reason == "length","")
+            })
+            var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:600)
+            request.httpMethod = "POST"
+            request.httpBody = body
+            request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.setValue("text/event-stream",forHTTPHeaderField:"Accept")
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.httpShouldSetCookies = false
+            cfg.httpCookieStorage = nil
+            cfg.urlCache = nil
+            cfg.urlCredentialStorage = nil
+            cfg.timeoutIntervalForRequest = 600
+            cfg.timeoutIntervalForResource = 1800
+            let session = URLSession(configuration:cfg,delegate:transport,delegateQueue:nil)
+            self.session = session
+            session.dataTask(with:request).resume()
+        }
+        if let projectReview { projectReview(notice,review,launch); return }
+        let alert = UIAlertController(title:"Передать данные в API?",message:notice+"\n\n"+review,preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Отмена",style:.cancel) { _ in complete(nil,false,"Отменено") })
+        alert.addAction(UIAlertAction(title:"Передать",style:.default) { _ in launch() })
+        presenter.present(alert,animated:true)
+    }
+
     func cancel() {
+        externalOperation = nil
         session?.invalidateAndCancel()
         session = nil
         let close = finish
@@ -2656,6 +2726,10 @@ final class GoldWorkspaceOU {
     func run(presenter:UIViewController,modelID requestedID:String,history:[[String:String]],prompt:String,question:String,
              style:GoldgramOUResponseStyle,maximum:Bool,confirm:Bool,photo:Data? = nil,depth:GoldReasoningDepth? = nil,outputLimit:Int? = nil,trace:((String,Bool)->Void)? = nil,projectReview:((String,String,@escaping ()->Void)->Void)? = nil,cacheUsage:(([String:Int])->Void)? = nil,valid:@escaping ()->Bool,
              progress:@escaping (String)->Void,complete:@escaping (String?,Bool,String)->Void) {
+        if GoldMindExternalProfile.custom(requestedID) {
+            runExternal(presenter:presenter,selection:requestedID,history:history,prompt:prompt,question:question,style:style,maximum:maximum,photo:photo,outputLimit:outputLimit,trace:trace,projectReview:projectReview,cacheUsage:cacheUsage,valid:valid,progress:progress,complete:complete)
+            return
+        }
         guard let p = commander(),valid() else { complete(nil,false,"Включите AI Commander и проверьте разрешения."); return }
         let scope = account+"."+p.id.uuidString
         let storage = GoldgramOUCoreStore(account:scope)

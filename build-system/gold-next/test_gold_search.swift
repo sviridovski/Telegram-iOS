@@ -8,6 +8,17 @@ struct GoldSearchTests {
         let bytes = try Data(contentsOf:URL(fileURLWithPath:path))
         let source = String(decoding:bytes,as:UTF8.self)
         let data = try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1]),options:.mappedIfSafe)
+        let definitions = S.symbols(["Проверь readBlob, storeBlob, readIndex, rangePiece"],bare:false)
+        precondition(definitions == ["readblob","storeblob","readindex","rangepiece"])
+        let mirrorPath = "submodules/ChatListUI/Sources/GoldProjectMirror.swift"
+        let mirrorText = try String(contentsOfFile:mirrorPath,encoding:.utf8)
+        let searchPath = "submodules/ChatListUI/Sources/GoldSourceSearch.swift"
+        let searchText = try String(contentsOfFile:searchPath,encoding:.utf8)
+        let candidates = S.definitionPages([(path:mirrorPath,text:mirrorText),(path:searchPath,text:searchText)],definitions,[],sensitive:{_ in false})
+        precondition(candidates.delivered == Set(definitions),candidates.pages.map{$0.1}.joined(separator:"\n"))
+        precondition(candidates.pages.contains{ $0.1.contains("readblob COMPLETE") && $0.1.contains("2_000_000") })
+        precondition(candidates.pages.contains{ $0.1.contains("rangepiece COMPLETE") && $0.1.contains("55") })
+        print("G06.8 actual definitions/read ranges verified")
         let demo = S.Match(score:80,pieces:["L42\nfunc scan() {\n    RelayBridge.loadPacket()\n    // WrongThing()\n    let x = \"BogusCall()\"\n}"],sites:[41])
         let related = S.related([demo],["scan"])
         precondition(related.contains("relaybridge") && related.contains("loadpacket"))

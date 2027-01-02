@@ -36,7 +36,14 @@ enum GoldSourceSearch {
     // GG03 followed by ASCII Git object id, little-endian count and sorted UInt32s.
     static func scores(_ data:Data, _ keys:[String]) -> [String:Int] {
         let words = keys.flatMap { $0.split { !$0.isLetter && !$0.isNumber }.map(String.init) }
-        let hashes = Set(words.filter { $0.count >= 3 }.prefix(32).map(fingerprint))
+        return postings(data,Set(words.filter { $0.count >= 3 }.prefix(32).map(fingerprint)))
+    }
+
+    static func definitionScores(_ data:Data,_ symbol:String) -> [String:Int] {
+        postings(data,[fingerprint("definition:"+symbol.lowercased())],includeZero:false)
+    }
+
+    private static func postings(_ data:Data,_ hashes:Set<UInt32>,includeZero:Bool = true) -> [String:Int] {
         guard data.starts(with:[71,71,48,51]),data.count % 4 == 0 else { return [:] }
         return data.withUnsafeBytes { (bytes:UnsafeRawBufferPointer) -> [String:Int] in
             var result:[String:Int] = [:]
@@ -60,11 +67,159 @@ enum GoldSourceSearch {
                     }
                     if a < count && read(offset+4*a) == hash { hits += 1 }
                 }
-                result[sha] = hits
+                if includeZero || hits > 0 { result[sha] = hits }
                 offset += 4*count
             }
             return result
         }
+    }
+
+
+    // Exact names are independent of keyword ranking. For free-form questions,
+    // recognise identifiers rather than every ordinary word; tool terms may be bare.
+    static func symbols(_ raw:[String],bare:Bool) -> [String] {
+        let pattern = #"\b[A-Za-z_][A-Za-z0-9_]*\b"#
+        guard let regex = try? NSRegularExpression(pattern:pattern) else { return [] }
+        var result:[String] = []
+        let ignored = Set(["func","class","struct","enum","protocol","actor","extension","def","function","fn","interface","typealias","public","private","static","return","let","var","swift","json","github","readme","start_here"])
+        for value in raw {
+            let ns = value as NSString
+            let matches = regex.matches(in:value,range:NSRange(location:0,length:ns.length))
+            for match in matches {
+                let name = ns.substring(with:match.range)
+                let key = name.lowercased()
+                let prefix = ns.substring(to:match.range.location)
+                let suffix = ns.substring(from:match.range.location+match.range.length)
+                let camel = name.dropFirst().contains(where:{ $0.isUppercase }) && name.contains(where:{ $0.isLowercase })
+                let explicit = prefix.hasSuffix("`") || suffix.hasPrefix("(") || prefix.hasSuffix(".") || suffix.hasPrefix(".")
+                if name.count >= 2,!ignored.contains(key),!result.contains(key),
+                   camel || name.contains("_") || explicit || (bare && matches.count <= 3) {
+                    result.append(key)
+                }
+                if result.count == 12 { return result }
+            }
+        }
+        return result
+    }
+
+    struct Definition {
+        let name:String
+        let first:Int
+        let last:Int
+        let closed:Bool
+    }
+    // A lexical region, not a compiler AST. Exact declaration start, bounded by
+    // indentation and a closing brace (or next Python declaration/dedent).
+    static func definitions(_ source:String,_ symbols:[String]) -> [Definition] {
+        guard !symbols.isEmpty,
+              let regex = try? NSRegularExpression(pattern:#"^[ \t]*(?:(?:public|private|fileprivate|internal|open|final|static|class|override|mutating|nonmutating|nonisolated|distributed|async|export|abstract|unsafe|pub)\s+)*(func|def|function|fn|class|struct|enum|protocol|actor|typealias|interface|extension)\s+([A-Za-z_][A-Za-z0-9_]*)\b"#) else { return [] }
+        let lines = source.components(separatedBy:"\n")
+        let wanted = Set(symbols)
+        var result:[Definition] = []
+        var block = false, multiline = false
+        for (i,line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in:.whitespaces)
+            if block { if trimmed.contains("*/") { block = false }; continue }
+            if multiline { if trimmed.contains("\"\"\"") { multiline = false }; continue }
+            if trimmed.hasPrefix("/*") { block = !trimmed.contains("*/"); continue }
+            if line.components(separatedBy:"\"\"\"").count % 2 == 0 { multiline = true }
+            let ns = line as NSString
+            guard let m = regex.firstMatch(in:line,range:NSRange(location:0,length:ns.length)) else { continue }
+            let name = ns.substring(with:m.range(at:2))
+            guard wanted.contains(name.lowercased()) else { continue }
+            let kind = ns.substring(with:m.range(at:1))
+            let indent = line.prefix { $0 == " " || $0 == "\t" }.count
+            var end = i, closed = false
+            if kind == "typealias" || (trimmed.contains("{") && trimmed.hasSuffix("}")) {
+                closed = true
+            } else {
+                var j = i+1, body = trimmed.contains("{")
+                while j < lines.count {
+                    let next = lines[j].trimmingCharacters(in:.whitespaces)
+                    let level = lines[j].prefix { $0 == " " || $0 == "\t" }.count
+                    if next.contains("{") { body = true }
+                    if !next.isEmpty && level <= indent {
+                        if body && (next == "}" || next.hasPrefix("};")) { end = j; closed = true; break }
+                        if kind == "def" { closed = true; break }
+                        if regex.firstMatch(in:lines[j],range:NSRange(location:0,length:lines[j].utf16.count)) != nil { break }
+                    }
+                    end = j
+                    j += 1
+                }
+                if kind == "def" && j == lines.count { closed = true }
+            }
+            result.append(Definition(name:name,first:i+1,last:end+1,closed:closed))
+        }
+        return result
+    }
+
+    // Round-robin across symbols so a frequent name cannot starve independent
+    // targets. Definition postings are hints; callers recheck current blob text.
+    static func definitionCandidates(_ data:Data,_ symbols:[String],_ directory:[[String:Any]],_ visited:Set<String>,_ scores:[String:Int],testing:Bool) -> [[String:Any]] {
+        var lists:[[[String:Any]]] = []
+        for symbol in symbols {
+            let hits = definitionScores(data,symbol)
+            let rows = directory.filter { row in
+                guard let path = row["path"] as? String,let sha = row["sha"] as? String else { return false }
+                return !visited.contains(path) && (testing || !fixture(path)) && (hits[sha] ?? 0) > 0
+            }.sorted { a,b in
+                let ap = a["path"] as? String ?? "", bp = b["path"] as? String ?? ""
+                let av = (scores[a["sha"] as? String ?? ""] ?? 0)*10 + (ap.lowercased().contains("gold") ? 3 : 0)
+                let bv = (scores[b["sha"] as? String ?? ""] ?? 0)*10 + (bp.lowercased().contains("gold") ? 3 : 0)
+                return av == bv ? ap < bp : av > bv
+            }
+            lists.append(Array(rows.prefix(3)))
+        }
+        var out:[[String:Any]] = [], seen = Set<String>()
+        for i in 0..<3 {
+            for list in lists where list.indices.contains(i) {
+                let row = list[i]
+                if let path = row["path"] as? String,seen.insert(path).inserted { out.append(row) }
+            }
+        }
+        return out
+    }
+
+    static func definitionPages(_ files:[(path:String,text:String)],_ symbols:[String],_ terms:[String],sensitive:(String)->Bool) -> (pages:[(Int,String)],delivered:Set<String>) {
+        // Capture actual declaration regions, not the highest-scoring call site.
+        var candidates:[(Int,GoldSourceSearch.Definition)] = []
+        for (idx,file) in files.enumerated() {
+            for def in GoldSourceSearch.definitions(file.text,symbols) { candidates.append((idx,def)) }
+        }
+        var pages:[(Int,String)] = []
+        var delivered = Set<String>()
+        var remaining = 12000
+        for pass in 0..<2 {
+            for symbol in symbols {
+                let found = candidates.filter { $0.1.name.lowercased() == symbol }.sorted {
+                    let a = files[$0.0].path.lowercased(), b = files[$1.0].path.lowercased()
+                    let x = terms.filter { a.contains($0) }.count*10 + (a.contains("gold") ? 1 : 0)
+                    let y = terms.filter { b.contains($0) }.count*10 + (b.contains("gold") ? 1 : 0)
+                    return x == y ? (a == b ? $0.1.first < $1.1.first : a < b) : x > y
+                }
+                guard found.indices.contains(pass),remaining > 700 else { continue }
+                let (idx,def) = found[pass]
+                let file = files[idx]
+                let lines = file.text.components(separatedBy:"\n")
+                let budget = min(4500,max(1000,12000/max(1,symbols.count)),remaining)
+                var body = "", line = def.first
+                while line <= def.last {
+                    let item = "L"+String(line)+" "+lines[line-1]+"\n"
+                    if body.utf8.count+item.utf8.count > budget-350 { break }
+                    body += item; line += 1
+                }
+                guard !body.isEmpty,!sensitive(body) else { continue }
+                let whole = line > def.last && def.closed
+                let mark = whole ? "COMPLETE" : "PARTIAL"
+                var page = "PAGE DEFINITION "+symbol+" "+mark+" candidate "+String(pass+1)+"/"+String(found.count)+" L"+String(def.first)+"–L"+String(line-1)+" / "+String(lines.count)+"\n"+body
+                if line <= def.last { page += "Продолжение: @"+String(line)+"-"+String(def.last)+":"+file.path }
+                else if !def.closed { page += "Граница тела не подтверждена; уточни диапазон." }
+                remaining -= page.utf8.count
+                pages.append((idx,page))
+                if whole { delivered.insert(symbol) }
+            }
+        }
+        return (pages,delivered)
     }
 
     static func clipped(_ text:String,_ budget:Int) -> String {

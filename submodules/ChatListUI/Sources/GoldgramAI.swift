@@ -2502,10 +2502,79 @@ struct GoldgramOUCoreStore {
     }
 }
 
+// An independent, account-scoped OpenAI-compatible provider. The API key is
+// never part of Codable metadata or the prompt and has its own Keychain service.
+struct GoldMindExternalProfile: Codable, Equatable {
+    let id:UUID
+    let name:String
+    let endpoint:String
+    let model:String
+    let tokenField:String
+    var selection:String { "external:"+id.uuidString }
+    static func custom(_ selection:String) -> Bool { selection.hasPrefix("external:") }
+    static func safeEndpoint(_ raw:String) -> URL? {
+        guard raw.utf8.count <= 1024,let c = URLComponents(string:raw),
+              c.scheme?.lowercased() == "https",let host = c.host,!host.isEmpty,
+              c.user == nil,c.password == nil,c.query == nil,c.fragment == nil,
+              c.path.hasSuffix("/chat/completions"),let url = c.url else { return nil }
+        return url
+    }
+    var valid:Bool {
+        !name.isEmpty && name.utf8.count <= 100 && !model.isEmpty && model.utf8.count <= 200 &&
+        name.rangeOfCharacter(from:.controlCharacters) == nil &&
+        model.rangeOfCharacter(from:CharacterSet.whitespacesAndNewlines.union(.controlCharacters)) == nil &&
+        ["max_tokens","max_completion_tokens"].contains(tokenField) && Self.safeEndpoint(endpoint) != nil
+    }
+    func body(history:[[String:String]],prompt:String,question:String,limit:Int) -> Data? {
+        guard valid,(1...65536).contains(limit),!question.isEmpty,question.utf8.count <= 22000,
+              prompt.utf8.count <= 16000,history.count <= 120 else { return nil }
+        guard history.allSatisfy({ ["user","assistant"].contains($0["role"] ?? "") && $0["content"] != nil && $0.count == 2 }) else { return nil }
+        let messages = [["role":"system","content":prompt]]+history+[["role":"user","content":question]]
+        let json:[String:Any] = ["model":model,"messages":messages,"stream":true,tokenField:limit]
+        guard let data = try? JSONSerialization.data(withJSONObject:json),data.count <= 192000 else { return nil }
+        return data
+    }
+}
+
+struct GoldMindExternalStore {
+    let account:String
+    private var storageKey:String { "Goldgram.Mind.External.v1."+account }
+    func profiles() -> [GoldMindExternalProfile] {
+        guard let data = UserDefaults.standard.data(forKey:storageKey),
+              let items = try? JSONDecoder().decode([GoldMindExternalProfile].self,from:data),
+              items.count <= 20 else { return [] }
+        return items.filter { $0.valid }
+    }
+    func profile(_ selection:String) -> GoldMindExternalProfile? {
+        profiles().first { $0.selection == selection }
+    }
+    private func credential(_ profile:GoldMindExternalProfile) -> GoldgramOUCredential {
+        GoldgramOUCredential(account:account+"."+profile.id.uuidString,external:true)
+    }
+    func key(_ profile:GoldMindExternalProfile) -> String? { credential(profile).read() }
+    func add(_ profile:GoldMindExternalProfile,_ key:String) -> Bool {
+        let items = profiles()
+        guard profile.valid,items.count < 20,!items.contains(where:{$0.id == profile.id}),
+              let data = try? JSONEncoder().encode(items+[profile]),credential(profile).save(key) else { return false }
+        UserDefaults.standard.set(data,forKey:storageKey)
+        return true
+    }
+    func remove(_ profile:GoldMindExternalProfile) -> Bool {
+        guard let data = try? JSONEncoder().encode(profiles().filter{$0.id != profile.id}),credential(profile).remove() else { return false }
+        UserDefaults.standard.set(data,forKey:storageKey)
+        return true
+    }
+}
+
 struct GoldgramOUCredential {
     let account: String
+    private let external:Bool
+    init(account:String,external:Bool = false) { self.account = account; self.external = external }
+    private func validKey(_ key:String) -> Bool {
+        external ? (!key.isEmpty && key.utf8.count <= 4096 && key.utf8.allSatisfy { (33...126).contains($0) }) : GoldgramOUProtocol.validKey(key)
+    }
     private var query: [String:Any] {
-        [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"GoldgramAI.OpenUncensored.v1",kSecAttrAccount as String:account]
+        [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:(external ? "GoldgramAI.ExternalProvider.v1" : "GoldgramAI.OpenUncensored.v1"),kSecAttrAccount as String:account]
     }
     func read() -> String? {
         var request = query
@@ -2513,11 +2582,11 @@ struct GoldgramOUCredential {
         request[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         guard SecItemCopyMatching(request as CFDictionary,&item) == errSecSuccess, let data = item as? Data,
-              let key = String(data:data,encoding:.utf8), GoldgramOUProtocol.validKey(key) else { return nil }
+              let key = String(data:data,encoding:.utf8), validKey(key) else { return nil }
         return key
     }
     func save(_ key: String) -> Bool {
-        guard GoldgramOUProtocol.validKey(key) else { return false }
+        guard validKey(key) else { return false }
         let data = Data(key.utf8)
         let result = SecItemUpdate(query as CFDictionary,[kSecValueData as String:data] as CFDictionary)
         if result == errSecSuccess { return true }
@@ -3129,7 +3198,7 @@ final class GoldgramSSETransport: NSObject, URLSessionDataDelegate, @unchecked S
     init(webSearch: Bool = false, providerName: String = "DeepSeek", largeResponse: Bool = false, extendedResponse: Bool = false, displayOUTrace: Bool = false, projectTrace: Bool = false, update: @escaping (GoldgramSSEParser) -> Void, result: @escaping (GoldgramSSEParser?, String?) -> Void) {
         self.providerName = providerName; self.keepIncomplete = largeResponse
         var initial = GoldgramSSEParser(webSearch:webSearch,largeResponse:largeResponse,extendedResponse:extendedResponse)
-        initial.displayOUTrace = (displayOUTrace && providerName == "OpenUncensored") || (projectTrace && providerName == "DeepSeek" && !webSearch)
+        initial.displayOUTrace = (displayOUTrace && ["OpenUncensored","API"].contains(providerName)) || (projectTrace && providerName == "DeepSeek" && !webSearch)
         self.parser = initial
         self.update = update; self.result = result; super.init()
     }

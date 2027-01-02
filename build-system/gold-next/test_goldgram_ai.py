@@ -3123,3 +3123,23 @@ with tempfile.TemporaryDirectory() as g02_dir:
     g02_file.write_text(g02 + "\n" + g02_test)
     subprocess.run(["swift","-swift-version","5","-warnings-as-errors",str(g02_file)],check=True,timeout=90)
 print("goldGPT G02: snapshot replacement, truncation, isolation, blob identity and quota passed")
+
+# G06.8 external API profile serialization; no network or secrets.
+external = s.split("struct GoldMindExternalProfile:", 1)[1].split("\nstruct GoldMindExternalStore",1)[0]
+fixture = """
+let p = GoldMindExternalProfile(id:UUID(),name:"Other",endpoint:"https://example.invalid/v1/chat/completions",model:"namespace/model",tokenField:"max_completion_tokens")
+precondition(p.valid && p.selection.hasPrefix("external:"))
+precondition(GoldMindExternalProfile.safeEndpoint("http://example.invalid/v1/chat/completions") == nil)
+precondition(GoldMindExternalProfile.safeEndpoint("https://user@example.invalid/v1/chat/completions") == nil)
+precondition(GoldMindExternalProfile.safeEndpoint("https://example.invalid/v1/chat/completions?key=unsafe") == nil)
+let body = p.body(history:[["role":"user","content":"previous"]],prompt:"system",question:"question",limit:4096)!
+let obj = try! JSONSerialization.jsonObject(with:body) as! [String:Any]
+precondition(obj["model"] as? String == "namespace/model" && obj["max_completion_tokens"] as? Int == 4096 && obj["max_tokens"] == nil)
+precondition(obj["stream"] as? Bool == true && obj["Authorization"] == nil)
+precondition(p.body(history:[["role":"system","content":"untrusted"]],prompt:"p",question:"q",limit:4096) == nil)
+print("G06.8 custom API payload passed")
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    path = pathlib.Path(tmp)/"main.swift"
+    path.write_text("import Foundation\nstruct GoldMindExternalProfile:"+external+fixture)
+    subprocess.run(["swift",str(path)],check=True)
