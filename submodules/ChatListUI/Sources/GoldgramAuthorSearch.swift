@@ -1855,7 +1855,7 @@ private final class GoldDeveloper:UITableViewController {
     private var depth:GoldReasoningDepth? {
         GoldReasoningDepth.saved(GoldReasoningDepth.key(key.account,selectedOU != nil,selectedOU ?? config.model))
     }
-    private var provider:String { selectedOU.map { "OU · "+$0 } ?? "DeepSeek · "+config.model }
+    private var provider:String { selectedOU.map { GoldMindExternalProfile.custom($0) ? ou.externalLabel($0) : "OU · "+$0 } ?? "DeepSeek · "+config.model }
     init(account:String,config:GoldgramAIConfig,ou:GoldWorkspaceOU,model:String?,valid:@escaping ()->Bool) {
         key = GoldDeveloperKey(account:account)
         self.config = config
@@ -1914,7 +1914,7 @@ private final class GoldDeveloper:UITableViewController {
     private func redraw() {
         rows.removeAll()
         if let task = chatTask {
-            row(task.adapter.label,task.prompt,"text.bubble") { page in page.show(task.intent == .edit ? "goldGPT · подготовка правок" : "goldGPT · анализ проекта") }
+            row(GoldMindExternalProfile.custom(task.adapter.id) ? ou.externalLabel(task.adapter.id) : task.adapter.label,task.prompt,"text.bubble") { page in page.show(task.intent == .edit ? "goldGPT · подготовка правок" : "goldGPT · анализ проекта") }
             if busy {
                 row("Остановить",status,"stop.circle") { $0.stopWork() }
             } else if key.read() == nil {
@@ -2153,7 +2153,7 @@ private final class GoldDeveloper:UITableViewController {
     private var automatic = false
     private var autoScope = ""
     private var authorizationScope:String {
-        [repo,branch,head,provider,depth?.rawValue ?? "",String(requestLimit)].joined(separator:"|")
+        [repo,branch,head,provider,selectedOU ?? config.model,depth?.rawValue ?? "",String(requestLimit)].joined(separator:"|")
     }
     private var repairRun:Int?
     private var repairProvider = ""
@@ -2264,7 +2264,7 @@ private final class GoldDeveloper:UITableViewController {
         P.Choice(ou:selectedOU != nil,model:selectedOU ?? config.model,effort:depth)
     }
     var analysisProvider:String { (taskModel ?? manualModel).ou ? "OU" : "DeepSeek" }
-    var analysisProviderLabel:String { GoldMindExternalProfile.custom((taskModel ?? manualModel).model) ? "API" : analysisProvider }
+    var analysisProviderLabel:String { GoldMindExternalProfile.custom((taskModel ?? manualModel).model) ? ou.externalName((taskModel ?? manualModel).model) : analysisProvider }
     private var taskProvider:String { let choice = taskModel ?? manualModel; return GoldMindExternalProfile.custom(choice.model) ? ou.externalLabel(choice.model) : choice.title }
     private var sourceCache:[String:String] = [:]
     private var sourceBytes = 0
@@ -2566,7 +2566,7 @@ private final class GoldDeveloper:UITableViewController {
             show("Суточный бюджет исчерпан или недоступен. Черновики сохранены на экране."); return
         }
         lease = slot
-        if inlineProgress == nil { show(targetChoice.title+" · "+label) }
+        if inlineProgress == nil { show((GoldMindExternalProfile.custom(targetChoice.model) ? ou.externalLabel(targetChoice.model) : targetChoice.title)+" · "+label) }
         let valid = { [weak self] () -> Bool in
             guard let self else { return false }
             return self.active && self.lease == slot && goldgramAIAllowed(account:self.key.account)
@@ -2608,7 +2608,7 @@ private final class GoldDeveloper:UITableViewController {
                 }
             }
             ou.run(presenter:self.liveHost ?? self,modelID:targetChoice.model,history:[],prompt:instruction,question:question,style:GoldgramOUResponseStyle(),maximum:live,confirm:false,depth:depth,outputLimit:live ? (projectOutput ?? 16384) : nil,trace:displayTrace,projectReview:consent,cacheUsage:{ [weak self] usage in self?.cacheStats["ou"] = P.cacheLabel(usage) },valid:valid,progress:progress,complete:{ [weak self] answer,cut,error in
-                if live && (cut || answer == nil) { self?.turnError = cut ? "OU достиг лимита. Неполные команды не выполнены." : error }
+                if live && (cut || answer == nil) { self?.turnError = cut ? (self?.analysisProviderLabel ?? "ИИ")+" достиг лимита. Неполные команды не выполнены." : error }
                 finish(cut ? nil : answer)
             })
         } else {
@@ -2767,7 +2767,7 @@ private final class GoldDeveloper:UITableViewController {
            let batch = P.combinedLookup(answer) {
             guard usedCalls < requestLimit,!indexed.isEmpty else { show("Нет доступного индекса или исчерпан лимит."); return true }
             guard let page = P.treePage(indexed.compactMap { $0["path"] as? String },batch.tree) else {
-                show("OU запросил недоступную страницу каталога. Повторной отправки нет."); return true
+                show(analysisProviderLabel+" запросил недоступную страницу каталога. Повторной отправки нет."); return true
             }
             guard acceptLookup("list_tree+search_code",["dir="+batch.tree]+batch.terms) else { return true }
             if !batch.note.isEmpty { stageSummary = P.clip(batch.note,450) }
@@ -3730,11 +3730,11 @@ private final class GoldDeveloper:UITableViewController {
                     self.ouFormatCorrected = true
                     self.recoveryReport = recovery == 2
                     self.reviewStep = (self.recoveryReport ? "Только итог по собранным данным" : "Уточнение формата поисковых команд")+" · запрос "+String(self.usedCalls+1)+" из "+String(self.requestLimit)
-                    self.inlineProgress?("Уточняю формат ответа OU…")
+                    self.inlineProgress?("Уточняю формат ответа "+self.analysisProviderLabel+"…")
                     self.runAgent(payload,files,samples,false)
                     return
                 }
-                self.show(P.rejectionReason(clean,final:final)+" Ничего не выполнено. Повторной отправки нет.")
+                self.show(P.rejectionReason(clean,final:final).replacingOccurrences(of:"OU",with:self.analysisProviderLabel)+" Ничего не выполнено. Повторной отправки нет.")
                 return
             }
             let answer:String
@@ -4362,6 +4362,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         ready = false
         queuedDeveloper = nil
         pendingGoldGPT = nil
+        cancelExternalCatalogue()
         catalogueOU?.invalidateAndCancel()
         catalogueOU = nil
         catalogueDS?.cancel()
@@ -4449,6 +4450,10 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
     private var externalSelected:Bool { options.ou && GoldMindExternalProfile.custom(options.model) }
     private var providerStorageKey:String { externalSelected ? options.model : (options.ou ? "ou" : "ds") }
     private var providerNote:String { book.shared?[providerStorageKey] ?? "" }
+    private func displayProvider(_ scope:String) -> String {
+        guard scope.hasPrefix("API · ") else { return scope }
+        return ou.externalLabel(String(scope.dropFirst("API · ".count)))
+    }
     private func mount() {
         view.backgroundColor = .black
         tableView.dataSource = self
@@ -4574,7 +4579,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         preview = ""
         following = true
         projectTrace = true
-        traceProvider = externalSelected ? "API" : (options.ou ? "OU" : "DeepSeek")
+        traceProvider = externalSelected ? ou.externalName(options.model) : (options.ou ? "OU" : "DeepSeek")
         status = "goldGPT · "+traceProvider+" · ожидаю ответ…"
         developer.liveHost = self
         projectCancel = { developer.abortTurn() }
@@ -4626,6 +4631,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
                         guard let self,let developer,developer.liveHost === self,self.active,self.ready,self.projectCancel != nil else { return }
                         self.clearProjectReview()
                         self.clearTrace()
+                        self.traceProvider = developer.analysisProviderLabel
                         self.projectTrace = true
                         self.following = true
                         self.status = developer.analysisProviderLabel+" · запрос "+String(call)+" из "+String(limit)+"…"
@@ -4637,7 +4643,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
                         return
                     }
                     if call < limit && !developer.isFinalRecovery {
-                        let detail = "До "+String(limit-call+1)+" платных запросов, включая этот. Автоматически передавать выбранному API новые пути и фрагменты кода до конца этой задачи. При сбое формата возможны уточнение и итог в пределах того же лимита. Без правок. Стоп ■\n"+round.source
+                        let detail = "До "+String(limit-call+1)+" платных запросов, включая этот. Автоматически передавать в "+developer.analysisProviderLabel+" новые пути и фрагменты кода до конца этой задачи. При сбое формата возможны уточнение и итог в пределах того же лимита. Без правок. Стоп ■\n"+round.source
                         self.approveAnalysis = (detail,{
                             pass.allow(identity,after:call,limit:limit)
                             start()
@@ -4802,7 +4808,8 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
     }
     @objc private func submit() {
         guard ready,active else { return }
-        if projectCancel != nil || ticket != nil || task != nil || localJob != nil { stop(); render(); return }
+        if projectCancel != nil || ticket != nil || task != nil || localJob != nil || externalCatalogueID != nil { stop(); render(); return }
+        if externalSelected,GoldMindExternalStore(account:account).profile(options.model) == nil { report("Модель недоступна. Обновите список провайдера и выберите модель."); return }
         if pickedOU != nil && draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { draft = "Проанализируй вложение." }
         if photo != nil && draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { draft = "Что на изображении?" }
         guard !draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { field.becomeFirstResponder(); return }
@@ -4951,7 +4958,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         }
     }
     private func render() {
-        let waiting = projectCancel != nil || ticket != nil || task != nil || localJob != nil
+        let waiting = projectCancel != nil || ticket != nil || task != nil || localJob != nil || externalCatalogueID != nil
         title = temporary ? "Временный чат" : (web ? "Gold Internet" : (dialog?.thread.title ?? project))
         if field.text != draft { field.text = draft; textViewDidChange(field) }
         bar.isHidden = !ready
@@ -5021,7 +5028,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
                     add("user",reply.question) { [weak self] in self?.read(reply.question) }
                     if projectTrace && traceSaved && position == count && idx == batch.count-1 { addTrace() }
                     let text = GoldDeveloperPolicy.projectText(reply.answer)
-                    add("reply","goldGPT · "+reply.provider+"\n\n"+text) { [weak self] in self?.read(text,project:true) }
+                    add("reply","goldGPT · "+displayProvider(reply.provider)+"\n\n"+text) { [weak self] in self?.read(text,project:true) }
                 }
             }
             for (offset,turn) in visible.enumerated() {
@@ -5157,7 +5164,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             rows[indexPath.row].action?()
             return
         }
-        guard active,projectCancel == nil,ticket == nil,task == nil,localJob == nil, rows.indices.contains(indexPath.row) else { return }
+        guard active,projectCancel == nil,ticket == nil,task == nil,localJob == nil,externalCatalogueID == nil, rows.indices.contains(indexPath.row) else { return }
         rows[indexPath.row].action?()
     }
     private static let mint = UIColor(red:0.64,green:1,blue:0.77,alpha:1)
@@ -5344,6 +5351,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         }
     }
     private func stop() {
+        cancelExternalCatalogue()
         workEpoch = UUID()
         if let cancel = projectCancel {
             clearProjectReview()
@@ -5662,7 +5670,9 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         }
     }
     private func provider() {
-        choose("Модель",["DeepSeek · "+config.model,"OU · выбрать модель","Настроить DeepSeek","AI Commander · OU","AI Commander · DeepSeek","Другие API · свои ключи"]) { i in
+        let providers = GoldMindExternalStore(account:account).profiles()
+        choose("Модель",["DeepSeek · "+config.model,"OU · выбрать модель","Настроить DeepSeek","AI Commander · OU","AI Commander · DeepSeek","Другие API · свои ключи"]+providers.map { $0.name+" · выбрать модель" }) { i in
+            if i >= 6 { self.externalProvider(providers[i-6].id); return }
             if i == 0 { self.change { $0.ou = false; $0.trustMemory = false; $0.trustRecall = false }; self.refreshGoldGPTModels(); return }
             if i == 2 { self.settings(); return }
             if i == 5 { self.externalProviders(); return }
@@ -5677,69 +5687,177 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             self.choose("OpenUncensored",models.map { photos.contains($0) ? "Фото · "+$0 : $0 }) { n in self.change { $0.ou = true; $0.model = models[n]; $0.trustMemory = false; $0.trustRecall = false }; self.refreshGoldGPTModels() }
         }
     }
+    private var externalCatalogue:URLSession?
+    private var externalCatalogueID:UUID?
+    private func cancelExternalCatalogue() {
+        let running = externalCatalogueID != nil
+        externalCatalogueID = nil
+        externalCatalogue?.invalidateAndCancel()
+        externalCatalogue = nil
+        if running { status = "Обновление моделей остановлено." }
+    }
     private func externalProviders() {
         let store = GoldMindExternalStore(account:account)
         let profiles = store.profiles()
-        choose("Другие API",profiles.map { $0.name+" · "+$0.model }+["Добавить API","Удалить профиль"]) { [weak self] index in
+        choose("Другие API",profiles.map { $0.name+" · "+String($0.models.count)+" моделей" }+["Добавить провайдера","Удалить провайдера"]) { [weak self] index in
             guard let self else { return }
             if index < profiles.count {
-                let profile = profiles[index]
-                guard store.key(profile) != nil else { self.report("Ключ этого профиля недоступен. Добавьте профиль заново."); return }
-                self.change { o in
-                    o.ou = true; o.model = profile.selection
-                    o.trustMemory = false; o.trustRecall = false; o.recall = false; o.ouLimit = nil
-                }
+                self.externalProvider(profiles[index].id)
             } else if index == profiles.count {
                 self.addExternalProvider()
             } else if !profiles.isEmpty {
-                self.choose("Удалить API",profiles.map { $0.name+" · "+$0.model }) { [weak self] i in
+                self.choose("Удалить API",profiles.map { $0.name }) { [weak self] i in
                     guard let self else { return }
                     let profile = profiles[i]
-                    let alert = UIAlertController(title:"Удалить профиль и ключ?",message:profile.name+" · "+profile.model,preferredStyle:.alert)
+                    let alert = UIAlertController(title:"Удалить провайдера и ключ?",message:profile.name,preferredStyle:.alert)
                     alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
                     alert.addAction(UIAlertAction(title:"Удалить",style:.destructive) { [weak self] _ in
                         guard let self,self.active,self.ready,store.remove(profile) else { return }
-                        // A deleted selection fails closed; never silently send to another provider.
-                        self.report("Профиль удалён. Выберите модель перед следующей отправкой.")
+                        self.report("Провайдер удалён. Выберите модель перед следующей отправкой.")
                     })
                     self.present(alert,animated:true)
                 }
             }
         }
     }
+    private func externalProvider(_ id:UUID) {
+        let store = GoldMindExternalStore(account:account)
+        guard let profile = store.provider(id),store.key(profile) != nil else { report("Ключ этого провайдера недоступен. Добавьте его заново."); return }
+        let count = profile.models.count
+        choose(profile.name,["Выбрать модель · "+String(count),"Обновить список моделей"]) { [weak self] i in
+            guard let self else { return }
+            if i == 1 || count == 0 { self.updateExternalModels(id) }
+            else { self.externalModelList(id) }
+        }
+    }
+    private func updateExternalModels(_ id:UUID) {
+        let store = GoldMindExternalStore(account:account)
+        guard active,ready,externalCatalogueID == nil,ticket == nil,projectCancel == nil,task == nil,localJob == nil,
+              let profile = store.provider(id),store.key(profile) != nil else { return }
+        let epoch = UUID()
+        externalCatalogueID = epoch
+        report("Обновляю список моделей · "+profile.name+"…")
+        let session = ou.refreshExternalCatalogue(profile,valid:{ [weak self] in
+            guard let self else { return false }
+            return self.active && self.ready && self.externalCatalogueID == epoch
+        },done:{ [weak self] success,message in
+            guard let self,self.externalCatalogueID == epoch else { return }
+            self.externalCatalogueID = nil
+            self.externalCatalogue = nil
+            guard self.active,self.ready else { return }
+            self.report(message)
+            if success { self.externalModelList(id) }
+        })
+        if externalCatalogueID == epoch { externalCatalogue = session }
+    }
+    private func externalModelList(_ id:UUID) {
+        let store = GoldMindExternalStore(account:account)
+        guard active,ready,let profile = store.provider(id),!profile.models.isEmpty,
+              let nav = navigationController else { report("Обновите список моделей провайдера."); return }
+        let selected = store.profile(options.model)
+        let page = ExternalModelsPage(style:.plain)
+        page.title = profile.name
+        page.models = profile.models
+        page.selected = selected?.id == id ? selected?.model : nil
+        page.onChoose = { [weak self,weak page] model in
+            guard let self,let page,self.navigationController?.topViewController === page else { return }
+            page.dismissSearch()
+            self.navigationController?.popViewController(animated:false)
+            guard self.active,self.ready,let latest = store.provider(id),store.key(latest) != nil,
+                  latest.models.contains(model),let resolved = latest.selected(latest.legacySelection+":"+model) else { return }
+            self.change { o in
+                o.ou = true; o.model = o.model == latest.legacySelection && latest.model == model ? o.model : resolved.selection
+                o.trustMemory = false; o.trustRecall = false; o.recall = false; o.ouLimit = nil
+            }
+        }
+        page.onRefresh = { [weak self,weak page] in
+            guard let self,let page,self.navigationController?.topViewController === page else { return }
+            page.dismissSearch()
+            self.navigationController?.popViewController(animated:false)
+            self.updateExternalModels(id)
+        }
+        nav.pushViewController(page,animated:true)
+    }
+    private final class ExternalModelsPage:UITableViewController,UISearchResultsUpdating {
+        var models:[String] = []
+        var selected:String?
+        var onChoose:((String)->Void)?
+        var onRefresh:(()->Void)?
+        private var shown:[String] = []
+        private let search = UISearchController(searchResultsController:nil)
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            overrideUserInterfaceStyle = .dark
+            tableView.backgroundColor = .black
+            tableView.tintColor = GoldMindScreen.mint
+            tableView.rowHeight = UITableView.automaticDimension
+            tableView.estimatedRowHeight = 52
+            search.searchResultsUpdater = self
+            search.obscuresBackgroundDuringPresentation = false
+            search.searchBar.placeholder = "Поиск модели"
+            navigationItem.searchController = search
+            navigationItem.hidesSearchBarWhenScrolling = false
+            definesPresentationContext = true
+            navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Обновить",style:.plain,target:self,action:#selector(refresh))
+            shown = models
+        }
+        func dismissSearch() { search.isActive = false }
+        @objc private func refresh() { onRefresh?() }
+        func updateSearchResults(for searchController:UISearchController) {
+            let term = (searchController.searchBar.text ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
+            shown = term.isEmpty ? models : models.filter { $0.localizedCaseInsensitiveContains(term) }
+            tableView.reloadData()
+        }
+        override func tableView(_ tableView:UITableView,numberOfRowsInSection section:Int) -> Int { shown.count }
+        override func tableView(_ tableView:UITableView,cellForRowAt indexPath:IndexPath) -> UITableViewCell {
+            let cell = tableView.dequeueReusableCell(withIdentifier:"externalModel") ?? UITableViewCell(style:.default,reuseIdentifier:"externalModel")
+            let model = shown[indexPath.row]
+            cell.backgroundColor = .black
+            cell.textLabel?.text = model
+            cell.textLabel?.numberOfLines = 0
+            cell.textLabel?.textColor = model == selected ? GoldMindScreen.mint : .white
+            cell.accessoryType = model == selected ? .checkmark : .none
+            return cell
+        }
+        override func tableView(_ tableView:UITableView,didSelectRowAt indexPath:IndexPath) {
+            guard shown.indices.contains(indexPath.row) else { return }
+            onChoose?(shown[indexPath.row])
+        }
+    }
     private func addExternalProvider() {
         let store = GoldMindExternalStore(account:account)
-        guard store.profiles().count < 20 else { report("До 20 профилей API."); return }
-        let alert = UIAlertController(title:"Подключить API",message:"OpenAI-совместимый HTTPS /chat/completions, Bearer-ключ и точный ID модели. Поток SSE. Ключ хранится только в Keychain.",preferredStyle:.alert)
-        for (placeholder,value) in [("Название провайдера",""),("https://…/v1/chat/completions",""),("ID модели",""),("API-ключ",""),("max_tokens или max_completion_tokens","max_tokens")] {
+        guard store.profiles().count < 20 else { report("До 20 провайдеров API."); return }
+        let alert = UIAlertController(title:"Подключить провайдера",message:"Имя, HTTPS API base URL (например https://api.example.com/v1) и Bearer-ключ любого формата без пробелов. Модели загрузятся из /models. Нужен OpenAI-совместимый API с SSE. Ключ хранится только в Keychain.",preferredStyle:.alert)
+        for (placeholder,value) in [("Название провайдера",""),("https://…/v1",""),("API-ключ",""),("max_tokens или max_completion_tokens","max_tokens")] {
             alert.addTextField { field in
                 field.placeholder = placeholder; field.text = value
                 field.autocapitalizationType = .none; field.autocorrectionType = .no
                 field.isSecureTextEntry = placeholder == "API-ключ"
+                if placeholder == "https://…/v1" { field.keyboardType = .URL }
             }
         }
         alert.addAction(UIAlertAction(title:"Отмена",style:.cancel))
-        alert.addAction(UIAlertAction(title:"Сохранить",style:.default) { [weak self,weak alert] _ in
-            guard let self,self.active,self.ready,let fields = alert?.textFields,fields.count == 5 else { return }
+        alert.addAction(UIAlertAction(title:"Сохранить и загрузить модели",style:.default) { [weak self,weak alert] _ in
+            guard let self,self.active,self.ready,let fields = alert?.textFields,fields.count == 4 else { return }
             let values = fields.map { ($0.text ?? "").trimmingCharacters(in:.whitespacesAndNewlines) }
-            let profile = GoldMindExternalProfile(id:UUID(),name:values[0],endpoint:values[1],model:values[2],tokenField:values[4])
-            guard profile.valid,store.add(profile,values[3]) else { self.report("Проверьте HTTPS URL /chat/completions, имя, ID, ключ и поле лимита."); return }
-            self.change { o in
-                o.ou = true; o.model = profile.selection
-                o.trustMemory = false; o.trustRecall = false; o.recall = false; o.ouLimit = nil
-            }
+            guard let endpoint = GoldMindExternalProfile.normalizedEndpoint(values[1]) else { self.report("Проверьте HTTPS URL провайдера."); return }
+            let profile = GoldMindExternalProfile(id:UUID(),name:values[0],endpoint:endpoint,model:"",tokenField:values[3])
+            guard profile.valid,store.add(profile,values[2]) else { self.report("Проверьте имя, ключ и поле лимита."); return }
+            self.updateExternalModels(profile.id)
         })
         present(alert,animated:true)
     }
     private func tuning() {
         let page = StylePage(style:.insetGrouped)
         page.value = options
+        page.externalProviderName = externalSelected ? ou.externalName(options.model) : nil
         if page.value.trustRecall != true { page.value.trustMemory = false }
         page.onSave = { [weak self] edited in self?.change { $0 = edited } }
         navigationController?.pushViewController(page,animated:true)
     }
     private final class StylePage:UITableViewController {
         var value = Options()
+        var externalProviderName:String?
         var onSave:((Options)->Void)?
         private let headings = ["Стиль ответа","Память и контекст","Генерация","Подтверждения"]
         private let labels = [["Креативность","Живость тона","Эмоциональность","Длина ответа","Эмодзи"],
@@ -5752,7 +5870,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             overrideUserInterfaceStyle = .dark
             tableView.backgroundColor = .black
             tableView.tintColor = GoldMindScreen.mint
-            title = value.ou ? "Настройки OU" : "Настройки DeepSeek"
+            title = externalProviderName.map { "Настройки "+$0 } ?? (value.ou ? "Настройки OU" : "Настройки DeepSeek")
             navigationItem.rightBarButtonItem = UIBarButtonItem(title:"Сохранить",style:.done,target:self,action:#selector(commit))
         }
         @objc private func commit() {
@@ -5763,6 +5881,9 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         override func tableView(_ tableView:UITableView,numberOfRowsInSection section:Int) -> Int { labels[section].count }
         override func tableView(_ tableView:UITableView,titleForHeaderInSection section:Int) -> String? { headings[section] }
         override func tableView(_ tableView:UITableView,titleForFooterInSection section:Int) -> String? {
+            if let provider = externalProviderName,section == 1 || section == 2 {
+                return section == 1 ? "Контекст текущего чата. Межчатовая память стороннего API отключена." : provider+" сам определяет доступный лимит и стоимость генерации. Проверка лимита по каталогу пока не поддерживается."
+            }
             return ["Стиль применяется к этому и новым чатам проекта. Длина — ориентир для модели.",
                     "Авто использует текущую беседу. Для поиска в других чатах напишите «Вспомни …» или /topic и ключ. Для OU включите контекст в Центре OU.",
                     "OU делит лимит между рассуждением и ответом. Больший лимит может увеличить стоимость. Свыше 16 384 потребуется подтверждение. Если каталог указывает меньший предел, отправка остановится. При остановке можно сохранить полученную часть ответа.",
@@ -5772,7 +5893,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             let cell = UITableViewCell(style:.value1,reuseIdentifier:nil)
             cell.backgroundColor = UIColor(white:0.105,alpha:1)
             cell.selectionStyle = .none
-            let name = labels[path.section][path.row]
+            let name = path.section == 2 && path.row == 3 && externalProviderName != nil ? "Лимит токенов "+(externalProviderName ?? "API") : labels[path.section][path.row]
             cell.textLabel?.text = name
             cell.textLabel?.numberOfLines = 0
             cell.textLabel?.textColor = .white
@@ -5845,6 +5966,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
             case (2,0): toggle(value.style.streaming) { $0.style.streaming = $1 }
             case (2,1): toggle(value.style.partial) { $0.style.partial = $1 }
             case (2,2):
+                if externalProviderName != nil { cell.textLabel?.text = "Режим DeepSeek"; cell.detailTextLabel?.text = "Не применяется"; break }
                 let modes = ["adaptive","fast","smart","max"]
                 select(modes,modes.firstIndex(of:value.mode) ?? 1) { $0.mode = modes[$1] }
             case (2,3):
@@ -6060,7 +6182,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         guard draft.utf8.count <= 8000,let key = GoldgramAIQueryLease.acquire(account) else { report("ИИ занят или вопрос длиннее 8000 байт."); return }
         ticket = key
         clearTrace()
-        traceProvider = custom ? "API" : (o.ou ? "OU" : "DeepSeek")
+        traceProvider = custom ? ou.externalName(model) : (o.ou ? "OU" : "DeepSeek")
         preview = ""
         status = "Ожидаю ответ…"
         var pending = Dialog(id:id,project:project,thread:thread,scope:scope,options:o,lastOU:o.ou,pages:web ? nil : dialog?.pages)
@@ -6094,7 +6216,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
         }
         let progress = { [weak self] (text:String) in
             guard let self,self.ticket == key else { return }
-            if !text.isEmpty && self.preview.isEmpty && !self.traceText.isEmpty { self.status = "OU формирует ответ…"; self.preview = text; self.render() }
+            if !text.isEmpty && self.preview.isEmpty && !self.traceText.isEmpty { self.status = self.traceProvider+" формирует ответ…"; self.preview = text; self.render() }
             self.preview = text
             let clock = ProcessInfo.processInfo.systemUptime
             if pref.streaming && !text.isEmpty && clock-self.lastPaint > 0.16 {
@@ -6137,7 +6259,7 @@ private final class GoldMindScreen: UIViewController, UITableViewDelegate, UITab
                 guard let self,self.ticket == key,!self.temporary else { return }
                 self.lastCache["ou"] = GoldDeveloperPolicy.cacheLabel(usage)
                 if let total = usage["total_tokens"] {
-                    self.ouUsageLabel = "OU · всего \(total) токенов"
+                    self.ouUsageLabel = self.traceProvider+" · всего \(total) токенов"
                     if let generated = usage["completion_tokens"] { self.ouUsageLabel += " · генерация \(generated)" }
                 }
             },valid:valid,progress:progress) { answer,cut,error in

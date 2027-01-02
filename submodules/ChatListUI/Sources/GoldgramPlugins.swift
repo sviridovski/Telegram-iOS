@@ -2647,6 +2647,35 @@ final class GoldWorkspaceOU {
         return names
     }
     private var externalOperation:UUID?
+    func externalName(_ selection:String) -> String {
+        GoldMindExternalStore(account:account).profile(selection)?.name ?? "API"
+    }
+    // Explicit, authenticated metadata GET only; never send chat or code here.
+    func refreshExternalCatalogue(_ profile:GoldMindExternalProfile,valid:@escaping ()->Bool,done:@escaping (Bool,String)->Void) -> URLSession? {
+        let providers = GoldMindExternalStore(account:account)
+        guard valid(),goldgramAIAllowed(account:account),providers.provider(profile.id) == profile,
+              let key = providers.key(profile),let request = profile.catalogRequest(key:key) else { done(false,"Профиль или ключ недоступен."); return nil }
+        let transport = GoldgramOUMetadataTransport(authenticated:true,catalogue:true,providerName:profile.name) { [weak self] data,error in
+            guard let self,valid(),goldgramAIAllowed(account:self.account),
+                  providers.provider(profile.id) == profile,providers.key(profile) == key else { done(false,"Профиль или доступ изменился."); return }
+            guard let data,let models = GoldMindExternalProfile.decodeCatalog(data) else {
+                done(false,error ?? profile.name+": каталог пустой или несовместимый (ожидается data[].id)."); return
+            }
+            guard providers.updateCatalog(profile,key,models) else { done(false,"Не удалось сохранить каталог."); return }
+            done(true,profile.name+" · моделей: "+String(models.count))
+        }
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieStorage = nil
+        cfg.urlCache = nil
+        cfg.urlCredentialStorage = nil
+        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForResource = 60
+        let client = URLSession(configuration:cfg,delegate:transport,delegateQueue:nil)
+        client.dataTask(with:request).resume()
+        client.finishTasksAndInvalidate()
+        return client
+    }
     func externalLabel(_ selection:String) -> String {
         guard let profile = GoldMindExternalStore(account:account).profile(selection) else { return "API · профиль недоступен" }
         return profile.name+" · "+profile.model
@@ -2662,7 +2691,7 @@ final class GoldWorkspaceOU {
             complete(nil,false,"Контекст API превышает допустимый размер."); return
         }
         let review = ([prompt]+history.compactMap{$0["content"]}+[question]).joined(separator:"\n\n")
-        let notice = profile.name+" · "+profile.model+"\n"+profile.endpoint+"\nПлатный запрос API · до "+String(limit)+" токенов. Стоимость и лимиты определяет провайдер."
+        let notice = profile.name+" · "+profile.model+"\n"+profile.endpoint+"\nПлатный запрос "+profile.name+" · до "+String(limit)+" токенов. Стоимость и лимиты определяет провайдер."
         let check = { [weak self] () -> Bool in
             guard let self,valid(),goldgramAIAllowed(account:self.account) else { return false }
             return providers.profile(selection) == profile && providers.key(profile) == key
@@ -2685,7 +2714,7 @@ final class GoldWorkspaceOU {
                 self.session = nil
                 guard check() else { complete(nil,false,"Профиль API изменился."); return }
                 guard let value,value.done,!value.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
-                    complete(nil,false,(error ?? "API не завершил текстовый поток.")+" Автоповтора нет; возможное списание неизвестно."); return
+                    complete(nil,false,(error?.replacingOccurrences(of:"API SSE",with:profile.name+" SSE") ?? profile.name+": текстовый поток не завершён.")+" Автоповтора нет; возможное списание неизвестно."); return
                 }
                 if !value.ouTrace.isEmpty { trace?(value.ouTrace,value.traceClipped) }
                 cacheUsage?(value.usage)
@@ -2709,9 +2738,9 @@ final class GoldWorkspaceOU {
             session.dataTask(with:request).resume()
         }
         if let projectReview { projectReview(notice,review,launch); return }
-        let alert = UIAlertController(title:"Передать данные в API?",message:notice+"\n\n"+review,preferredStyle:.alert)
+        let alert = UIAlertController(title:"Передать данные в "+profile.name+"?",message:notice+"\n\n"+review,preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Отмена",style:.cancel) { _ in complete(nil,false,"Отменено") })
-        alert.addAction(UIAlertAction(title:"Передать",style:.default) { _ in launch() })
+        alert.addAction(UIAlertAction(title:"Отправить в "+profile.name,style:.default) { _ in launch() })
         presenter.present(alert,animated:true)
     }
 

@@ -3124,22 +3124,88 @@ with tempfile.TemporaryDirectory() as g02_dir:
     subprocess.run(["swift","-swift-version","5","-warnings-as-errors",str(g02_file)],check=True,timeout=90)
 print("goldGPT G02: snapshot replacement, truncation, isolation, blob identity and quota passed")
 
-# G06.8 external API profile serialization; no network or secrets.
-external = s.split("struct GoldMindExternalProfile:", 1)[1].split("\nstruct GoldMindExternalStore",1)[0]
-fixture = """
-let p = GoldMindExternalProfile(id:UUID(),name:"Other",endpoint:"https://example.invalid/v1/chat/completions",model:"namespace/model",tokenField:"max_completion_tokens")
-precondition(p.valid && p.selection.hasPrefix("external:"))
-precondition(GoldMindExternalProfile.safeEndpoint("http://example.invalid/v1/chat/completions") == nil)
-precondition(GoldMindExternalProfile.safeEndpoint("https://user@example.invalid/v1/chat/completions") == nil)
-precondition(GoldMindExternalProfile.safeEndpoint("https://example.invalid/v1/chat/completions?key=unsafe") == nil)
-let body = p.body(history:[["role":"user","content":"previous"]],prompt:"system",question:"question",limit:4096)!
-let obj = try! JSONSerialization.jsonObject(with:body) as! [String:Any]
-precondition(obj["model"] as? String == "namespace/model" && obj["max_completion_tokens"] as? Int == 4096 && obj["max_tokens"] == nil)
-precondition(obj["stream"] as? Bool == true && obj["Authorization"] == nil)
-precondition(p.body(history:[["role":"system","content":"untrusted"]],prompt:"p",question:"q",limit:4096) == nil)
-print("G06.8 custom API payload passed")
+# G06.9 external API catalogue and immutable model selection; no network or secrets.
+external = s.split("struct GoldMindExternalProfile:", 1)[1].split("\nstruct GoldgramOUCredential",1)[0]
+external_fixture = r"""
+struct GoldgramOUCredential {
+    static var keys:[String:String] = [:]
+    let account:String
+    init(account:String,external:Bool) { self.account = account }
+    func read() -> String? { Self.keys[account] }
+    func save(_ key:String) -> Bool {
+        guard GoldMindExternalProfile.validKey(key) else { return false }
+        Self.keys[account] = key; return true
+    }
+    func remove() -> Bool { Self.keys.removeValue(forKey:account); return true }
+}
+func checkProvider() throws {
+    typealias P = GoldMindExternalProfile
+    let id = UUID()
+    let endpoint = P.normalizedEndpoint("https://example.invalid/v1/")!
+    precondition(endpoint == "https://example.invalid/v1/chat/completions")
+    precondition(P.normalizedEndpoint("https://example.invalid") == endpoint)
+    precondition(P.normalizedEndpoint(endpoint) == endpoint)
+    precondition(P.normalizedEndpoint("https://example.invalid/api/v2") == "https://example.invalid/api/v2/chat/completions")
+    for x in ["http://example.invalid/v1","https://user@example.invalid/v1","https://example.invalid/v1?key=x","https://example.invalid/v1#x"] {
+        precondition(P.normalizedEndpoint(x) == nil)
+    }
+    let p = P(id:id,name:"Other",endpoint:endpoint,model:"",tokenField:"max_completion_tokens")
+    let key = "sk-test-only-not-a-real-key"
+    precondition(P.validKey(key) && P.validKey("xyz.123") && !P.validKey("abc def") && !P.validKey("abc\nxyz") && !P.validKey(""))
+    precondition(p.valid && p.models.isEmpty && p.selected(p.selection) == nil)
+    let request = p.catalogRequest(key:key)!
+    precondition(request.url?.absoluteString == "https://example.invalid/v1/models" && request.httpMethod == "GET" && request.httpBody == nil)
+    precondition(request.value(forHTTPHeaderField:"Authorization") == "Bearer "+key)
+    precondition(request.value(forHTTPHeaderField:"Accept") == "application/json")
+    let payload = Data(#"{"data":[{"id":"namespace/model:free"},{"id":"alpha"},{"id":"alpha"},{"id":"not valid"},{"other":3}]}"#.utf8)
+    let models = ["alpha","namespace/model:free"]
+    precondition(P.decodeCatalog(payload) == models)
+    for x in [#"{"data":[]}"#,#"{"models":["alpha"]}"#,#"{"error":{},"data":[{"id":"alpha"}]}"#] {
+        precondition(P.decodeCatalog(Data(x.utf8)) == nil)
+    }
+    precondition(P.decodeCatalog(Data(repeating:32,count:2*1024*1024+1)) == nil)
+    let account = "unit-"+UUID().uuidString
+    let store = GoldMindExternalStore(account:account)
+    defer { UserDefaults.standard.removeObject(forKey:"Goldgram.Mind.External.v1."+account) }
+    precondition(store.add(p,key))
+    precondition(!store.updateCatalog(p,"wrong",models))
+    precondition(store.updateCatalog(p,key,models))
+    precondition(!store.updateCatalog(p,key,models)) // stale profile snapshot
+    let loaded = store.provider(id)!
+    precondition(loaded.models == models && store.key(loaded) == key)
+    let first = store.profile(loaded.legacySelection+":alpha")!
+    let second = store.profile(loaded.legacySelection+":namespace/model:free")!
+    precondition(first.selection != second.selection && first.model == "alpha" && second.model == "namespace/model:free")
+    precondition(store.profile("external:"+UUID().uuidString+":alpha") == nil)
+    precondition(store.profile(loaded.legacySelection+":missing") == nil)
+    let body = second.body(history:[["role":"user","content":"previous"]],prompt:"system",question:"question",limit:4096)!
+    let obj = try JSONSerialization.jsonObject(with:body) as! [String:Any]
+    precondition(obj["model"] as? String == second.model && obj["max_completion_tokens"] as? Int == 4096 && obj["max_tokens"] == nil)
+    precondition(obj["stream"] as? Bool == true && obj["Authorization"] == nil)
+    precondition(second.body(history:[["role":"system","content":"untrusted"]],prompt:"p",question:"q",limit:4096) == nil)
+    let encoded = try JSONEncoder().encode(loaded)
+    precondition(!String(decoding:encoded,as:UTF8.self).contains(key))
+    precondition(store.updateCatalog(loaded,key,["alpha"]))
+    precondition(store.profile(second.selection) == nil && store.profile(first.selection)?.model == "alpha")
+    let old = P(id:UUID(),name:"Legacy",endpoint:endpoint,model:"old",tokenField:"max_tokens")
+    let oldData = try JSONEncoder().encode(old)
+    precondition(!String(decoding:oldData,as:UTF8.self).contains("catalog"))
+    let decoded = try JSONDecoder().decode(P.self,from:oldData)
+    precondition(decoded.models == ["old"] && decoded.selected(decoded.legacySelection)?.model == "old")
+    precondition(store.add(decoded,"legacy-test-key") && store.profile(decoded.legacySelection)?.model == "old")
+    precondition(store.remove(loaded) && store.profile(first.selection) == nil)
+    precondition(store.remove(decoded))
+}
+try checkProvider()
+print("G06.9 provider model catalogue, scoped selection, legacy and payload passed")
 """
 with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp)/"main.swift"
-    path.write_text("import Foundation\nstruct GoldMindExternalProfile:"+external+fixture)
-    subprocess.run(["swift",str(path)],check=True)
+    path.write_text("import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\nstruct GoldMindExternalProfile:"+external+external_fixture)
+    subprocess.run(["swift","-swift-version","5",str(path)],check=True,timeout=90)
+assert 'catalogRequest(key:key)' in g01_source or 'catalogRequest(key:key)' in (root / "submodules/ChatListUI/Sources/GoldgramPlugins.swift").read_text()
+assert 'Выбрать модель · ' in g01_source and 'Обновить список моделей' in g01_source
+assert 'placeholder == "API-ключ"' in g01_source
+assert '("ID модели","")' not in g01_source.split("private func addExternalProvider()",1)[1].split("private func tuning()",1)[0]
+assert 'add("Отправить в "+traceProvider+" и продолжить поиск"' in g01_source
+assert 'externalCatalogue?.invalidateAndCancel()' in g01_source

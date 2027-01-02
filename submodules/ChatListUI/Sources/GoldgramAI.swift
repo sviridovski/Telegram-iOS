@@ -2508,10 +2508,19 @@ struct GoldMindExternalProfile: Codable, Equatable {
     let id:UUID
     let name:String
     let endpoint:String
+    // Legacy profiles stored one model. Keep it unchanged for old dialog selections.
     let model:String
     let tokenField:String
-    var selection:String { "external:"+id.uuidString }
+    var catalog:[String]? = nil
+    static let maxModels = 10000
+    var legacySelection:String { "external:"+id.uuidString }
+    var selection:String { legacySelection+":"+model }
+    var models:[String] { catalog ?? (Self.validModel(model) ? [model] : []) }
     static func custom(_ selection:String) -> Bool { selection.hasPrefix("external:") }
+    static func validModel(_ value:String) -> Bool {
+        !value.isEmpty && value.utf8.count <= 200 &&
+        value.rangeOfCharacter(from:CharacterSet.whitespacesAndNewlines.union(.controlCharacters)) == nil
+    }
     static func safeEndpoint(_ raw:String) -> URL? {
         guard raw.utf8.count <= 1024,let c = URLComponents(string:raw),
               c.scheme?.lowercased() == "https",let host = c.host,!host.isEmpty,
@@ -2519,14 +2528,62 @@ struct GoldMindExternalProfile: Codable, Equatable {
               c.path.hasSuffix("/chat/completions"),let url = c.url else { return nil }
         return url
     }
+    // Accept the provider's API base URL or the full chat endpoint. Both routes
+    // are always derived from the same HTTPS authority, never from catalogue data.
+    static func normalizedEndpoint(_ raw:String) -> String? {
+        guard raw.utf8.count <= 1024,var c = URLComponents(string:raw),
+              c.scheme?.lowercased() == "https",let host = c.host,!host.isEmpty,
+              c.user == nil,c.password == nil,c.query == nil,c.fragment == nil else { return nil }
+        var path = c.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        if path.isEmpty { path = "/v1" }
+        if !path.hasSuffix("/chat/completions") { path += "/chat/completions" }
+        c.percentEncodedPath = path
+        guard let value = c.url?.absoluteString,safeEndpoint(value) != nil else { return nil }
+        return value
+    }
+    var modelsURL:URL? {
+        guard let endpoint = Self.safeEndpoint(self.endpoint),var parts = URLComponents(url:endpoint,resolvingAgainstBaseURL:false),
+              parts.percentEncodedPath.hasSuffix("/chat/completions") else { return nil }
+        parts.percentEncodedPath = String(parts.percentEncodedPath.dropLast("/chat/completions".count))+"/models"
+        return parts.url
+    }
+    static func validKey(_ key:String) -> Bool {
+        !key.isEmpty && key.utf8.count <= 4096 && key.utf8.allSatisfy { (33...126).contains($0) }
+    }
+    func catalogRequest(key:String) -> URLRequest? {
+        guard valid,Self.validKey(key),let url = modelsURL else { return nil }
+        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:30)
+        request.httpMethod = "GET"
+        request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+        request.setValue("application/json",forHTTPHeaderField:"Accept")
+        request.setValue("no-cache, no-store",forHTTPHeaderField:"Cache-Control")
+        return request
+    }
+    static func decodeCatalog(_ data:Data) -> [String]? {
+        guard data.count <= 2*1024*1024,
+              let root = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any],
+              root["error"] == nil,let rows = root["data"] as? [[String:Any]],rows.count <= maxModels else { return nil }
+        let ids = Set(rows.compactMap { $0["id"] as? String }.filter(validModel)).sorted()
+        return ids.isEmpty ? nil : ids
+    }
     var valid:Bool {
-        !name.isEmpty && name.utf8.count <= 100 && !model.isEmpty && model.utf8.count <= 200 &&
+        !name.isEmpty && name.utf8.count <= 100 &&
+        (model.isEmpty || Self.validModel(model)) &&
         name.rangeOfCharacter(from:.controlCharacters) == nil &&
-        model.rangeOfCharacter(from:CharacterSet.whitespacesAndNewlines.union(.controlCharacters)) == nil &&
-        ["max_tokens","max_completion_tokens"].contains(tokenField) && Self.safeEndpoint(endpoint) != nil
+        (catalog.map { !$0.isEmpty && $0.count <= Self.maxModels && $0.allSatisfy(Self.validModel) && Set($0).count == $0.count } ?? true) &&
+        ["max_tokens","max_completion_tokens"].contains(tokenField) && Self.safeEndpoint(endpoint) != nil && modelsURL != nil
+    }
+    func selected(_ value:String) -> GoldMindExternalProfile? {
+        let chosen:String
+        if value == legacySelection { chosen = model }
+        else if value.hasPrefix(legacySelection+":") { chosen = String(value.dropFirst(legacySelection.count+1)) }
+        else { return nil }
+        guard Self.validModel(chosen),models.contains(chosen) else { return nil }
+        return GoldMindExternalProfile(id:id,name:name,endpoint:endpoint,model:chosen,tokenField:tokenField,catalog:catalog)
     }
     func body(history:[[String:String]],prompt:String,question:String,limit:Int) -> Data? {
-        guard valid,(1...65536).contains(limit),!question.isEmpty,question.utf8.count <= 22000,
+        guard valid,Self.validModel(model),(1...65536).contains(limit),!question.isEmpty,question.utf8.count <= 22000,
               prompt.utf8.count <= 16000,history.count <= 120 else { return nil }
         guard history.allSatisfy({ ["user","assistant"].contains($0["role"] ?? "") && $0["content"] != nil && $0.count == 2 }) else { return nil }
         let messages = [["role":"system","content":prompt]]+history+[["role":"user","content":question]]
@@ -2545,13 +2602,26 @@ struct GoldMindExternalStore {
               items.count <= 20 else { return [] }
         return items.filter { $0.valid }
     }
+    func provider(_ id:UUID) -> GoldMindExternalProfile? { profiles().first { $0.id == id } }
     func profile(_ selection:String) -> GoldMindExternalProfile? {
-        profiles().first { $0.selection == selection }
+        guard GoldMindExternalProfile.custom(selection),
+              let id = UUID(uuidString:String(selection.dropFirst("external:".count).prefix(36))),
+              let provider = provider(id) else { return nil }
+        return provider.selected(selection)
     }
     private func credential(_ profile:GoldMindExternalProfile) -> GoldgramOUCredential {
         GoldgramOUCredential(account:account+"."+profile.id.uuidString,external:true)
     }
     func key(_ profile:GoldMindExternalProfile) -> String? { credential(profile).read() }
+    // The configuration and credential must still be the same after the GET.
+    func updateCatalog(_ profile:GoldMindExternalProfile,_ key:String,_ models:[String]) -> Bool {
+        var items = profiles()
+        guard let index = items.firstIndex(where:{$0 == profile}),self.key(profile) == key else { return false }
+        items[index].catalog = models
+        guard items[index].valid,let data = try? JSONEncoder().encode(items) else { return false }
+        UserDefaults.standard.set(data,forKey:storageKey)
+        return UserDefaults.standard.data(forKey:storageKey) == data
+    }
     func add(_ profile:GoldMindExternalProfile,_ key:String) -> Bool {
         let items = profiles()
         guard profile.valid,items.count < 20,!items.contains(where:{$0.id == profile.id}),
@@ -2571,7 +2641,7 @@ struct GoldgramOUCredential {
     private let external:Bool
     init(account:String,external:Bool = false) { self.account = account; self.external = external }
     private func validKey(_ key:String) -> Bool {
-        external ? (!key.isEmpty && key.utf8.count <= 4096 && key.utf8.allSatisfy { (33...126).contains($0) }) : GoldgramOUProtocol.validKey(key)
+        external ? GoldMindExternalProfile.validKey(key) : GoldgramOUProtocol.validKey(key)
     }
     private var query: [String:Any] {
         [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:(external ? "GoldgramAI.ExternalProvider.v1" : "GoldgramAI.OpenUncensored.v1"),kSecAttrAccount as String:account]
@@ -3320,8 +3390,10 @@ final class GoldgramOUMetadataTransport: NSObject, URLSessionDataDelegate, @unch
     private var buffer: GoldgramOUMetadataBuffer
     private var finished = false
     private let result: (Data?, String?) -> Void
-    init(authenticated: Bool, result: @escaping (Data?, String?) -> Void) {
-        buffer = GoldgramOUMetadataBuffer(limit:authenticated ? GoldgramOUMetadataBuffer.balanceLimit : GoldgramOUMetadataBuffer.catalogueLimit)
+    private let providerName:String
+    init(authenticated: Bool, catalogue:Bool = false, providerName:String = "OU", result: @escaping (Data?, String?) -> Void) {
+        buffer = GoldgramOUMetadataBuffer(limit:authenticated && !catalogue ? GoldgramOUMetadataBuffer.balanceLimit : GoldgramOUMetadataBuffer.catalogueLimit)
+        self.providerName = providerName
         self.result = result; super.init()
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -3349,7 +3421,8 @@ final class GoldgramOUMetadataTransport: NSObject, URLSessionDataDelegate, @unch
         guard !finished else { return }; finished = true
         let received = buffer.take()
         let data = error == nil ? received : nil
-        let message = error ?? (data == nil ? "Пустой ответ OU." : nil)
+        let raw = error ?? (data == nil ? "Пустой ответ OU." : nil)
+        let message = raw?.replacingOccurrences(of:"OU",with:providerName)
         DispatchQueue.main.async { [result] in result(data,message) }
     }
 }
