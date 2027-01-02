@@ -13,24 +13,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '5bdf83d12cbd8e7b336a3c700ac921b415a9735c'
+          ref: 'facc5bd91b1a8f276f653894a55a7b7ab11efd32'
           fetch-depth: 1
           sparse-checkout: |
             submodules/ChatListUI/Sources
             build-system/gold-next
           persist-credentials: false
-      - name: Parse production Swift and test catalogue offline
+      - name: Run exact failed AI preflight section and remaining changed contracts
         shell: bash
         run: |
           set -eu
-          swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramAI.swift submodules/ChatListUI/Sources/GoldgramAuthorSearch.swift submodules/ChatListUI/Sources/GoldgramPlugins.swift
+          swiftc -frontend -parse submodules/ChatListUI/Sources/GoldgramAI.swift submodules/ChatListUI/Sources/GoldgramAuthorSearch.swift submodules/ChatListUI/Sources/GoldgramPlugins.swift submodules/ChatListUI/Sources/GoldSourceSearch.swift
           python3 -m py_compile build-system/gold-next/test_goldgram_ai.py
           python3 - <<'PY'
-          import ast
-          from pathlib import Path
-          s = Path('submodules/ChatListUI/Sources/GoldgramAI.swift').read_text()
-          fixture = next(ast.literal_eval(n.value) for n in ast.parse(Path('build-system/gold-next/test_goldgram_ai.py').read_text()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='external_fixture' for t in n.targets))
-          profile = 'struct GoldMindExternalProfile:' + s.split('struct GoldMindExternalProfile:',1)[1].split('\nstruct GoldgramOUCredential',1)[0]
-          Path('/tmp/provider.swift').write_text('import Foundation\nimport FoundationNetworking\n'+profile+fixture)
+          import pathlib, subprocess, tempfile
+          root = pathlib.Path.cwd()
+          s = (root / 'submodules/ChatListUI/Sources/GoldgramAI.swift').read_text()
+          tests = (root / 'build-system/gold-next/test_goldgram_ai.py').read_text()
+          start = tests.index('# Gold Developer: replay the two searches')
+          mirror = tests.index('# G02: test the actual cache')
+          external = tests.index('# G06.9 external API catalogue')
+          # Run the same failing test and all subsequent relevant checks.
+          # Unchanged G02 uses CryptoKit on macOS; original CI will run it.
+          exec(compile(tests[start:mirror], 'preflight-search-router', 'exec'))
+          exec(compile(tests[external:], 'preflight-provider-catalogue', 'exec'))
           PY
-          swift -swift-version 5 /tmp/provider.swift
